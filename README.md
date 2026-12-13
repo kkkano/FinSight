@@ -4,7 +4,7 @@
 
 FinSight 用真实行情、财报、新闻和可回读来源支持提问、追问、股票比较、研究报告和预测复盘。主工作区为 Today、Dashboard、Chat、History，公开战绩和只读分享保持独立。组合管理、筛选、回测与自动交易不属于当前产品。
 
-更新：2026-11-14。本文与当前源码一致；研究模型已按用户选择配置为 APIKL `gpt-6.1-terra`，原生工具和 SSE 探针通过。完整同题回放与独立评分正在进行，受控故障验收已有证据；部署后真实 48 项产品验收和新运行时切换待完成，实际发布身份与验证结果以[生产运行手册](docs/11_PRODUCTION_RUNBOOK.md)为准。
+更新：2026-12-13。本文与当前源码一致；研究模型默认配置为 APIKL `gpt-6.1-terra`，已完成研究交付原子化重构（单事务 4 表原子交付、`expire_lease` 终态租约防失活、核查预算预留 `review_reserve`、分类型 TTL 追问资料自动恢复、SQL 轻投影会话摘要）与全站终端级 UI/UX 打磨并发布上线（`delivery-refactor-20261213-9013762cf9`），完整发布身份与线上验收结果以[生产运行手册](docs/11_PRODUCTION_RUNBOOK.md)为准。
 
 ## 开发与部署入口
 
@@ -52,23 +52,24 @@ npm run dev --prefix frontend
 
 ```mermaid
 flowchart LR
-    UI[React 工作区] -->|HTTP / SSE| API[FastAPI 执行入口]
-    API --> LOOP[原生研究循环]
+    UI[React 终端级工作区] -->|HTTP / SSE| API[FastAPI 执行入口 / strict_selection]
+    API -->|TTL 自动继承 recent_run_ids| LOOP[原生研究循环 / review_reserve 预算保护]
     LOOP <--> MODEL[当前用户所选模型]
     LOOP --> TOOLS[工具注册表与统一信封]
-    TOOLS --> DATA[原始资料与整数来源账本]
+    TOOLS --> DATA[RunData 原始资料与整数来源账本]
     DATA --> LOOP
     TOOLS --> ART[真实图表与表格]
     TOOLS -. 可选 compute .-> JOB[隔离 Python 与 finsight 计算库]
     TOOLS --> RAG[按作用域检索知识]
     LOOP --> ANSWER[已流出的正文]
-    ANSWER --> REVIEW[只读核查]
+    ANSWER --> REVIEW[只读核查 / 独占预算池]
     REVIEW --> NOTE[结构化标注与交付覆盖]
     NOTE --> FOLLOW[有界追加或保留版本的修订]
-    FOLLOW --> SAVE[权威消息与终态持久化]
-    NOTE --> SAVE
-    SAVE --> UI
-    SAVE --> PG[(PostgreSQL)]
+    FOLLOW --> ATOMIC[单事务 4 表原子交付 + expire_lease]
+    NOTE --> ATOMIC
+    ATOMIC -->|persistence_status=saved| UI
+    ATOMIC -->|SQL summary_only 轻投影| UI
+    ATOMIC --> PG[(PostgreSQL)]
     RAG --> PG
     API --> USERPRED[用户 Prediction / Outcome]
     USERPRED --> PG
