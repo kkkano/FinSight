@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections import OrderedDict
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -23,7 +22,6 @@ async def make_pipeline(monkeypatch, runtime_environment):
     opened = []
     monkeypatch.setattr(loop, "financial_tools", lambda: {})
     monkeypatch.setattr(service, "_ACTIVE", {})
-    monkeypatch.setattr(service, "_ACTIONS", OrderedDict())
 
     def create(turns, *, persist=None, after_chunk=None, output_mode=None, initial_seq=0, index_report=None, tools=None):
         monkeypatch.setattr(loop, "financial_tools", lambda: tools or {})
@@ -43,7 +41,7 @@ async def make_pipeline(monkeypatch, runtime_environment):
             return result
 
         deps = SimpleNamespace(persist_run_event=commit,
-            update_session_context=lambda **kwargs: updates.append(kwargs),
+            update_session_context=lambda **kwargs: (order.append("context-updated"), updates.append(kwargs)),
             schedule_report_index=index_report or (lambda **_kwargs: True))
         stream = service.run_agent_pipeline(deps=deps, query="协议请求", thread_id="event-session",
             run_id=context.run_id, run_context=context, initial_seq=initial_seq, message_id="server-message",
@@ -114,7 +112,7 @@ async def test_done_waits_for_real_commit_and_keeps_raw_content_in_every_project
     async def consume():
         async for event in run.stream:
             if event["type"] == "done":
-                assert run.order == ["commit-start", "commit-finished"]
+                assert run.order == ["commit-start", "commit-finished", "context-updated"]
             emitted.append(event)
 
     task = asyncio.create_task(consume())
@@ -136,6 +134,7 @@ async def test_done_waits_for_real_commit_and_keeps_raw_content_in_every_project
     assert terminal[0]["response"] == run.saved[0]["response"] == RAW_ANSWER
     assert terminal[0]["blocks"][0]["content"] == RAW_ANSWER
     assert run.updates[0]["response_markdown"] == RAW_ANSWER
+    assert run.order == ["commit-start", "commit-finished", "context-updated"]
     assert [item["seq"] for item in emitted] == list(range(3, 3 + len(emitted)))
     assert run.context.status == "completed"
 
@@ -201,19 +200,35 @@ async def test_failed_final_persistence_never_emits_done_or_publishable(make_pip
     assert terminal[0]["publishable"] is False
     assert terminal[0]["run_status"] == run.context.status == "persistence_failed"
     assert terminal[0]["response"] == RAW_ANSWER
+    assert run.updates == []
     assert "private database" not in str(emitted)
 
 
 @pytest.mark.asyncio
 async def test_report_index_failure_cannot_become_publishable_done(make_pipeline):
-    review = {"verdict": "pass", "findings": [], "coverage": []}
-    run = make_pipeline([text_turn(RAW_ANSWER), tool_turn(("review", "submit_review", review))],
-                        output_mode="investment_report", index_report=lambda **_kwargs: False)
+    from backend.agent_runtime.envelope import ToolResult
+    from backend.agent_runtime.registry import ToolSpec, schema
+    quote = ToolSpec("get_stock_price", "合成报价", schema({"ticker": {"type": "string"}}, ["ticker"]),
+        lambda args: ToolResult(status="ok", kind="quote", data={"ticker": args["ticker"], "price": 42},
+            sources=[{"title": "合成价格", "url": "https://example.test/quote"}]), financial=True, enveloped=True)
+    review = {"verdict": "pass", "findings": [], "coverage": [{"requirement": "说明价格", "met": True}]}
+    answer = "合成报价为 42 美元。[1]"
+
+    async def fail_atomic_report_commit(event):
+        assert event["publishable"] is True and isinstance(event.get("report"), dict)
+        return {**event, "persistence_status": "failed", "run_status": "persistence_failed",
+                "success": False, "publishable": False, "error_code": "conversation_persistence_failed"}
+
+    run = make_pipeline([tool_turn(("q", "get_stock_price", {"ticker": "TEST"})), text_turn(answer),
+                         tool_turn(("review", "submit_review", review))],
+                        output_mode="investment_report", tools={"get_stock_price": quote},
+                        persist=fail_atomic_report_commit)
     emitted = [event async for event in run.stream]
     terminal = [item for item in emitted if item["type"] in TERMINALS]
     assert len(terminal) == len(run.saved) == 1
     assert terminal[0]["type"] == "error"
-    assert terminal[0]["error_code"] == "report_persistence_failed"
+    assert terminal[0]["run_status"] == "persistence_failed"
     assert terminal[0]["publishable"] is False
-    assert terminal[0]["response"] == RAW_ANSWER
-    assert run.context.status == "failed"
+    assert terminal[0]["response"] == answer
+    assert run.updates == []
+    assert run.context.status == "persistence_failed"

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ModelPickerButton } from './settings/ModelPickerButton';
 import type { KeyboardEvent } from 'react';
-import { ArrowUp, Paperclip, Square, X, Plus, ImagePlus, Loader2 } from 'lucide-react';
+import { ArrowUp, FileText, Paperclip, Sparkles, Square, X, Plus, ImagePlus, Loader2 } from 'lucide-react';
 
 import { useChatStream } from '../hooks/useChatStream';
 import { usePngAttachments } from '../hooks/usePngAttachments';
@@ -155,12 +155,37 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
 
   return (
     <div className={`chat-composer ${styles.composerOuter}`}>
+      {!hasUserMessages && !isChatLoading && (
+        <div className={styles.starterGrid} aria-label="快捷研究模板">
+          {suggestions.map((suggestion) => (
+            <button
+              key={suggestion.label}
+              type="button"
+              className={styles.starterCard}
+              onClick={() => {
+                setOutputMode(suggestion.report ? 'investment_report' : 'chat');
+                setComposerText(suggestion.prompt);
+                inputRef.current?.focus();
+              }}
+              disabled={isChatLoading}
+            >
+              <div className="flex w-full items-center justify-between gap-2">
+                <span className="truncate text-[13px] font-medium text-t-text">{suggestion.label}</span>
+                {suggestion.report && (
+                  <span className="shrink-0 rounded-full bg-t-accent/12 px-2 py-0.5 text-[10.5px] font-medium text-t-accent">深度研究</span>
+                )}
+              </div>
+              <span className="line-clamp-1 w-full text-[11.5px] text-t-text3">{suggestion.description || suggestion.prompt}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {!skills.open && <SelectedSkills skills={skills.selected} onRemove={skills.remove} />}
-      {unsupportedModel && <div className="mx-auto mb-2 max-w-[760px] text-sm text-fin-danger" role="alert">
+      {unsupportedModel && <div className="mx-auto mb-2 text-sm text-fin-danger" style={{ maxWidth: 'var(--t-chat-max, 780px)' }} role="alert">
         <span>{zh.chat.unsupportedModel}</span><ModelPickerButton label={zh.chat.changeModel} />
       </div>}
-      {png.error && <p className="mx-auto mb-2 max-w-[760px] text-sm text-fin-danger" role="alert">{researchFailureMessage({ error_code: png.errorCode })}</p>}
-      {png.attachments.length > 0 && <div className="mx-auto mb-3 max-w-[760px]" data-testid="chat-image-attachments">
+      {png.error && <p className="mx-auto mb-2 text-sm text-fin-danger" style={{ maxWidth: 'var(--t-chat-max, 780px)' }} role="alert">{researchFailureMessage({ error_code: png.errorCode })}</p>}
+      {png.attachments.length > 0 && <div className="mx-auto mb-3" style={{ maxWidth: 'var(--t-chat-max, 780px)' }} data-testid="chat-image-attachments">
         <div className="flex flex-wrap gap-3">{png.attachments.map((attachment) => <div key={attachment.id} className="relative rounded-lg border border-t-border bg-t-card p-1.5">
           <img src={attachment.data_url} alt={'附件：' + attachment.name} className="h-20 w-24 rounded object-contain" />
           <p className="mt-1 max-w-24 truncate text-[11px] text-t-text3" title={attachment.name}>{attachment.name}</p>
@@ -173,7 +198,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
         </p>}
       </div>}
       {activeSelections.length > 0 && (
-        <div className="max-w-[760px] mx-auto mb-2">
+        <div className="mx-auto mb-2" style={{ maxWidth: 'var(--t-chat-max, 780px)' }}>
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 text-amber-500 text-xs font-medium max-w-[400px] border border-amber-500/20">
             <Paperclip size={12} className="shrink-0" />
             <span className="truncate">
@@ -232,12 +257,34 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
             className={styles.composerAction}>
             {png.reading ? <Loader2 size={17} className="animate-spin" /> : <ImagePlus size={17} />}
           </button>}
+          {!isChatLoading && <button
+            type="button"
+            onClick={() => {
+              if (skills.open) {
+                skills.close();
+              } else {
+                const next = input.trim() ? `${input.replace(/\s*$/, '')} /` : '/';
+                setComposerText(next, next.length);
+                inputRef.current?.focus();
+              }
+            }}
+            aria-label="选择研究技能"
+            aria-expanded={skills.open}
+            title="选择专业投研技能（也可以直接输入 / 唤起）"
+            className={`${styles.composerAction} ${skills.open || skills.selected.length > 0 ? styles.composerActionActive : ''}`}
+          >
+            <Sparkles size={15} />
+            <span className="hidden sm:inline">技能</span>
+            {skills.selected.length > 0 && <span className="num text-[11px]">{skills.selected.length}</span>}
+          </button>}
           {!isChatLoading && <button type="button" data-testid="chat-report-toggle-btn"
             onClick={() => setOutputMode(outputMode === 'investment_report' ? 'chat' : 'investment_report')}
             disabled={!canGenerateReport} aria-pressed={outputMode === 'investment_report'}
-            className={`${styles.composerAction} disabled:opacity-50`}
-            style={outputMode === 'investment_report' ? { color: 'rgb(var(--t-accent))', background: 'var(--t-accent-soft)' } : undefined}
-            title={canGenerateReport ? zh.chat.reportEnabledTitle : zh.chat.reportDisabledTitle}>深度研究</button>}
+            className={`${styles.composerAction} ${outputMode === 'investment_report' ? styles.composerActionActive : ''} disabled:opacity-45`}
+            title={canGenerateReport ? zh.chat.reportEnabledTitle : zh.chat.reportDisabledTitle}>
+            <FileText size={15} />
+            <span>深度研究</span>
+          </button>}
           <div className={styles.composerModel}><ModelPickerButton /></div>
           {isChatLoading && input.trim() && <button type="button" onClick={handleSend} disabled={sendingInstruction}
             data-testid="chat-steer-btn" className="flex h-9 w-9 items-center justify-center rounded-lg bg-t-accent text-white dark:text-[#0e1014] disabled:opacity-50"
@@ -270,21 +317,6 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
         <span>{isChatLoading ? 'Enter 追加要求 · Esc 停止' : 'Enter 发送 · Shift + Enter 换行 · / 选择技能'}</span>
         <AiDisclaimer variant="compact" />
       </div>
-      {!hasUserMessages && !isChatLoading && <div className="mx-auto mt-2 flex max-w-[760px] flex-wrap justify-center gap-2 text-[11px]">
-          {suggestions.map((suggestion) => (
-            <button
-              key={suggestion.label}
-              className="min-h-9 px-3 py-1.5 rounded-full text-xs border border-t-border/60 text-t-text2 hover:border-t-accent/60 hover:text-t-accent transition-colors"
-              onClick={() => {
-                if (suggestion.report) setOutputMode('investment_report');
-                setComposerText(suggestion.prompt);
-              }}
-              disabled={isChatLoading}
-            >
-              {suggestion.label}
-            </button>
-          ))}
-        </div>}
     </div>
   );
 };

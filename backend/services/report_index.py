@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import text
 
 from backend.report.quality_engine import apply_quality_to_report
+from backend.services.conversation_store import jsonb_text
 from backend.services.database import create_core_engine, resolve_core_postgres_dsn
 
 
@@ -101,7 +102,7 @@ def _derive_quality_fields(report: dict[str, Any]) -> tuple[str, int, str]:
     quality, blocked = apply_quality_to_report(report)
     state = str(quality.get("state") or "pass").strip().lower() or "pass"
     publishable = 0 if blocked or quality.get("publishable") is False else 1
-    reasons_json = json.dumps(quality.get("reasons") or [], ensure_ascii=False)
+    reasons_json = jsonb_text(quality.get("reasons") or [])
     return state, publishable, reasons_json
 
 
@@ -147,8 +148,133 @@ class UnavailableReportIndexStore:
         return unavailable
 
 
+def upsert_report_on_connection(
+    conn: Any,
+    *,
+    session_id: str,
+    report: dict[str, Any],
+    trace_digest: dict[str, Any] | None = None,
+    include_blocked: bool = False,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    """在调用方事务连接上原子写入报告与引用；由 SQL 租户条件强制隔离 user_id。"""
+    owner = _report_owner(session_id, user_id)
+    report_id = str(report.get("report_id") or "").strip()
+    if not report_id:
+        raise ValueError("report.report_id is required")
+    report_copy = dict(report)
+    if isinstance(report.get("meta"), dict):
+        report_copy["meta"] = dict(report["meta"])
+    quality_state, publishable_raw, quality_reasons = _derive_quality_fields(report_copy)
+    publishable = bool(publishable_raw)
+    if not publishable and not include_blocked:
+        return {
+            "report_id": report_id,
+            "session_id": session_id,
+            "quality_state": quality_state,
+            "publishable": False,
+            "skipped": "quality_blocked",
+        }
+    confidence = report_copy.get("confidence_score")
+    try:
+        confidence_value = float(confidence) if confidence is not None else None
+    except (TypeError, ValueError):
+        confidence_value = None
+    meta = report_copy.get("meta") if isinstance(report_copy.get("meta"), dict) else {}
+    params = {
+        "report_id": report_id,
+        "user_id": owner,
+        "session_id": session_id,
+        "ticker": str(report_copy.get("ticker") or "").strip() or None,
+        "title": str(report_copy.get("title") or "").strip() or None,
+        "summary": str(report_copy.get("summary") or "").strip() or None,
+        "tags": jsonb_text(report_copy.get("tags") if isinstance(report_copy.get("tags"), list) else []),
+        "generated_at": str(report_copy.get("generated_at") or "").strip() or _now_iso(),
+        "confidence_score": confidence_value,
+        "trace_digest": jsonb_text(trace_digest or {}),
+        "report": jsonb_text(report_copy),
+        "quality_state": quality_state,
+        "publishable": publishable,
+        "quality_reasons": quality_reasons,
+        "source_type": str(report_copy.get("source_type") or meta.get("source_type") or "ai_generated").strip() or "ai_generated",
+        "filing_type": str(report_copy.get("filing_type") or "").strip() or None,
+        "publisher": str(report_copy.get("publisher") or "").strip() or None,
+    }
+    upserted_owner = conn.execute(
+        text(
+            "INSERT INTO reports(report_id,user_id,session_id,ticker,title,summary,tags,generated_at,"
+            "confidence_score,trace_digest,report,quality_state,publishable,quality_reasons,"
+            "source_type,filing_type,publisher) VALUES (:report_id,:user_id,:session_id,:ticker,"
+            ":title,:summary,CAST(:tags AS jsonb),CAST(:generated_at AS timestamptz),:confidence_score,"
+            "CAST(:trace_digest AS jsonb),CAST(:report AS jsonb),:quality_state,:publishable,"
+            "CAST(:quality_reasons AS jsonb),:source_type,:filing_type,:publisher) "
+            "ON CONFLICT(report_id) DO UPDATE SET session_id=excluded.session_id,"
+            "ticker=excluded.ticker,title=excluded.title,summary=excluded.summary,tags=excluded.tags,"
+            "generated_at=excluded.generated_at,confidence_score=excluded.confidence_score,"
+            "trace_digest=excluded.trace_digest,report=excluded.report,quality_state=excluded.quality_state,"
+            "publishable=excluded.publishable,quality_reasons=excluded.quality_reasons,"
+            "source_type=excluded.source_type,filing_type=excluded.filing_type,publisher=excluded.publisher,"
+            "updated_at=now() WHERE reports.user_id=excluded.user_id RETURNING user_id"
+        ),
+        params,
+    ).scalar_one_or_none()
+    if upserted_owner is None:
+        raise ReportIndexStoreUnavailable("report_id belongs to another authenticated user")
+    conn.execute(
+        text("DELETE FROM report_citations WHERE report_id=:report_id AND user_id=:user_id"),
+        {"report_id": report_id, "user_id": owner},
+    )
+    seen: set[str] = set()
+    for item in report_copy.get("citations") or []:
+        citation = _normalize_citation_item(item)
+        if not citation:
+            continue
+        source_id = _clean_text(citation.get("source_id"))
+        if source_id in seen:
+            continue
+        seen.add(source_id)
+        conn.execute(
+            text(
+                "INSERT INTO report_citations(report_id,user_id,session_id,source_id,title,url,snippet,"
+                "published_date,confidence,citation) VALUES (:report_id,:user_id,:session_id,:source_id,"
+                ":title,:url,:snippet,:published_date,:confidence,CAST(:citation AS jsonb))"
+            ),
+            {
+                "report_id": report_id,
+                "user_id": owner,
+                "session_id": session_id,
+                "source_id": source_id,
+                "title": citation.get("title"),
+                "url": citation.get("url"),
+                "snippet": citation.get("snippet"),
+                "published_date": citation.get("published_date"),
+                "confidence": citation.get("confidence"),
+                "citation": jsonb_text(citation),
+            },
+        )
+    return {"report_id": report_id, "session_id": session_id}
+
+
+def delete_session_on_connection(
+    conn: Any,
+    *,
+    session_id: str,
+    user_id: str | None = None,
+) -> dict[str, int]:
+    owner = _report_owner(session_id, user_id)
+    citations = conn.execute(
+        text("DELETE FROM report_citations WHERE user_id=:user_id AND session_id=:session_id"),
+        {"user_id": owner, "session_id": session_id},
+    )
+    reports = conn.execute(
+        text("DELETE FROM reports WHERE user_id=:user_id AND session_id=:session_id"),
+        {"user_id": owner, "session_id": session_id},
+    )
+    return {"reports": int(reports.rowcount or 0), "citations": int(citations.rowcount or 0)}
+
+
 class ReportIndexStore:
-    """报告、引用与分享的 PostgreSQL 租户存储。"""
+    """报告、引用与分享的 PostgreSQL 租户存储（应用层 SQL 强制 user_id 隔离）。"""
 
     def __init__(self, *, dsn: str | None = None, engine: Any | None = None) -> None:
         self._engine = engine if engine is not None else create_core_engine(dsn=dsn)
@@ -162,99 +288,15 @@ class ReportIndexStore:
         include_blocked: bool = False,
         user_id: str | None = None,
     ) -> dict[str, Any]:
-        owner = _report_owner(session_id, user_id)
-        report_id = str(report.get("report_id") or "").strip()
-        if not report_id:
-            raise ValueError("report.report_id is required")
-        quality_state, publishable_raw, quality_reasons = _derive_quality_fields(report)
-        publishable = bool(publishable_raw)
-        if not publishable and not include_blocked:
-            return {
-                "report_id": report_id,
-                "session_id": session_id,
-                "quality_state": quality_state,
-                "publishable": False,
-                "skipped": "quality_blocked",
-            }
-        confidence = report.get("confidence_score")
-        try:
-            confidence_value = float(confidence) if confidence is not None else None
-        except (TypeError, ValueError):
-            confidence_value = None
-        meta = report.get("meta") if isinstance(report.get("meta"), dict) else {}
-        params = {
-            "report_id": report_id,
-            "user_id": owner,
-            "session_id": session_id,
-            "ticker": str(report.get("ticker") or "").strip() or None,
-            "title": str(report.get("title") or "").strip() or None,
-            "summary": str(report.get("summary") or "").strip() or None,
-            "tags": json.dumps(report.get("tags") if isinstance(report.get("tags"), list) else [], ensure_ascii=False),
-            "generated_at": str(report.get("generated_at") or "").strip() or _now_iso(),
-            "confidence_score": confidence_value,
-            "trace_digest": json.dumps(trace_digest or {}, ensure_ascii=False),
-            "report": json.dumps(report, ensure_ascii=False),
-            "quality_state": quality_state,
-            "publishable": publishable,
-            "quality_reasons": quality_reasons,
-            "source_type": str(report.get("source_type") or meta.get("source_type") or "ai_generated").strip() or "ai_generated",
-            "filing_type": str(report.get("filing_type") or "").strip() or None,
-            "publisher": str(report.get("publisher") or "").strip() or None,
-        }
         with self._engine.begin() as conn:
-            upserted_owner = conn.execute(
-                text(
-                    "INSERT INTO reports(report_id,user_id,session_id,ticker,title,summary,tags,generated_at,"
-                    "confidence_score,trace_digest,report,quality_state,publishable,quality_reasons,"
-                    "source_type,filing_type,publisher) VALUES (:report_id,:user_id,:session_id,:ticker,"
-                    ":title,:summary,CAST(:tags AS jsonb),CAST(:generated_at AS timestamptz),:confidence_score,"
-                    "CAST(:trace_digest AS jsonb),CAST(:report AS jsonb),:quality_state,:publishable,"
-                    "CAST(:quality_reasons AS jsonb),:source_type,:filing_type,:publisher) "
-                    "ON CONFLICT(report_id) DO UPDATE SET session_id=excluded.session_id,"
-                    "ticker=excluded.ticker,title=excluded.title,summary=excluded.summary,tags=excluded.tags,"
-                    "generated_at=excluded.generated_at,confidence_score=excluded.confidence_score,"
-                    "trace_digest=excluded.trace_digest,report=excluded.report,quality_state=excluded.quality_state,"
-                    "publishable=excluded.publishable,quality_reasons=excluded.quality_reasons,"
-                    "source_type=excluded.source_type,filing_type=excluded.filing_type,publisher=excluded.publisher,"
-                    "updated_at=now() WHERE reports.user_id=excluded.user_id RETURNING user_id"
-                ),
-                params,
-            ).scalar_one_or_none()
-            if upserted_owner is None:
-                raise ReportIndexStoreUnavailable("report_id belongs to another authenticated user")
-            conn.execute(
-                text("DELETE FROM report_citations WHERE report_id=:report_id AND user_id=:user_id"),
-                {"report_id": report_id, "user_id": owner},
+            return upsert_report_on_connection(
+                conn,
+                session_id=session_id,
+                report=report,
+                trace_digest=trace_digest,
+                include_blocked=include_blocked,
+                user_id=user_id,
             )
-            seen: set[str] = set()
-            for item in report.get("citations") or []:
-                citation = _normalize_citation_item(item)
-                if not citation:
-                    continue
-                source_id = _clean_text(citation.get("source_id"))
-                if source_id in seen:
-                    continue
-                seen.add(source_id)
-                conn.execute(
-                    text(
-                        "INSERT INTO report_citations(report_id,user_id,session_id,source_id,title,url,snippet,"
-                        "published_date,confidence,citation) VALUES (:report_id,:user_id,:session_id,:source_id,"
-                        ":title,:url,:snippet,:published_date,:confidence,CAST(:citation AS jsonb))"
-                    ),
-                    {
-                        "report_id": report_id,
-                        "user_id": owner,
-                        "session_id": session_id,
-                        "source_id": source_id,
-                        "title": citation.get("title"),
-                        "url": citation.get("url"),
-                        "snippet": citation.get("snippet"),
-                        "published_date": citation.get("published_date"),
-                        "confidence": citation.get("confidence"),
-                        "citation": json.dumps(citation, ensure_ascii=False),
-                    },
-                )
-        return {"report_id": report_id, "session_id": session_id}
 
     def list_reports(
         self,
@@ -486,17 +528,8 @@ class ReportIndexStore:
         return {"report": _json_value(row["report"], {}), "published_at": _iso_value(row.get("shared_at"))}
 
     def delete_session(self, *, session_id: str, user_id: str | None = None) -> dict[str, int]:
-        owner = _report_owner(session_id, user_id)
         with self._engine.begin() as conn:
-            citations = conn.execute(
-                text("DELETE FROM report_citations WHERE user_id=:user_id AND session_id=:session_id"),
-                {"user_id": owner, "session_id": session_id},
-            )
-            reports = conn.execute(
-                text("DELETE FROM reports WHERE user_id=:user_id AND session_id=:session_id"),
-                {"user_id": owner, "session_id": session_id},
-            )
-        return {"reports": int(reports.rowcount or 0), "citations": int(citations.rowcount or 0)}
+            return delete_session_on_connection(conn, session_id=session_id, user_id=user_id)
 
 
 _REPORT_INDEX_STORE: ReportIndexStore | UnavailableReportIndexStore | None = None
@@ -521,6 +554,8 @@ def reset_report_index_store_cache() -> None:
 __all__ = [
     "ReportIndexStore",
     "ReportIndexStoreUnavailable",
+    "delete_session_on_connection",
     "get_report_index_store",
     "reset_report_index_store_cache",
+    "upsert_report_on_connection",
 ]

@@ -243,6 +243,52 @@ async def test_budget_finalization_keeps_structured_submission_tool(make_runtime
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("spent,n_results", [(108803, 6), (101402, 9)])
+async def test_long_tool_batch_leaves_room_for_answer(make_runtime, spent, n_results):
+    from backend.agent_runtime.context import tokens
+
+    def evidence(args):
+        return ToolResult(status="ok", kind="document", data=f"INTC-{args['value']} " + "evidence " * 8000)
+
+    tool = control_tool("fixture_read", evidence)
+    calls = [(f"id{i}", tool.name, {"value": str(i)}) for i in range(n_results)]
+    runtime, model, _ = make_runtime([tool_turn(*calls), text_turn(RAW_ANSWER)], tools={tool.name: tool})
+    model.config = replace(model.config, context_window=131072, max_output=16384)
+    runtime.budget.maximum, runtime.budget.spent = 160000, spent - 40
+
+    result = await runtime.run_agent()
+
+    final = model.inputs[-1]
+    views = [message["content"] for message in final["messages"] if message["role"] == "tool"]
+    assert result["summary"] == RAW_ANSWER and runtime.tool_count == n_results
+    assert final["tools"] == [] and len(views) == n_results
+    assert all(f"INTC-{i}" in view for i, view in enumerate(views))
+    assert tokens(final["messages"]) + tokens([]) + final["kwargs"]["max_tokens"] <= 160000 - spent
+    assert 1024 <= final["kwargs"]["max_tokens"] < 16384
+    original = runtime.transcripts["root"][: -1]
+    assert tokens(original) + tokens([]) + 16384 > 160000 - spent
+
+
+@pytest.mark.asyncio
+async def test_zero_token_budget_allows_more_work_and_still_counts_usage(make_runtime, monkeypatch):
+    from backend.config.settings import RuntimeSettings
+
+    monkeypatch.setenv("FINSIGHT_AGENT_TOKEN_BUDGET", "0")
+    assert RuntimeSettings().token_budget == 0
+    tool = control_tool("fixture_read", lambda args: ToolResult(status="ok", kind="document", data=args["value"]))
+    runtime, model, _ = make_runtime([
+        tool_turn(("a", tool.name, {"value": "最近收盘 42.123"})), text_turn(RAW_ANSWER),
+    ], tools={tool.name: tool})
+    runtime.budget.spent = 160000
+
+    result = await runtime.run_agent(max_turns=2)
+
+    assert result["summary"] == RAW_ANSWER
+    assert runtime.tool_count == 1 and runtime.budget.spent == 160080
+    assert model.inputs[0]["tools"] and model.inputs[1]["kwargs"]["max_tokens"] == model.config.max_output
+
+
+@pytest.mark.asyncio
 async def test_budget_still_rejects_when_final_answer_cannot_fit(make_runtime):
     runtime, model, _events = make_runtime([text_turn("不能发起的回答")])
     model.config = replace(model.config, context_window=131072, max_output=16384)

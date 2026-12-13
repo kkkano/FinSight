@@ -21,16 +21,17 @@ test.afterEach(async ({ page }, testInfo) => {
   await testInfo.attach('final-state', { path, contentType: 'image/png' });
 });
 
-async function setup(page: Page) {
-  await page.addInitScript(({ sid }) => {
+async function setup(page: Page, seedLocalHistory = true) {
+  await page.addInitScript(({ sid, seedLocalHistory }) => {
     if (sessionStorage.getItem('persistence-fixture-initialized')) return;
     sessionStorage.setItem('persistence-fixture-initialized', '1');
     sessionStorage.setItem('finsight-welcome-gate-passed', '1');
+    if (!seedLocalHistory) return;
     localStorage.setItem('finsight-session-id', sid);
     localStorage.setItem(`finsight-messages:${sid}`, JSON.stringify([
       { id: 'prior-answer', role: 'assistant', content: 'Saved thread restored', timestamp: 1 },
     ]));
-  }, { sid: SESSION });
+  }, { sid: SESSION, seedLocalHistory });
   await page.route('**/src/api/supabaseClient.ts*', (route) => route.fulfill({
     contentType: 'application/javascript', body: `
       let session = { user: { id: '${USER}', email: null }, access_token: 'fixture-token' };
@@ -70,6 +71,42 @@ async function snapshot(page: Page) {
       lastContent: state.messages.at(-1)?.content };
   });
 }
+
+test('设备没有本地历史时从账号恢复对话列表和正文，刷新仍能打开', async ({ page }) => {
+  await setup(page, false);
+  const threads = [SESSION, `public:${USER}:older-thread`];
+  const titles = ['INTC 最新研究', 'AMD 已保存研究'];
+  const replies = [ANSWER, 'AMD 的历史回答已经保存。'];
+  const now = Date.now();
+  await page.route((url) => url.pathname === '/api/conversations' && url.searchParams.has('summary_only'), (route) => {
+    expect(route.request().headers()['authorization']).toBe('Bearer fixture-token');
+    return json(route, { success: true, items: threads.map((sid, index) => ({
+      session_id: sid, title: titles[index], message_count: 2,
+      updated_at: now / 1000 - index * 600, created_at: now / 1000 - index * 600,
+    })) });
+  });
+  await page.route('**/api/conversations/**', (route) => {
+    const sid = decodeURIComponent(new URL(route.request().url()).pathname.split('/').at(-1)!);
+    const index = threads.indexOf(sid);
+    return json(route, { success: true, session_id: sid, conversation: index < 0 ? {} : { messages: [
+      { id: 'question', role: 'user', content: titles[index], timestamp: now - index * 600_000 - 1 },
+      { id: 'answer', role: 'assistant', content: replies[index], timestamp: now - index * 600_000,
+        run_status: 'completed', answer_status: 'complete' },
+    ] } });
+  });
+  await page.goto('/chat');
+  await expect(page.locator('#chat-scroll-container').getByText(ANSWER, { exact: true })).toBeVisible();
+  expect((await snapshot(page)).sessionId).toBe(SESSION);
+  await expect(page.getByTestId('conversation-item').getByText(titles[1], { exact: true })).toBeVisible();
+
+  await page.goto('/history?tab=conversations');
+  await page.getByTestId('history-conversation').getByText(titles[1], { exact: true }).click();
+  await expect(page).toHaveURL(/\/chat$/);
+  await expect(page.locator('#chat-scroll-container').getByText(replies[1], { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#chat-scroll-container').getByText(replies[1], { exact: true })).toBeVisible();
+  expect((await snapshot(page)).sessionId).toBe(threads[1]);
+});
 
 test('首次认证与token刷新保留自己的已存会话', async ({ page }) => {
   await setup(page);

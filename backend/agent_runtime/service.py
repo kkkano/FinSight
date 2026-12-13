@@ -1,7 +1,6 @@
 """唯一研究入口与完成、取消、失败三类终态。"""
 import asyncio
 import os
-from collections import OrderedDict
 from contextlib import suppress
 
 from .config import resolve_model
@@ -9,7 +8,7 @@ from .diagnostics import error_info, exception_code
 from .model import ModelTransport, ModelProtocolError, cached_tool_capability, verify_tool_capability
 from .limits import LeaseLimiter, CapacityExceeded
 from .events import EventSink
-from .finalize import completed_event, initial_answer, persist_event
+from .finalize import completed_event, initial_answer, persist_event, update_session_after_commit
 from .loop import AgentRuntime
 
 
@@ -40,6 +39,10 @@ async def run_agent_pipeline(*, deps, query, thread_id, run_id, run_context, ui_
                 _ACTIVE[(run_context.owner, run_id)] = runtime
                 if ui.get("resume_from_run_id"):
                     await asyncio.to_thread(runtime.data.restore, ui["resume_from_run_id"])
+                else:
+                    for previous_run_id in ui.get("auto_restore_run_ids") or ():
+                        if await asyncio.to_thread(runtime.data.restore, previous_run_id):
+                            break
                 if output_mode in {"report", "investment_report"}:
                     runtime.report_title = "研究报告"
                 await sink.emit("run.accepted", {"runtime": "agent_runtime", "status": "running"})
@@ -62,6 +65,8 @@ async def run_agent_pipeline(*, deps, query, thread_id, run_id, run_context, ui_
             try:
                 event.update(seq=sink.seq + 1, attempt_id=sink.epoch, stream_epoch=sink.epoch)
                 committed = await asyncio.shield(persist_event(event, deps))
+                if runtime is not None:
+                    await update_session_after_commit(runtime, committed, deps)
                 run_context.finish(committed.get("run_status", "failed"))
                 await publish(committed)
             except Exception:
@@ -71,8 +76,6 @@ async def run_agent_pipeline(*, deps, query, thread_id, run_id, run_context, ui_
                                  "message": "回答已生成，但未保存成功"})
             finally:
                 if runtime:
-                    for key, value in runtime.actions.items():
-                        _ACTIONS[(run_context.owner, run_id, key)] = value
                     _ACTIVE.pop((run_context.owner, run_id), None)
                     with suppress(Exception):
                         await runtime.close()
@@ -95,7 +98,6 @@ async def run_agent_pipeline(*, deps, query, thread_id, run_id, run_context, ui_
 
 
 _ACTIVE = {}
-_ACTIONS = OrderedDict()
 
 def cached_model_capability() -> dict | None:
     try:

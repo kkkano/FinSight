@@ -188,6 +188,12 @@ function App() {
   const setAuthIdentity = useStore((state) => state.setAuthIdentity);
   const setEntryMode = useStore((state) => state.setEntryMode);
   const setSessionId = useStore((state) => state.setSessionId);
+  const ownerId = useStore((state) => state.authIdentity?.userId);
+  const refreshConversationSummaries = useStore((state) => state.refreshConversationSummaries);
+
+  useEffect(() => {
+    if (ownerId) void refreshConversationSummaries();
+  }, [ownerId, refreshConversationSummaries]);
 
   useEffect(() => {
     const client = getSupabaseClient();

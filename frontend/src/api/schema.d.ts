@@ -1828,6 +1828,10 @@ export interface components {
         };
         /** ValidationError */
         ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
             /** Location */
             loc: (string | number)[];
             /** Message */
@@ -1979,7 +1983,9 @@ export interface operations {
     };
     list_conversations_api_conversations_get: {
         parameters: {
-            query?: never;
+            query?: {
+                summary_only?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1993,6 +1999,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

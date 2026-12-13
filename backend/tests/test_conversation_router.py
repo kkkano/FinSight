@@ -197,6 +197,26 @@ def test_conversation_router_persists_messages_and_deletes_record():
     assert ("user", "public:user:thread") not in records
 
 
+def test_conversation_sidebar_lists_saved_threads_without_loading_bodies_into_the_response():
+    client, records = _build_store_client()
+    sid = "public:user:stored-thread"
+    welcome = {"id": "welcome", "role": "assistant", "content": "Welcome"}
+    answer = {"id": "answer", "role": "assistant", "content": "Stored answer",
+              "run_status": "completed", "answer_status": "partial"}
+    records[("user", sid)] = {"session_id": sid, "title": "INTC analysis", "messages": [
+        welcome, {"id": "question", "role": "user", "content": "Analyze INTC"}, answer]}
+    records[("user", "public:user:empty")] = {"session_id": "public:user:empty", "messages": [welcome]}
+    records[("other", "public:other:private")] = {"session_id": "public:other:private", "messages": [answer]}
+
+    response = client.get("/api/conversations", params={"summary_only": True}).json()
+    assert response["count"] == 1
+    summary = response["items"][0]
+    assert (summary["session_id"], summary["message_count"], summary["run_status"], summary["answer_status"]) == (
+        sid, 2, "completed", "partial")
+    assert "messages" not in summary and "Stored answer" not in str(summary)
+    assert client.get("/api/conversations/" + sid).json()["conversation"]["messages"][-1] == answer
+
+
 def test_conversation_router_rejects_bad_session_id():
     def resolve_thread_id(_session_id: str | None) -> str:
         raise ValueError("session_id format invalid")

@@ -168,10 +168,17 @@ export class ModelSelectionRequiredError extends Error {
 }
 
 export function getModelSelectionHeaders(): Record<string, string> {
-  const { selection, pendingCustom } = useModelSelectionStore.getState();
+  const { selection, pendingCustom, catalog } = useModelSelectionStore.getState();
   if (pendingCustom) throw new ModelSelectionRequiredError();
   if (!selection) return {};
-  const bytes = new TextEncoder().encode(JSON.stringify(selection));
+  const currentSystemModel = selection.source === 'system'
+    ? catalog.find((model) => model.id === selection.model_id)
+    : undefined;
+  const requestSelection = currentSystemModel && selection.effort
+    && !currentSystemModel.effort_options.includes(selection.effort)
+    ? { ...selection, effort: undefined }
+    : selection;
+  const bytes = new TextEncoder().encode(JSON.stringify(requestSelection));
   const binary = Array.from(bytes, (byte) => String.fromCharCode(byte)).join('');
   return { [MODEL_SELECTION_HEADER]: btoa(binary) };
 }

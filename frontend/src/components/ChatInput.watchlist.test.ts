@@ -14,12 +14,13 @@ describe('buildChatSuggestions', () => {
 
     expect(suggestions).toHaveLength(4);
     expect(suggestions.map((item) => item.label)).toEqual([
-      '> AAPL 分析',
-      '> MSFT 分析',
-      '> NVDA 分析',
-      '> TSLA 分析',
+      'AAPL 深度研究报告',
+      'AAPL 对比 MSFT',
+      'NVDA 综合分析',
+      'TSLA 综合分析',
     ]);
     expect(suggestions[0].prompt).toContain('AAPL');
+    expect(suggestions[0].report).toBe(true);
   });
 
   it('keeps the four built-in suggestions when watchlist is empty', () => {

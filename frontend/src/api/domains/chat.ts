@@ -28,6 +28,11 @@ export const chatApi = {
     const response = await api.get(`/api/execute/runs/${encodeURIComponent(runId)}`, { signal });
     return response.data;
   },
+  async listConversationSummaries(signal?: AbortSignal): Promise<Array<Record<string, unknown>>> {
+    const { data } = await api.get('/api/conversations', { params: { summary_only: true }, signal });
+    if (data.success !== true || !Array.isArray(data.items)) throw new Error('会话列表格式无效');
+    return data.items;
+  },
 async createConversation(
     sessionId?: string,
     payload?: {

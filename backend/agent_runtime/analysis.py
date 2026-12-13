@@ -487,8 +487,7 @@ def render_chart(data: RunData, dataset_ref: str, title: str, chart_type: str,
                                "chart_type": "candlestick" if has_ohlc else "line", "baseline_included": baseline_included,
                                "periods": len(subset) - 1 if baseline_included else len(subset)})
         artifact["data"]["panels"] = panels
-    if not any(a["artifact_id"] == artifact["artifact_id"] for a in data.artifacts):
-        data.artifacts.append(artifact)
+    data.add_artifact(artifact)
     return artifact
 
 

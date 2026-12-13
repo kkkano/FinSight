@@ -140,14 +140,15 @@ describe('chat retry and recovery', () => {
     });
     await useChatStream(session).send('分析当前指标');
     expect(sent.mock.calls[0][0].context).toMatchObject({selected_metric:{id:'trailing_pe',value:25},
-      time_range:{start:'2026-10-01',end:'2026-10-31'},data_refs:['existing-reference'],watchlist_auto_confirm:false,show_provider_reasoning:false});
+      time_range:{start:'2026-10-01',end:'2026-10-31'},data_refs:['existing-reference'],show_provider_reasoning:false});
     expect(sent.mock.calls[0][0].show_provider_reasoning).toBe(false);
     state.setWatchlistAutoConfirm(true); state.setShowProviderReasoning(true);
     await useChatStream(session).send('再看一次');
-    expect(sent.mock.calls[1][0].context).toMatchObject({watchlist_auto_confirm:true,show_provider_reasoning:true});
+    expect(sent.mock.calls[1][0].context).toMatchObject({show_provider_reasoning:true});
     state.setAuthIdentity({userId:'other-owner',email:null});
     await useChatStream(useStore.getState().sessionId).send('新账号问题');
-    expect(sent.mock.calls[2][0].context).toMatchObject({watchlist_auto_confirm:false,show_provider_reasoning:false});
+    expect(sent.mock.calls[2][0].context).toMatchObject({show_provider_reasoning:false});
+    for (const [request] of sent.mock.calls) expect(request.context).not.toHaveProperty('watchlist_auto_confirm');
     expect(sent.mock.calls[2][0].context?.data_refs).toBeUndefined();
   });
 
@@ -166,7 +167,9 @@ describe('chat retry and recovery', () => {
     await useChatStream(sessionId).send('分析这份公告并生成报告', { outputMode: 'investment_report' });
     const originalRequest = send.mock.calls[0][0];
     const answer = useStore.getState().messages.at(-1)!;
+    const legacyContext = { ...answer.requestSnapshot?.context, watchlist_auto_confirm: true };
     useStore.getState().updateMessage(answer.id, {
+      requestSnapshot: { ...answer.requestSnapshot!, context: legacyContext },
       evidence_pool: [{ title: 'Old source' }] as Message['evidence_pool'],
       thinking: [{ stage: 'old', message: 'Old thinking', timestamp: 'old' }],
       data_origin: 'LLM', as_of: 'old', fallback_used: true, tried_sources: ['old'], responseTime: 120,
@@ -198,7 +201,7 @@ describe('chat retry and recovery', () => {
     expect(retryRequest.options?.output_mode).toBe('investment_report');
     expect(retryRequest.context).toEqual({ active_symbol: '002174.SZ', view: 'chat', selection: {
       type: 'filing', id: 'original-filing', title: 'Original filing',
-    }, show_provider_reasoning:false,watchlist_auto_confirm:false });
+    }, show_provider_reasoning:false });
     expect(retryRequest.history).toEqual(originalRequest.history);
     expect(retryRequest.history?.map((message) => message.content)).toEqual(['Earlier question', 'Earlier answer']);
     expect(retryRequest.run_id).not.toBe(originalRequest.run_id);

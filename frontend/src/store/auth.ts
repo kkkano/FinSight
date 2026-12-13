@@ -38,6 +38,7 @@ setAuthIdentity: (identity) => {
       useModelSelectionStore.getState().setUser(nextUserId || null);
       if (currentUserId === nextUserId) return { authIdentity: normalizedIdentity };
 
+      services.cancelConversationList();
       for (const sessionId of conversationSyncs.keys()) cancelConversationSync(sessionId);
 
       for (const controller of Object.values(state.abortControllersBySession)) {
@@ -68,6 +69,7 @@ setAuthIdentity: (identity) => {
         sessionId: nextSessionId,
         messages: nextMessages,
         conversationSummaries: nextSummaries,
+        conversationListStatus: 'idle',
         isChatLoading: false,
         chatLoadingBySession: {},
         chatStatusBySession: {},

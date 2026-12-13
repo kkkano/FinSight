@@ -196,7 +196,7 @@ export function WorkspaceShell({
           {view === 'today' ? (
             <div className="h-full min-h-0 flex-1 overflow-hidden">
               <div className="h-full min-h-0 overflow-y-auto p-5 max-sm:p-3">
-                <div className="mx-auto max-w-6xl">
+                <div className="mx-auto" style={{ maxWidth: 'var(--t-shell-max)' }}>
                   <TodayPage />
                 </div>
               </div>

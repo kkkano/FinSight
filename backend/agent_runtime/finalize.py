@@ -1,7 +1,11 @@
 """依据结构事实交付并持久化；正文始终是模型实际生成的原文。"""
 import asyncio
 from copy import deepcopy
+from datetime import datetime, timezone
+import hashlib
 import inspect
+import logging
+import re
 import time
 
 from backend.services.run_context import RunContext, run_context_scope
@@ -11,6 +15,41 @@ from .context import dumps
 from .loop import AgentSpec, run
 from .limits import CapacityExceeded
 from .verifier import REVIEW_TIMEOUT_SECONDS, review_answer, should_review
+
+logger = logging.getLogger(__name__)
+
+
+def _report_id(owner: str, run_id: str) -> str:
+    material = f"{owner}:{run_id}".encode("utf-8")
+    return f"rpt_{hashlib.sha256(material).hexdigest()[:24]}"
+
+
+def _extract_summary(response: str, limit: int = 240) -> str:
+    in_fence = False
+    lines: list[str] = []
+    for raw in str(response or "").splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence or not stripped or stripped.startswith("|") or stripped.startswith("---"):
+            if lines:
+                break
+            continue
+        if stripped.startswith("#"):
+            if lines:
+                break
+            continue
+        cleaned = re.sub(r"^\s*[-*+]\s+", "", stripped)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if cleaned:
+            lines.append(cleaned)
+        if sum(len(item) for item in lines) >= limit:
+            break
+    summary = " ".join(lines).strip()
+    if not summary:
+        summary = re.sub(r"\s+", " ", str(response or "")).strip()
+    return summary[:limit]
 
 
 async def _within_budget(runtime, seconds, operation):
@@ -34,7 +73,9 @@ async def initial_answer(runtime):
     reserve = min(REVIEW_TIMEOUT_SECONDS, remaining * .25)
     try:
         return await _within_budget(runtime, remaining - reserve, runtime.run_agent)
-    except TimeoutError:
+    except (TimeoutError, CapacityExceeded) as exc:
+        if isinstance(exc, CapacityExceeded) and str(exc) != "run_token_budget_exhausted":
+            raise
         if not runtime.root_content:
             raise
         if runtime._stream_text:
@@ -42,7 +83,8 @@ async def initial_answer(runtime):
             runtime._answer_parts.append((partial, "length"))
             runtime._stream_text = ""
             runtime.transcripts["root"].append({"role": "assistant", "content": partial})
-        return {"stopped": "deadline", "summary": runtime.root_content}
+        stopped = "token_budget" if isinstance(exc, CapacityExceeded) else "deadline"
+        return {"stopped": stopped, "summary": runtime.root_content}
 
 
 async def _review(runtime, answer, seconds):
@@ -102,15 +144,23 @@ def build_report(runtime, response, quality):
     citations = [{"source_id": str(key), "title": source.get("title", ""), "url": source.get("url") or "",
                   "published_date": str(source.get("published_date") or source.get("as_of") or "")}
                  for key, source in runtime.data.sources.items()]
-    return {"report_id": runtime.context.run_id, "ticker": ", ".join(runtime.observed_tickers) or "RESEARCH",
-            "company_name": "", "title": runtime.report_title or "研究报告", "summary": "",
+    generated_at = datetime.now(timezone.utc).isoformat()
+    return {"report_id": _report_id(runtime.context.owner, runtime.context.run_id),
+            "ticker": ", ".join(runtime.observed_tickers) or "RESEARCH",
+            "company_name": "", "title": runtime.report_title or "研究报告",
+            "summary": _extract_summary(response),
+            "generated_at": generated_at,
+            "synthesis_report": response,
             "sentiment": "unknown", "confidence_score": None,
             "sections": [{"title": runtime.report_title or "研究报告", "order": 0,
                           "contents": [{"type": "text", "content": response,
                                         "citation_refs": references(response, runtime.data.sources)["resolved"]}]}],
             "citations": citations, "report_quality": quality,
             "meta": {"runtime": "agent_runtime", "model": runtime.model.config.model,
-                     "run_id": runtime.context.run_id, "artifacts": deepcopy(runtime.data.artifacts),
+                     "run_id": runtime.context.run_id, "session_id": runtime.session_id,
+                     "artifacts": deepcopy(runtime.data.artifacts),
+                     "reviews": deepcopy(runtime.reviews),
+                     "report_revision": deepcopy(runtime.report_revision),
                      "source_count": len(citations), "report_quality": quality}}
 
 
@@ -119,6 +169,12 @@ async def completed_event(runtime, result, sink, deps):
     response = runtime.report_revision["content"] if runtime.report_revision else runtime.root_content
     review = runtime.reviews[-1] if runtime.reviews else None
     cited = references(response, runtime.data.sources)
+    selected = set(cited["resolved"])
+    for artifact in runtime.data.artifacts:
+        for value in artifact.get("source_refs", []):
+            key = str(value)
+            if key in runtime.data.sources:
+                selected.add(key)
     errors = [row for row in runtime.registry.attempts if row.get("status") == "error"]
     reasons = []
     if cited["unknown"]:
@@ -127,41 +183,34 @@ async def completed_event(runtime, result, sink, deps):
         reasons.append({"code": "partial_tool_failure", "severity": "warn", "count": len(errors)})
     if result["stopped"] != "completed":
         reasons.append({"code": "run_budget_exhausted", "severity": "warn"})
+    coverage = review.get("coverage") if isinstance(review, dict) else None
+    has_coverage = isinstance(coverage, list) and len(coverage) > 0
     if review:
         if review["status"] != "completed":
             reasons.append({"code": review["error_code"], "severity": "warn"})
         elif review["verdict"] != "pass" or review["findings"]:
             reasons.append({"code": "review_" + review["verdict"], "severity": "warn"})
-        if any(not item["met"] for item in review.get("coverage", [])):
+        if has_coverage and any(not item.get("met") for item in coverage):
             reasons.append({"code": "unmet_requirements", "severity": "warn"})
     blocked = not response.strip() or bool(cited["unknown"])
-    if runtime.report_title and (not review or review["status"] != "completed" or review["verdict"] != "pass"
-                                or review.get("findings") or result["stopped"] != "completed"
-                                or any(not item["met"] for item in review.get("coverage", []))):
-        blocked = True
-    quality = {"state": "block" if blocked else "warn" if reasons else "pass", "reasons": reasons,
+    if runtime.report_title:
+        if not selected:
+            reasons.append({"code": "missing_citations", "severity": "block"})
+            blocked = True
+        if review and review.get("status") == "completed" and not has_coverage:
+            reasons.append({"code": "missing_coverage", "severity": "block"})
+            blocked = True
+        if (not review or review["status"] != "completed" or review["verdict"] != "pass"
+                or review.get("findings") or result["stopped"] != "completed"
+                or not has_coverage or any(not item.get("met") for item in coverage)):
+            blocked = True
+    quality = {"state": "block" if blocked else "warn" if reasons else "pass",
+               "answer_status": "blocked" if blocked else ("partial" if reasons else "answered"),
+               "reasons": reasons,
                "source_count": len(runtime.data.sources), "evidence_ledger": list(runtime.data.sources.values()),
                "publishable": not blocked, "review": review}
     await asyncio.to_thread(runtime.data.save)
     report = build_report(runtime, response, quality) if runtime.report_title else None
-    state = {"query": runtime.query, "thread_id": runtime.session_id,
-             "subject": {"tickers": list(runtime.observed_tickers)},
-             "artifacts": {"draft_markdown": response, "evidence_pool": list(runtime.data.sources.values()),
-                           "step_results": runtime.data.results, "artifacts": runtime.data.artifacts}}
-    if report is not None and not blocked:
-        indexed = deps.schedule_report_index(session_id=runtime.session_id, report=report, state=state)
-        if inspect.isawaitable(indexed):
-            indexed = await indexed
-        if indexed is False:
-            from .model import ModelProtocolError
-            raise ModelProtocolError("report_persistence_failed")
-    updated = deps.update_session_context(thread_id=runtime.session_id, original_query=runtime.query,
-        response_markdown=response, subject=state["subject"], skip_context=False)
-    if inspect.isawaitable(updated):
-        await updated
-    selected = set(cited["resolved"])
-    for artifact in runtime.data.artifacts:
-        selected.update(str(value) for value in artifact.get("source_refs", []))
     event = {**sink.snapshot(), "type": "done", "schema_version": "2", "run_id": runtime.context.run_id,
              "response": response, "reviews": deepcopy(runtime.reviews), "report_revision": deepcopy(runtime.report_revision),
              "review_revision": deepcopy(runtime.ui_context.get("review_revision")),
@@ -175,6 +224,26 @@ async def completed_event(runtime, result, sink, deps):
              "metrics": {**runtime.context.usage.summary(), "tool_calls": runtime.tool_count,
                          "runtime": "agent_runtime", "stopped": result["stopped"]}}
     return event
+
+
+async def update_session_after_commit(runtime, committed, deps) -> None:
+    updater = getattr(deps, "update_session_context", None)
+    if not callable(updater):
+        return
+    if committed.get("type") != "done" or committed.get("persistence_status") not in {"saved", "ephemeral"}:
+        return
+    try:
+        updated = updater(
+            thread_id=runtime.session_id,
+            original_query=runtime.query,
+            response_markdown=str(committed.get("response") or ""),
+            subject={"tickers": list(runtime.observed_tickers)},
+            skip_context=False,
+        )
+        if inspect.isawaitable(updated):
+            await updated
+    except Exception as exc:
+        logger.warning("会话内存上下文更新失败 session_id=%s error_type=%s", runtime.session_id, type(exc).__name__)
 
 
 async def persist_event(event, deps):

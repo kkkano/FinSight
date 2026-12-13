@@ -261,6 +261,62 @@ class PostgresConversationStore:
             ).mappings().all()
         return [_conversation_row(row) for row in rows]
 
+    def list_summaries(
+        self,
+        *,
+        include_archived: bool = False,
+        user_id: str = "public",
+    ) -> list[dict[str, Any]]:
+        owner = _authenticated_user_id(user_id)
+        sql = """
+            SELECT
+                t.session_id,
+                t.title,
+                t.last_message_preview,
+                t.created_at,
+                t.updated_at,
+                stats.visible_count AS message_count,
+                stats.run_status,
+                stats.answer_status
+            FROM conversation_threads t
+            CROSS JOIN LATERAL (
+                SELECT
+                    COUNT(*) AS visible_count,
+                    (ARRAY_AGG(msg->>'run_status' ORDER BY ord DESC)
+                     FILTER (WHERE msg->>'role' = 'assistant'))[1] AS run_status,
+                    (ARRAY_AGG(msg->>'answer_status' ORDER BY ord DESC)
+                     FILTER (WHERE msg->>'role' = 'assistant'))[1] AS answer_status
+                FROM jsonb_array_elements(
+                    CASE WHEN jsonb_typeof(t.messages) = 'array' THEN t.messages ELSE '[]'::jsonb END
+                ) WITH ORDINALITY AS elem(msg, ord)
+                WHERE jsonb_typeof(msg) = 'object'
+                  AND (msg->>'role') IN ('user', 'assistant')
+                  AND COALESCE(msg->>'id', '') <> 'welcome'
+            ) AS stats
+            WHERE t.user_id = :user_id
+              AND (:include_archived OR t.archived = false)
+              AND stats.visible_count > 0
+            ORDER BY t.updated_at DESC, t.session_id DESC
+        """
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text(sql),
+                {"user_id": owner, "include_archived": bool(include_archived)},
+            ).mappings().all()
+        return [
+            {
+                "session_id": str(row.get("session_id") or ""),
+                "title": str(row.get("title") or "新对话"),
+                "message_count": int(row.get("message_count") or 0),
+                "last_message_preview": str(row.get("last_message_preview") or ""),
+                "created_at": _epoch(row.get("created_at")),
+                "updated_at": _epoch(row.get("updated_at")),
+                "run_status": row.get("run_status"),
+                "answer_status": row.get("answer_status"),
+            }
+            for row in rows
+        ]
+
     def upsert(
         self,
         session_id: str,
@@ -303,6 +359,12 @@ class PostgresConversationStore:
         owner = _authenticated_user_id(user_id)
         with self._engine.begin() as conn:
             _configure_owner(conn, owner)
+            locked = _locked_thread(conn, owner, sid, create=False)
+            if locked is None:
+                return False
+            if conn.execute(text("SELECT to_regclass('reports')")).scalar() is not None:
+                from backend.services.report_index import delete_session_on_connection
+                delete_session_on_connection(conn, session_id=sid, user_id=owner)
             result = conn.execute(
                 text(
                     "DELETE FROM conversation_threads "

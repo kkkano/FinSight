@@ -12,13 +12,19 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from backend.services.run_context import RunCancelledError, RunContext, run_context_scope
 
+from .compactor import ContextBudgetExceeded
 from .context import dumps
 from .envelope import ToolResult
+from .limits import CapacityExceeded
 from .loop import AgentRuntime, AgentSpec, run
 from .model import ModelProtocolError
 from .registry import ToolSpec
 
 REVIEW_TIMEOUT_SECONDS = 90.0
+_REVIEW_ARTIFACT_FIELDS = (
+    "artifact_id", "kind", "title", "dataset_refs", "source_refs",
+    "spec", "coverage", "method", "limitations",
+)
 
 
 class ReviewFinding(BaseModel):
@@ -98,9 +104,14 @@ async def review_answer(runtime: AgentRuntime, answer: str, model=None, max_seco
         spec = AgentSpec(agent_id=review_id, role="reviewer", max_turns=4, depth=1, model=selected_model,
             system_prompt=(Path(__file__).with_name("prompts") / "verifier.md").read_text(encoding="utf-8"),
             tools=tools, terminal_tools=("submit_review",), include_history=False, emit_reasoning=False)
+        artifact_summaries = [
+            {key: artifact[key] for key in _REVIEW_ARTIFACT_FIELDS if key in artifact}
+            for artifact in runtime.data.artifacts
+            if isinstance(artifact, dict)
+        ]
         task = dumps({"query": runtime.query, "additional_requirements": list(runtime.instructions.values()),
                       "answer": answer, "sources": runtime.data.sources,
-                      "artifacts": runtime.data.artifacts})
+                      "artifacts": artifact_summaries})
         with run_context_scope(context):
             async with asyncio.timeout(seconds):
                 outcome = await run(reviewer, spec, task, handles=list(runtime.data.records))
@@ -123,6 +134,10 @@ async def review_answer(runtime: AgentRuntime, answer: str, model=None, max_seco
     except ModelProtocolError as exc:
         code = "review_timeout" if exc.code == "model_timeout" else "review_model_error"
         result = {"status": "unavailable", "error_code": code, "review_id": review_id}
+    except CapacityExceeded:
+        result = {"status": "unavailable", "error_code": "review_budget_exhausted", "review_id": review_id}
+    except ContextBudgetExceeded:
+        result = {"status": "unavailable", "error_code": "review_context_exceeded", "review_id": review_id}
     except Exception:
         result = {"status": "unavailable", "error_code": "review_failed", "review_id": review_id}
     finally:

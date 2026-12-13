@@ -5,13 +5,15 @@ import { sessionBelongsToIdentity, buildNewConversationSessionId, ownedSessionOr
 import { EMPTY_CHAT_SESSION_STATUS, statusForSession, createInitialAgentStatuses } from './chatSession';
 import { cancelPersist, flushPersist } from './persistScheduler';
 
-export type ConversationsSlice = Pick<AppState, "conversationSummaries" | "sessionId" | "flushConversationSync" | "clearConversationContext" | "startNewChat" | "setSessionId" | "selectConversation" | "deleteConversation">;
+export type ConversationsSlice = Pick<AppState, "conversationSummaries" | "conversationListStatus" | "refreshConversationSummaries" | "sessionId" | "flushConversationSync" | "clearConversationContext" | "startNewChat" | "setSessionId" | "selectConversation" | "deleteConversation">;
 
 export const createConversationsSlice = (services: ConversationServices, initialSessionId: string): StateCreator<AppState, [], [], ConversationsSlice> => (set, get) => {
   const useStore = { getState: get, setState: set };
   const { WELCOME_MESSAGE, cancelConversationSync, createBackendConversation, flushConversationSync, deleteBackendConversation, loadConversationSummaries, upsertConversationSummary, loadMessagesForSession, getInitialMessages, needsBackendHistory, hydrateMessagesFromBackend, persistConversationSummaries, clearPersistedMessages, clearPersistedConversation } = services;
   return {
 conversationSummaries: loadConversationSummaries(initialSessionId, getInitialMessages(initialSessionId)),
+conversationListStatus: 'idle',
+refreshConversationSummaries: services.refreshConversationSummaries,
 
 sessionId: initialSessionId,
 
@@ -123,7 +125,8 @@ setSessionId: (sessionId) => {
       return {
         sessionId: normalized,
         messages,
-        conversationSummaries: upsertConversationSummary(state.conversationSummaries, normalized, messages),
+        conversationSummaries: needHydrate && state.conversationSummaries.some((item) => item.sessionId === normalized && item.messageCount > 0)
+          ? state.conversationSummaries : upsertConversationSummary(state.conversationSummaries, normalized, messages),
         isChatLoading: Boolean(state.chatLoadingBySession[normalized]),
         statusMessage: sessionStatus.statusMessage,
         statusSince: sessionStatus.statusSince,
@@ -156,7 +159,8 @@ selectConversation: (sessionId) => {
       return {
         sessionId: normalized,
         messages,
-        conversationSummaries: upsertConversationSummary(state.conversationSummaries, normalized, messages),
+        conversationSummaries: needHydrate && state.conversationSummaries.some((item) => item.sessionId === normalized && item.messageCount > 0)
+          ? state.conversationSummaries : upsertConversationSummary(state.conversationSummaries, normalized, messages),
         isChatLoading: Boolean(state.chatLoadingBySession[normalized]),
         statusMessage: sessionStatus.statusMessage,
         statusSince: sessionStatus.statusSince,

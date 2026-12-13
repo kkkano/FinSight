@@ -1532,7 +1532,7 @@ def get_factor_exposure(positions: Any, lookback_days: int = 252) -> Dict[str, A
     return result
 
 
-def get_performance_comparison(tickers: Union[dict, list]) -> str:
+def get_performance_comparison_data(tickers: Union[dict, list]) -> dict:
     """Compare YTD and 1-Year performance for a labeled ticker map.
 
     Args:
@@ -1544,7 +1544,7 @@ def get_performance_comparison(tickers: Union[dict, list]) -> str:
     if isinstance(tickers, list):
         tickers = {t: t for t in tickers}
 
-    data: Dict[str, Dict[str, str]] = {}
+    rows = []
     notes: List[str] = []
     now = datetime.now()
 
@@ -1627,16 +1627,14 @@ def get_performance_comparison(tickers: Union[dict, list]) -> str:
                 error_note = f"{error_note}; fallback failed: {fb_e}"
 
         if not perf:
-            data[name] = {"Current": "N/A", "YTD": "N/A", "1-Year": "N/A"}
+            rows.append({"name": name, "ticker": ticker, "current_price": None,
+                         "ytd_return_pct": None, "one_year_return_pct": None})
             notes.append(f"{name}: data unavailable ({error_note})")
             continue
 
         end_price, perf_ytd, perf_1y, coverage_start = perf
-        data[name] = {
-            "Current": f"{end_price:,.2f}",
-            "YTD": f"{perf_ytd:+.2f}%" if perf_ytd is not None else "N/A",
-            "1-Year": f"{perf_1y:+.2f}%" if perf_1y is not None else "N/A",
-        }
+        rows.append({"name": name, "ticker": ticker, "current_price": end_price,
+                     "ytd_return_pct": perf_ytd, "one_year_return_pct": perf_1y})
         missing = []
         if perf_ytd is None:
             missing.append("YTD")
@@ -1647,14 +1645,24 @@ def get_performance_comparison(tickers: Union[dict, list]) -> str:
         if fallback_used:
             notes.append(f"{name}: used fallback price history")
 
-    if not data:
+    return {"status": "ok" if any(row["current_price"] is not None for row in rows) else "empty",
+            "rows": rows, "notes": notes}
+
+
+def get_performance_comparison(tickers: Union[dict, list]) -> str:
+    """保留既有文本接口；原生研究工具直接使用数值表。"""
+    result = get_performance_comparison_data(tickers)
+    if not result["rows"]:
         return "Unable to fetch performance data for any ticker."
 
     header = f"{'Ticker':<25} {'Current Price':<15} {'YTD %':<12} {'1-Year %':<12}\n" + "-" * 67 + "\n"
-    rows = [
-        f"{name:<25} {metrics['Current']:<15} {metrics['YTD']:<12} {metrics['1-Year']:<12}"
-        for name, metrics in data.items()
-    ]
+    rows = []
+    for row in result["rows"]:
+        price = f"{row['current_price']:,.2f}" if row["current_price"] is not None else "N/A"
+        ytd = f"{row['ytd_return_pct']:+.2f}%" if row["ytd_return_pct"] is not None else "N/A"
+        year = f"{row['one_year_return_pct']:+.2f}%" if row["one_year_return_pct"] is not None else "N/A"
+        rows.append(f"{row['name']:<25} {price:<15} {ytd:<12} {year:<12}")
+    notes = result["notes"]
     note_text = "\n\nNotes:\n- " + "\n- ".join(notes) if notes else ""
     return "Performance Comparison:\n\n" + header + "\n".join(rows) + note_text
 

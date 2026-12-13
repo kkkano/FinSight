@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Check, Copy, RefreshCcw, Trash2, Download, ExternalLink, Link2, ChartNoAxesCombined } from 'lucide-react';
+import { Check, Copy, RefreshCcw, Trash2, Download, ExternalLink, Link2, ChartNoAxesCombined, ShieldCheck, FileText, TrendingUp } from 'lucide-react';
 import clsx from 'clsx';
 import { InlineChart } from './InlineChart';
 import {
@@ -163,7 +163,7 @@ const AssistantContent: React.FC<{
       as_of={msg.as_of}
       tried_sources={msg.tried_sources}
     />
-    {!msg.isLoading && <MessageActions
+    {!msg.isLoading && msg.id !== 'welcome' && <MessageActions
       messageId={msg.id}
       content={msg.content}
       thinking={msg.thinking}
@@ -196,9 +196,23 @@ const FlatMessageImpl: React.FC<{
       </div>
     );
   }
+  if (msg.id === 'welcome') {
+    return (
+      <section id={`message-${msg.id}`} className={`chat-message ${styles.welcomeCanvas}`} aria-label="研究助手欢迎页">
+        <img src="/logo.svg?v=8672cb27dc15" alt="" aria-hidden="true" className="h-11 w-11 rounded-2xl shadow-sm" />
+        <h2 className="text-[20px] font-semibold tracking-tight text-t-text">有据可查的投资研究工作台</h2>
+        <p className="max-w-[540px] text-[13.5px] leading-relaxed text-t-text2">{msg.content}</p>
+        <div className={styles.welcomePillRow}>
+          <span className={styles.welcomePill}><TrendingUp size={13} className="text-t-accent" />实时行情与 SEC 财报</span>
+          <span className={styles.welcomePill}><ShieldCheck size={13} className="text-t-success" />独立核查与逐字引用</span>
+          <span className={styles.welcomePill}><FileText size={13} className="text-t-accent" />交互图表与深度研报</span>
+        </div>
+      </section>
+    );
+  }
   // 助手回答采用无框阅读流，过程与产物保留在所属消息中。
   return (
-    <div id={`message-${msg.id}`} className={`chat-message group/msg ${styles.message} ${msg.blocks?.some((block) => block.kind === 'artifact') ? styles.messageWide : ''}`}>
+    <div id={`message-${msg.id}`} className={`chat-message group/msg ${styles.message} ${msg.report || msg.blocks?.some((block) => block.kind === 'artifact') ? styles.messageWide : ''}`}>
       <div>
         <div className="relative">
           <div className={styles.answer}>

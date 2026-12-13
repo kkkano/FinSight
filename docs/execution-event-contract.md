@@ -1,6 +1,6 @@
 # 研究执行事件合同
 
-文档校准：2026-11-14。本文描述当前源码的原生研究事件、核查及版本化交付合同；旧事件只保留历史展示兼容。模型质量与实际发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准：2026-12-13。本文描述当前源码的原生研究事件、核查、单事务原子交付与回放合同；旧事件只保留历史展示兼容。模型质量与实际发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 身份、顺序与终态
 
@@ -14,18 +14,23 @@ sequenceDiagram
     participant API as 执行入口
     participant RT as 原生循环
     participant RV as 只读核查
-    participant DB as 权威消息存储
+    participant DB as PostgreSQL 原子存储
     UI->>API: POST execute 与消息身份
     API->>DB: 保存问题和运行占位
     API->>RT: 使用当前用户模型启动
     RT-->>UI: content.delta / tool / artifact
     RT-->>UI: answer.completed
-    RT->>RV: 原问题、原答案与实际数据
+    RT->>RV: 原问题、原答案与精简制品元数据
     RV-->>UI: review.started
     RV-->>UI: review.finished
     Note over RT,RV: 必要时一次追加或保留版本的报告修订，再核查
-    RT->>DB: 保存正文、blocks、核查和质量
-    DB-->>API: 事务提交结果
+    RT->>DB: 单事务原子写 runs / messages / reports / citations
+    alt 提交成功
+        DB-->>API: persistence_status=saved + report_index 回执
+        API->>API: 隔离刷新 session_context
+    else 事务回滚
+        DB-->>API: 回滚并 expire_lease 立即收敛租约
+    end
     API-->>UI: 唯一 done / error / cancelled
 ```
 
@@ -152,7 +157,7 @@ query 是显示文本；后端只根据 review_revision 对象进入修订上下
 
 `EventSink` 按真实事件累积 blocks、thinking、response、artifacts，检查点至少间隔约 1 秒尝试保存，提交水位位于权威消息 JSON，不新增数据库结构。相同 epoch 的旧水位不能覆盖新快照；终态后不再接收前缀快照。
 
-`GET /api/execute/runs/{run_id}` 返回本轮身份、状态与最终 result。`/events?after_seq=N` 使用当前缓冲或已提交 snapshot.reset/终态恢复；租约失联进入 interrupted，不重新执行模型。当前执行 task、追加要求和取消路由仍在单个 backend 进程，持久化不代表分布式任务调度。
+`GET /api/execute/runs/{run_id}` 返回本轮身份、状态与最终 result。`/events?after_seq=N` 使用当前缓冲或已提交 snapshot.reset/终态恢复；后台心跳检测到租约失效时立即触发 `run_context.cancel()` 中止计算，终态事务回滚时立即调用 `expire_lease` 将租约收敛为 `interrupted`（避免 90 秒假 `running`），不重新执行模型。`GET /api/conversations?summary_only=true` 直接走 SQL 摘要投影 `list_summaries()`（剔除 `welcome` 并稳定排序），不搬运大 JSONB。当前执行 task、追加要求和取消路由仍在单个 backend 进程，持久化不代表分布式任务调度。
 
 前端停止时中止网络并请求取消；取消传播给同 run 模型、工具、子代理及核查，已产生内容可以保留。恢复后主动结束网络连接不等于用户取消。换账号、删除消息、清空或新 run 接管后，旧回复不得复活。
 
@@ -204,7 +209,7 @@ stateDiagram-v2
 | 说明和详情 | 依据；建议；核查详情 |
 | 版本关系 | 修订前的回答；此前核查；查看修订前的回答 |
 
-计划 11.3(2) 的单一错误映射在 zh.errors：review_timeout、review_invalid_submission、review_turn_limit、review_not_submitted、review_model_error、review_failed、review_cancelled 各给中文事实、建议和 retryable。错误码仅在诊断详情展示，核查不可用不显示“资料不足以核实”。
+计划 11.3(2) 的单一错误映射在 `zh.errors`：`review_timeout`、`review_invalid_submission`、`review_turn_limit`、`review_not_submitted`、`review_model_error`、`review_budget_exhausted`、`review_context_exceeded`、`review_failed`、`review_cancelled` 各给中文事实、建议和 `retryable`。错误码仅在诊断详情展示，核查不可用不显示“资料不足以核实”。
 
 ## 实现与验收
 

@@ -69,7 +69,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { currentTicker, sessionId, conversationSummaries, selectConversation, deleteConversation, startNewChat } = useStore();
+  const { currentTicker, sessionId, conversationSummaries, selectConversation, deleteConversation, startNewChat, authIdentity } = useStore();
   const { activeAsset: lastDashboardAsset } = useDashboardStore();
   const { watchlist } = useWatchlist();
   const [deleting, setDeleting] = useState<{ sessionId: string; title: string } | null>(null);
@@ -106,14 +106,14 @@ const Sidebar: React.FC<SidebarProps> = ({
     const active = conversation.sessionId === sessionId;
     return <div role="listitem" key={conversation.sessionId} data-testid="conversation-item"
       data-session-id={conversation.sessionId} data-active={active ? 'true' : 'false'}
-      className={'group flex min-h-9 items-center rounded-[7px] ' + (active ? 'bg-t-surface shadow-sm' : 'hover:bg-t-hover')}>
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-[7px] text-left text-[13px] text-t-text2"
+      className={'group relative flex min-h-9 items-center rounded-lg transition-colors ' + (active ? 'bg-t-surface text-t-text shadow-sm ring-1 ring-t-border/70' : 'text-t-text2 hover:bg-t-hover')}>
+      <button type="button" className={'flex min-w-0 flex-1 items-center gap-2 px-2.5 py-[7px] text-left text-[13px] ' + (active ? 'font-medium text-t-text' : 'text-t-text2 group-hover:text-t-text')}
         title={conversation.title} aria-current={active ? 'page' : undefined}
-        onClick={() => { selectConversation(conversation.sessionId); closeMobile(); }}>
+        onClick={() => { selectConversation(conversation.sessionId); onChatClick?.(); closeMobile(); }}>
         <span className="min-w-0 flex-1 truncate">{cleanConversationTitle(conversation.title)}</span>
-        {timeHint && <span className="shrink-0 text-2xs text-t-text3">{timeHint}</span>}
+        {timeHint && <span className="shrink-0 text-2xs tabular-nums text-t-text3 group-hover:hidden max-lg:inline">{timeHint}</span>}
       </button>
-      <button type="button" className="mr-1 flex min-h-11 min-w-11 items-center justify-center rounded-md p-2 text-t-text3 hover:text-fin-danger focus:text-fin-danger max-lg:opacity-100"
+      <button type="button" className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-t-text3 opacity-0 transition-opacity hover:bg-fin-danger/10 hover:text-fin-danger group-hover:opacity-100 focus-visible:opacity-100 max-lg:h-9 max-lg:w-9 max-lg:opacity-100"
         aria-label="删除会话" title="删除会话" data-testid="conversation-delete" onClick={() => setDeleting(conversation)}><Trash2 size={14} /></button>
     </div>;
   };
@@ -152,14 +152,14 @@ const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={compactMobile ? onMobileOpen : undefined}
-            className="flex min-w-0 items-center gap-2 text-left"
+            className="flex min-w-0 items-center gap-2.5 text-left"
             aria-label={compactMobile ? '展开导航菜单' : 'FinSight 首页'}
             title="FINSIGHT"
           >
-            <span className={`${compactMobile ? 'max-lg:hidden' : ''} text-[15px] font-semibold text-t-text`}>
+            <img src="/logo.svg?v=8672cb27dc15" alt="" aria-hidden="true" className="h-7 w-7 shrink-0 rounded-lg shadow-sm" />
+            <span className={`${compactMobile ? 'max-lg:hidden' : ''} text-[15px] font-semibold tracking-tight text-t-text`}>
               FinSight
             </span>
-            <img src="/logo.svg?v=8672cb27dc15" alt="" aria-hidden="true" className="h-8 w-8 shrink-0 rounded-md" />
           </button>
           {isMobileOpen && (
             <button
@@ -181,17 +181,17 @@ const Sidebar: React.FC<SidebarProps> = ({
             closeMobile();
           }}
           className={[
-            'mt-3 flex h-9 items-center gap-2 rounded-md border border-t-border bg-t-bg px-3 text-[12px] text-t-text3 hover:border-t-accent/50 hover:text-t-text',
+            'mt-3 flex h-9 items-center gap-2 rounded-lg border border-t-border bg-t-bg px-3 text-[12px] text-t-text3 transition-colors hover:border-t-accent/50 hover:text-t-text',
             compactMobile ? 'max-lg:justify-center max-lg:px-0' : '',
           ].join(' ')}
           title="搜索/命令（⌘K）"
         >
-          <Command size={16} className="shrink-0" />
-          <span className={compactMobile ? 'max-lg:hidden' : ''}>搜索/命令…</span>
-          <kbd className={`${compactMobile ? 'max-lg:hidden' : ''} ml-auto font-mono text-2xs text-t-text3`}>⌘K</kbd>
+          <Command size={15} className="shrink-0" />
+          <span className={compactMobile ? 'max-lg:hidden' : ''}>搜索代码或命令…</span>
+          <kbd className={`${compactMobile ? 'max-lg:hidden' : ''} ml-auto rounded border border-t-border bg-t-surface px-1.5 py-0.5 font-mono text-[10px] text-t-text3`}>⌘K</kbd>
         </button>
 
-        <button type="button" className="mt-3 flex min-h-10 items-center justify-center gap-2 rounded-lg border border-t-border bg-t-card text-sm text-t-text hover:border-t-accent/40"
+        <button type="button" className="mt-2.5 flex min-h-9 items-center justify-center gap-2 rounded-lg border border-t-accent/30 bg-t-accent/10 text-[13px] font-medium text-t-accent transition-colors hover:bg-t-accent/15 active:scale-[0.99]"
           aria-label="新建对话" onClick={() => { startNewChat(); onChatClick?.(); closeMobile(); }}><Plus size={15} /><span className={compactMobile ? 'max-lg:hidden' : ''}>新对话</span></button>
         <nav className="mt-1 flex min-h-0 flex-1 flex-col">
           <NavGroupLabel compact={compactMobile}>主工作区</NavGroupLabel>
@@ -226,6 +226,14 @@ const Sidebar: React.FC<SidebarProps> = ({
             </>}
           </div>}
           <div className="mt-auto border-t border-t-border pt-2">
+            {authIdentity?.email && (
+              <div className={`${compactMobile ? 'max-lg:hidden' : ''} mb-1.5 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] text-t-text3`} title={authIdentity.email}>
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-t-accent/15 text-[10px] font-semibold uppercase text-t-accent">
+                  {authIdentity.email.slice(0, 1)}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{authIdentity.email}</span>
+              </div>
+            )}
             {onSettingsClick && <NavItem icon={<Settings size={16} />} label="设置" active={false} compact={compactMobile} testId="sidebar-nav-settings" onClick={() => { onSettingsClick(); closeMobile(); }} />}
           </div>
         </nav>
@@ -258,14 +266,15 @@ const NavItem: React.FC<{
     aria-current={active ? 'page' : undefined}
     title={label}
     className={[
-      'relative flex h-9 w-full items-center gap-3 rounded-md px-3 text-left text-[13px] transition-colors',
+      'relative flex h-9 w-full items-center gap-3 rounded-lg px-3 text-left text-[13px] transition-colors',
       compact ? 'max-lg:justify-center max-lg:px-0' : '',
       active
-        ? 'bg-t-card font-medium text-t-text shadow-sm'
+        ? 'bg-t-card font-medium text-t-text shadow-sm ring-1 ring-t-border/70'
         : 'text-t-text2 hover:bg-t-hover hover:text-t-text',
     ].join(' ')}
   >
-    <span className="shrink-0">{icon}</span>
+    {active && <span aria-hidden="true" className="absolute left-1 top-2 bottom-2 w-[3px] rounded-full bg-t-accent max-lg:hidden" />}
+    <span className={`shrink-0 ${active ? 'text-t-accent' : ''}`}>{icon}</span>
     <span className={compact ? 'max-lg:hidden' : ''}>{label}</span>
     {badge && (
       <span className={`${compact ? 'max-lg:absolute max-lg:ml-5 max-lg:-mt-5 max-lg:px-1' : 'ml-auto px-1.5'} rounded-full bg-t-down text-2xs text-white`}>

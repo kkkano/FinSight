@@ -1,6 +1,6 @@
 # FinSight 生产发布 Runbook
 
-更新：2026-11-15。本文区分当前源码、发布候选和实际生产观测；本轮模型质量、48 项验收、发布及观察的完成状态只维护在首表，并链接对应证据。
+更新：2026-11-19。本文区分当前源码、发布候选和实际生产观测；模型质量、验收、发布及观察的完成状态只维护在首表。
 
 ## 本次恢复与发布状态（2026-11-14）
 
@@ -20,7 +20,8 @@
 | 最新本地 compute | job `3cf08121…` / `agentic-dataframe-20261114`，支持 DataFrame records；dispatcher `e955027f…` 代码不变。真实 Docker 合成作业验证值、嵌套类型、非有限与大小拒绝及无残留 |
 | 发布清单 | 最终 `agentic-20261115-terra-persistfix-e`，canonical SHA-256 `239fdd7425a0d024e3c9e510cc7ab2f7458fda68b937b4179556d7027c4225b0`，base `agentic-20261114-terra-apikl-final`。上一版 `agentic-20261114-terra-apikl-final`（`1de88f87…`）复用 `terra-quality-acceptance` 镜像。DeepSeek 候选仅 validate 未切换 |
 | 自动验证 | [CI 43574089889](https://github.com/kkkano/FinSight/actions/runs/43574089889) 对应 `913da509`，全 8 阶段成功：后端 2341 passed / 45 skipped、前端单测 563 passed、E2E 119 直接通过 / 3 重试后通过；[安全收据](reports/2026-11-13_ci_e2e/ci-proof-913da509.json)。重试日志为 Playwright 连接错误，不写成 0 flaky。评分工具提交 `d9ab11a4` 的 [CI 43601915852](https://github.com/kkkano/FinSight/actions/runs/43601915852) 同样 8 阶段成功：后端 2372 passed / 45 skipped、前端单测 563 passed、E2E 119 直接通过 / 3 重试后通过；[安全收据](reports/2026-11-13_ci_e2e/ci-proof-d9ab11a4.json) |
-| 当前已部署 | **`agentic-20261115-terra-persistfix-e`（2026-11-15 部署，`deployed_healthy`）**，backend image `f5072148…`（source `b944bd91…`），frontend `b10d5da1`、compute job `3cf08121`、dispatcher `e955027f` 不变；立即回滚点为 `agentic-20261114-terra-apikl-final`（backend `2e7f4536`），更早为 `step5-api-20261111-a147e695613e`。`persistfix-c` 首次部署在服务检查阶段失败并已自动回滚（当时未记录原因，现 deploy 失败会写入服务器状态 `failure`），同一镜像的 `persistfix-e` 部署通过全部检查 |
+| 当前已部署 | **`history-budget-20261119-af301fe978`（2026-11-19，`deployed_healthy`）**。后端 `ac3afeb11b5f`，前端 `8c7334466c1e`（build `agentic-20261119t083207z-c20c2d-4e0b2a3a2b`），上线前已核对归档 SHA-256 和容器镜像 ID。立即回滚点为 `agentic-20261115-terra-welcomefix`（后端 `f507214809a5`、前端 `ed16c810c0e5`）。本次只更新前后端，数据库结构、卷、watchdog 与 compute 未变 |
+| 2026-11-19 上线验收 | 后端直连、前端同源和公网 `/readyz` 通过；公网新 build、Terra 六档及默认 `medium` 匹配。生产 `FINSIGHT_AGENT_TOKEN_BUDGET=160000`；单轮预算关闭和收尾走本地回归。本地浏览器通过空缓存恢复、会话切换及刷新；线上用会话存储只读确认原英特尔会话及 6 条消息仍可读，未在真实账号浏览器内重测。匿名会话摘要请求返回 401。生产回执：`finsight-shared/rollout-history-budget-20261119-af301fe978.json`，仅记录即时验证 |
 | 容量 | 2026-11-14 13:40 UTC 只读盘点约 5.82 GiB 可用、健康正常；后续预验证确认足够容量。该快照只表示当时状态，切换前仍需 fresh inventory |
 | 48 项验收 | B7/C1/C2/C6/C7/F3 为明确受控证据，C3 使用不支持工具的受控 ASGI fixture，不能冒充真实供应商能力失败；其余 41 项需真实账号采集与逐项审阅。2026-11-15 在 `persistfix-e` 上用普通 QA 账号完成核心 15 项（A1–A8、B1–B5、C4、C5）真实浏览器采集，证据在 `D:/FinSightArtifacts/research-completeness/acceptance_live/agentic-20261115-terra-persistfix-e/`：14 项机器检查通过、全部终态 `saved`；C5（运行中停止）页面正确显示“已停止，保留已生成内容”且取消接口返回成功，失败仅因采集器在停止后收不到被前端主动断开的流终态。C4 断线重连及 B3 第二轮、B4 第一轮出现 token 预算耗尽且无答复（与 DeepSeek 批次同源的预算收束缺陷）。采集器修复：QA 客户端显式 User-Agent（Cloudflare 1010 拒绝 Python-urllib）、浏览器屏蔽 Service Worker、识别前端实际 API 源 `api.finsight-ai.chat`。逐项独立审阅与其余 33 项尚未执行，故不声明 48 项通过 |
 | 登录与观察 | 2026-11-14 13:41 UTC 普通 GitHub 用户自动刷新、欢迎页返回 Today 及真实 profile 200 验证通过，未发研究请求。新发布保存/恢复及持续观察尚待执行；未满 24 小时不宣称观察完成 |
@@ -98,7 +99,8 @@ flowchart TB
 | 生产身份 | `APP_MODE=production`、`SUPABASE_AUTH_REQUIRED=true`；Supabase URL/公开配置与前端匹配，认证域名和 verifier 实际可用 |
 | 核心数据库 | `FINSIGHT_POSTGRES_DSN` 与 PostgreSQL 用户/库配置；实际 migration head 匹配镜像，生产不使用内存存储 fallback |
 | 原生研究 | `FINSIGHT_AGENT_API_BASE/MODEL/API_KEY`；唯一研究实现，模型通过真实原生工具预检，用户显式选择不静默改用系统模型 |
-| 预算与并发 | `FINSIGHT_AGENT_TOKEN_BUDGET/MAX_TURNS/MAX_ACTIVE_RUNS/MODEL_CONCURRENCY` 和 provider RPM/TPM 按实际额度配置；保留独立预测容量 |
+| 研究模型档位 | 已知模型按官方支持的推理强度显示。新模型可在 `FINSIGHT_AGENT_MODEL_EFFORTS='{"my-model":["low","high"]}'` 中登记其精确 ID 和官方支持的 `reasoning_effort` 值，重启后端生效；未选档位默认由供应商决定 |
+| 预算与并发 | `FINSIGHT_AGENT_TOKEN_BUDGET` 默认 160000，设为 0 并重启后端可关闭单轮研究累计 token 上限。模型窗口、最大输出、超时、轮数、并发、供应商 RPM/TPM 及独立预测预算继续生效 |
 | 持久辅助目录 | `FINSIGHT_ARTIFACT_DIR`、`FINSIGHT_ACTION_STORE`、`FINSIGHT_RUNTIME_QUOTA_DB` 位于 backend_data；owner/session/run 与过期边界不变 |
 | RAG 存储 | `RAG_V2_BACKEND=postgres`、`RAG_V2_ALLOW_MEMORY_FALLBACK=false`；生产文档、索引状态、向量 identity 一致 |
 | 研究快照 | 原生 checkpoint、review/revision 与终态保存于既有权威消息 JSON；本次不新建运行时表，旧图 checkpoint 仅保留历史数据用途 |

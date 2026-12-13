@@ -4,6 +4,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 import tempfile
+from typing import Annotated
 from urllib.parse import urlsplit
 
 from pydantic import AliasChoices, Field, ValidationError, ValidationInfo, field_validator
@@ -71,7 +72,9 @@ class RuntimeSettings(_DomainSettings):
     context_window: int | None = Field(None, validation_alias="FINSIGHT_AGENT_CONTEXT_WINDOW")
     max_output_tokens: int | None = Field(None, validation_alias="FINSIGHT_AGENT_MAX_OUTPUT_TOKENS")
     max_turns: int = Field(12, ge=1, le=20, validation_alias="FINSIGHT_AGENT_MAX_TURNS")
-    token_budget: int = Field(160000, ge=1, validation_alias="FINSIGHT_AGENT_TOKEN_BUDGET")
+    token_budget: int = Field(160000, ge=0, validation_alias="FINSIGHT_AGENT_TOKEN_BUDGET")
+    model_efforts: dict[str, list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]]] = Field(
+        default_factory=dict, validation_alias="FINSIGHT_AGENT_MODEL_EFFORTS")
 
     @field_validator("legacy_timeout_seconds", "legacy_report_timeout_seconds", "legacy_brief_timeout_seconds", mode="before")
     @classmethod
@@ -288,7 +291,7 @@ def validate_startup_settings(*, check_storage: bool = True) -> dict[str, _Domai
         window, output = model_budgets(providers.agent_model.strip())
         window = max(4096, runtime.context_window if runtime.context_window is not None else window)
         output = max(512, runtime.max_output_tokens if runtime.max_output_tokens is not None else output)
-        if output >= window or output > runtime.token_budget:
+        if output >= window or (runtime.token_budget > 0 and output > runtime.token_budget):
             issues.append({"field": "runtime.max_output_tokens", "code": "model_budget_conflict"})
     if runtime.production:
         if features.anonymous_generation or not auth.supabase_auth_required or not auth.rate_limit_enabled:

@@ -18,6 +18,9 @@ def invoke_adapter(name, arguments, fallback):
         if name in {"get_stock_price", "get_quote"}:
             from backend.services.market_data_gateway import get_market_data_gateway
             raw = get_market_data_gateway().get_quote(arguments["ticker"])
+        elif name == "get_performance_comparison":
+            from backend.tools.price import get_performance_comparison_data
+            raw = get_performance_comparison_data(arguments["tickers"])
         elif name in {"get_company_info", "get_company_profile"}:
             from .sources import company_profile
             raw = company_profile(arguments)

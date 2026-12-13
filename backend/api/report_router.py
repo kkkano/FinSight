@@ -102,6 +102,18 @@ def _public_report_quality(value: Any) -> dict[str, Any] | None:
     return quality
 
 
+def _public_artifact(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    kind = str(value.get("kind") or "").strip().lower()
+    if kind not in {"chart", "table"}:
+        return None
+    return _project_fields(
+        value,
+        ("artifact_id", "kind", "title", "spec", "data", "source_refs", "limitations"),
+    )
+
+
 def _public_shared_report(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         return {}
@@ -156,6 +168,13 @@ def _public_shared_report(value: Any) -> dict[str, Any]:
             if isinstance(item, dict)
         ]
         report["fact_check"] = fact_check
+    raw_artifacts = value.get("artifacts") if isinstance(value.get("artifacts"), list) else None
+    if raw_artifacts is None and isinstance(value.get("meta"), dict) and isinstance(value["meta"].get("artifacts"), list):
+        raw_artifacts = value["meta"]["artifacts"]
+    if isinstance(raw_artifacts, list):
+        public_artifacts = [projected for item in raw_artifacts if (projected := _public_artifact(item)) is not None]
+        if public_artifacts:
+            report["artifacts"] = public_artifacts
     return report
 
 

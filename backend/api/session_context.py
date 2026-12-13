@@ -457,22 +457,20 @@ def _update_session_context(
 
 def _build_ui_context(request: ChatRequest) -> Dict[str, Any]:
     ui_context: Dict[str, Any] = {}
+    if request.options and request.options.strict_selection is not None:
+        ui_context["strict_selection"] = request.options.strict_selection
     if not request.context:
         return ui_context
-    if request.context.active_symbol:
-        ui_context["active_symbol"] = request.context.active_symbol
-    if request.context.view:
-        ui_context["view"] = request.context.view
-    if request.context.source_view:
-        ui_context["source_view"] = request.context.source_view
-    if request.context.source_tab:
-        ui_context["source_tab"] = request.context.source_tab
+    fields = {"active_symbol", "view", "source_view", "source_tab", "selected_metric", "time_range", "data_refs"}
+    for key, value in request.context.model_dump(include=fields, exclude_none=True).items():
+        if value not in ("", [], {}):
+            ui_context[key] = value
 
     selections: List[Dict[str, Any]] = []
     if request.context.selection:
-        selections.append(request.context.selection.model_dump())
+        selections.append(request.context.selection.model_dump(exclude_none=True))
     if getattr(request.context, "selections", None):
-        selections.extend([s.model_dump() for s in (request.context.selections or []) if s])
+        selections.extend(s.model_dump(exclude_none=True) for s in request.context.selections if s)
     if selections:
         ui_context["selections"] = selections
     return ui_context

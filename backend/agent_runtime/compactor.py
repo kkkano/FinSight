@@ -7,6 +7,7 @@ import json
 
 from .context import dumps, tokens
 from .envelope import ToolResult, result_rows
+from .limits import CapacityExceeded
 
 
 class ContextBudgetExceeded(RuntimeError):
@@ -21,6 +22,7 @@ class Compactor:
     def __init__(self, data, model, context):
         self.data, self.model, self.context = data, model, context
         self.bindings: dict[str, list[str]] = {}
+        self.tool_results: dict[str, ToolResult] = {}
         self.archives: dict[str, dict] = {}
         self.summary: dict | None = None
         self.summary_usage: list[dict] = []
@@ -28,8 +30,36 @@ class Compactor:
         self._summary_indices: set[int] = set()
         self._above_threshold = False
 
-    def bind(self, tool_call_id: str, handles: list[str]) -> None:
+    def bind(self, tool_call_id: str, handles: list[str], result: ToolResult | None = None) -> None:
         self.bindings[tool_call_id] = list(handles)
+        if result is not None:
+            self.tool_results[tool_call_id] = result
+
+    def fit_final(self, fitted, schemas, window, max_output, remaining, render_tool):
+        """先保留证据原文；连短答也放不下时，只缩小工具的展示视图。"""
+        available = (window if remaining is None else min(window, remaining)) - tokens(schemas)
+        output = available - tokens(fitted)
+        minimum = min(1024, max_output)
+        if output < minimum:
+            projected = list(fitted)
+            views = {}
+            for i, item in enumerate(fitted):
+                call_id = item.get("tool_call_id")
+                if item["role"] == "tool" and call_id in self.tool_results and call_id not in self.archives:
+                    views[i] = self.tool_results[call_id]
+                    projected[i] = {**item, "content": ""}
+            # 消息顺序、原问题、工具调用与返回一一对应；完整资料仍留在运行内。
+            if views:
+                share = (available - min(2048, max_output) - tokens(projected)) // len(views)
+                if share > 0:
+                    for i, result in views.items():
+                        content = fitted[i]["content"]
+                        projected[i]["content"] = render_tool(result, share) if tokens(content) > share else content
+                    fitted = projected
+                    output = available - tokens(fitted)
+        if output < minimum:
+            raise CapacityExceeded("run_token_budget_exhausted")
+        return fitted, min(output, max_output)
 
     @property
     def state(self) -> dict:

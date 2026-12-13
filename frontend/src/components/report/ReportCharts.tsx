@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { normalizeMarkdown } from '../../utils/markdown';
 import type { ReportIR, Citation } from '../../types/index';
-import { ChevronDown, ChevronUp, ExternalLink, AlertTriangle, BarChart2, TrendingUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, ExternalLink, AlertTriangle, BarChart2, FileText, TrendingUp } from 'lucide-react';
 import { countContentChars } from './ReportUtils';
 
 const markdownPlugins = [remarkGfm];
@@ -18,18 +18,18 @@ export const ConfidenceMeter: React.FC<{ score: number }> = ({ score }) => {
   const levelColor = percent >= 80 ? 'text-emerald-600 dark:text-emerald-400' : percent >= 60 ? 'text-blue-600 dark:text-blue-400' : 'text-amber-600 dark:text-amber-400';
 
   return (
-    <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/60 bg-white/80 dark:bg-slate-900/60 p-4">
-      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-2">
-        <span className="font-semibold uppercase tracking-wider">AI Confidence</span>
-        <span className="text-slate-700 dark:text-slate-200 font-semibold">{percent}%</span>
+    <div className="rounded-xl border border-t-border bg-t-surface p-4">
+      <div className="flex items-center justify-between text-xs text-t-text3 mb-2">
+        <span className="font-semibold tracking-wider">模型置信度</span>
+        <span className="text-t-text font-semibold tabular-nums">{percent}%</span>
       </div>
-      <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+      <div className="h-2 rounded-full bg-t-bg2 overflow-hidden">
         <div
           className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-blue-500 to-indigo-500"
           style={{ width: `${percent}%` }}
         />
       </div>
-      <div className="mt-2 text-2xs text-slate-400 dark:text-slate-500">
+      <div className="mt-2 text-2xs text-t-text3">
         <span className={`font-medium ${levelColor}`}>{level}置信度</span>
         <span className="mx-1">·</span>
         <span>综合 Price/News/Technical 等多源 Agent 分析结果</span>
@@ -64,7 +64,7 @@ const deriveAgentVisual = (status: Record<string, any>) => {
     return {
       dotColor: 'bg-blue-500',
       bgColor: 'bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300',
-      label: 'Skipped',
+      label: '已跳过',
     };
   }
   if (hasFallback && isRetryable) {
@@ -85,7 +85,7 @@ const deriveAgentVisual = (status: Record<string, any>) => {
   return {
     dotColor: 'bg-amber-500',
     bgColor: 'bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-300',
-    label: 'Failed',
+    label: '执行失败',
   };
 };
 
@@ -141,8 +141,8 @@ export const AgentStatusGrid: React.FC<AgentStatusGridProps> = ({ report }) => {
               ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-200'
               : 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-200';
         const skipLabel = status.escalation_not_needed
-          ? 'Escalation skipped'
-          : (status.skipped_reason ? `Skip: ${status.skipped_reason}` : null);
+          ? '无需升级'
+          : (status.skipped_reason ? `跳过：${status.skipped_reason}` : null);
         const fallbackReason = status.fallback_reason || null;
         const errorStageLabel = formatErrorStage(status.error_stage);
         const durationMs = typeof status.duration_ms === 'number' ? status.duration_ms : null;
@@ -331,24 +331,24 @@ const AppendixSection: React.FC<{ heading: string; content: string }> = ({ headi
   if (!content) return null;
 
   return (
-    <div className="rounded-lg border border-slate-200/70 dark:border-slate-700/50 overflow-hidden mt-3">
+    <div className="rounded-lg border border-t-border overflow-hidden mt-3">
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="w-full flex items-center gap-2 px-4 py-2.5 bg-slate-50/80 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-left"
+        className="w-full flex items-center gap-2 px-4 py-2.5 bg-t-bg2/70 hover:bg-t-hover transition-colors text-left"
       >
         <ChevronDown
           size={14}
-          className={`text-slate-400 transition-transform flex-shrink-0 ${open ? 'rotate-180' : ''}`}
+          className={`text-t-text3 transition-transform flex-shrink-0 ${open ? 'rotate-180' : ''}`}
         />
-        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">{heading}</span>
+        <span className="text-xs font-semibold text-t-text2">{heading}</span>
         {!open && (
-          <span className="ml-auto text-2xs text-slate-400 dark:text-slate-500">点击展开</span>
+          <span className="ml-auto text-2xs text-t-text3">点击展开</span>
         )}
       </button>
       {open && (
-        <div className="px-4 py-3 border-t border-slate-200/60 dark:border-slate-700/40 bg-white/60 dark:bg-slate-900/40">
-          <div className="prose prose-sm dark:prose-invert max-w-none text-slate-700 dark:text-slate-200 leading-relaxed text-xs">
+        <div className="px-4 py-3 border-t border-t-divider bg-t-surface">
+          <div className="fs-prose prose prose-sm dark:prose-invert max-w-none text-t-text2 leading-relaxed text-xs">
             <ReactMarkdown remarkPlugins={markdownPlugins}>{normalizeMarkdown(content)}</ReactMarkdown>
           </div>
         </div>
@@ -387,9 +387,9 @@ export const SynthesisReportBlock: React.FC<SynthesisReportBlockProps> = ({
     <div className="rounded-xl border border-fin-border bg-fin-card overflow-hidden">
       <div className="px-5 py-3 border-b border-fin-border bg-fin-primary/5">
         <h3 className="text-sm font-semibold text-fin-text flex items-center gap-2">
-          <span className="text-base">📋</span>
+          <FileText size={15} className="text-fin-primary shrink-0" />
           综合研究报告
-          <span className="text-2xs font-normal text-fin-primary ml-auto">
+          <span className="text-2xs font-normal text-fin-primary ml-auto tabular-nums">
             {countContentChars(synthesisReport || '')} 字
           </span>
           <button
@@ -406,7 +406,7 @@ export const SynthesisReportBlock: React.FC<SynthesisReportBlockProps> = ({
           className={`p-5 transition-all duration-300 ease-in-out ${isExpanded ? '' : 'max-h-[300px] overflow-hidden'}`}
         >
           {/* Main content — always rendered */}
-          <div className="prose prose-sm dark:prose-invert max-w-none text-fin-text-secondary leading-relaxed">
+          <div className="fs-prose prose prose-sm dark:prose-invert max-w-none text-fin-text-secondary leading-relaxed">
             <ReactMarkdown remarkPlugins={markdownPlugins}>{normalizeMarkdown(mainMarkdown)}</ReactMarkdown>
           </div>
 
@@ -478,8 +478,8 @@ export const EvidencePool: React.FC<EvidencePoolProps> = ({
   if (!citations || citations.length === 0) return null;
 
   return (
-    <div className={`${frameless ? '' : 'rounded-xl border border-slate-200/80 dark:border-slate-700/60 bg-white/80 dark:bg-slate-900/60'} p-4 space-y-3 ${className}`}>
-      <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-300">
+    <div className={`${frameless ? '' : 'rounded-xl border border-t-border bg-t-surface'} p-4 space-y-3 ${className}`}>
+      <div className="text-xs font-semibold uppercase tracking-wider text-t-text3">
         证据池
       </div>
       {sourceSummary.length > 0 && (
@@ -487,7 +487,7 @@ export const EvidencePool: React.FC<EvidencePoolProps> = ({
           {sourceSummary.map((item) => (
             <span
               key={item.domain}
-              className="px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700 text-2xs text-slate-500 dark:text-slate-300"
+              className="px-2 py-0.5 rounded-full border border-t-border bg-t-bg2 text-2xs text-t-text2"
             >
               {item.domain} · {item.count}
             </span>
@@ -505,7 +505,7 @@ export const EvidencePool: React.FC<EvidencePoolProps> = ({
             <div
               key={cit.source_id}
               id={citationId}
-              className={`rounded-lg border cursor-pointer ${isActive ? 'border-blue-200 bg-blue-50/40 dark:bg-blue-900/20' : 'border-transparent'}`}
+              className={`rounded-lg border cursor-pointer transition-colors ${isActive ? 'border-t-accent/40 bg-t-accent/10' : 'border-transparent'}`}
               onClick={() => {
                 onSelect(cit.source_id);
                 onJump(cit.source_id);
@@ -519,11 +519,11 @@ export const EvidencePool: React.FC<EvidencePoolProps> = ({
                 }
               }}
             >
-              <div className="w-full text-left flex items-start gap-2 p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors text-xs">
+              <div className="w-full text-left flex items-start gap-2 p-2 rounded-lg hover:bg-t-hover transition-colors text-xs">
                 {externalUrl ? (
-                  <ExternalLink size={12} className="mt-0.5 text-blue-400 flex-shrink-0" />
+                  <ExternalLink size={12} className="mt-0.5 text-t-accent flex-shrink-0" />
                 ) : (
-                  <span className="mt-0.5 flex-shrink-0 px-1 py-0 rounded text-2xs bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400 leading-4">
+                  <span className="mt-0.5 flex-shrink-0 px-1 py-0 rounded text-2xs bg-t-bg2 text-t-text3 leading-4">
                     内部
                   </span>
                 )}
@@ -534,30 +534,30 @@ export const EvidencePool: React.FC<EvidencePoolProps> = ({
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={(e) => e.stopPropagation()}
-                      className="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                      className="font-medium text-t-accent hover:underline"
                     >
                       {cit.title}
                     </a>
                   ) : (
-                    <div className="font-medium text-slate-600 dark:text-slate-300">
+                    <div className="font-medium text-t-text">
                       {cit.title}
                     </div>
                   )}
-                  <div className="text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
+                  <div className="text-t-text2 mt-0.5 line-clamp-2">
                     {cit.snippet}
                   </div>
                   {cit.published_date && (
-                    <div className="text-slate-400 text-2xs mt-1">{cit.published_date}</div>
+                    <div className="text-t-text3 text-2xs mt-1">{cit.published_date}</div>
                   )}
                   {externalUrl && (
-                    <div className="text-slate-400 text-2xs mt-0.5 truncate" title={externalUrl}>
+                    <div className="text-t-text3 text-2xs mt-0.5 truncate" title={externalUrl}>
                       {externalUrl}
                     </div>
                   )}
                   {freshnessHours !== null && (
                     <div className="mt-1 flex flex-wrap gap-1.5 text-2xs">
-                      <span className="px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 dark:bg-slate-700/60 dark:text-slate-200">
-                        Freshness {freshnessHours}h
+                      <span className="px-1.5 py-0.5 rounded-full bg-t-bg2 text-t-text2">
+                        更新于 {freshnessHours} 小时前
                       </span>
                     </div>
                   )}

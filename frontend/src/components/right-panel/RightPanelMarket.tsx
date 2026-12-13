@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Maximize2, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, Maximize2, MessageSquarePlus, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { apiClient } from '../../api/client';
 import { useDashboardData } from '../../hooks/useDashboardData';
@@ -125,8 +125,23 @@ export function RightPanelMarket({ symbol, priceLevels = [] }: { symbol: string;
   const date = asOf ? asOf.replace('T', ' ').replace(/\.\d+Z$/, 'Z').slice(0, 16) : '时间未注明';
   return <>
     <div>
-      <div className={styles.company}>{company && <span className={styles.name}>{company}</span>}
-        <span className={`num ${company ? styles.ticker : styles.name}`}>{symbol}{exchange ? ` · ${exchange}` : ''}</span></div>
+      <div className={styles.companyRow}>
+        <div className={styles.company}>{company && <span className={styles.name}>{company}</span>}
+          <span className={`num ${company ? styles.ticker : styles.name}`}>{symbol}{exchange ? ` · ${exchange}` : ''}</span></div>
+        <div className={styles.quickActions}>
+          <button
+            type="button"
+            className={styles.quickLink}
+            title={`向 AI 提问 ${symbol}`}
+            onClick={() => useStore.getState().setDraft(`分析 ${symbol} 的近期走势、基本面估值与核心风险`)}
+          >
+            <MessageSquarePlus size={12} />问 AI
+          </button>
+          <Link to={`/dashboard/${encodeURIComponent(symbol)}`} className={styles.quickLink} title={`打开 ${symbol} 完整看板`}>
+            看板<ArrowUpRight size={12} />
+          </Link>
+        </div>
+      </div>
       <div className={styles.priceRow}>
         <span className={`num ${styles.price}`}>{currentPrice !== undefined ? price(currentPrice) : '暂无报价'}</span>
         {change !== undefined && <span className={`num text-sm ${change > 0 ? 'text-t-up' : change < 0 ? 'text-t-down' : 'text-t-text3'}`}>

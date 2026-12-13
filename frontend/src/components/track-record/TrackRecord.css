@@ -1,7 +1,7 @@
 /* 页面级全局样式：须以普通 CSS 引入，CSS Module 的副作用导入会在生产构建中被摇树删除。 */
 
 .track-record-page{height:100dvh;overflow:auto;background:var(--t-bg);padding:32px 28px 40px;color:var(--t-text)}
-.track-record-shell{max-width:980px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.track-record-shell{max-width:var(--t-track-max);margin:0 auto;display:flex;flex-direction:column;gap:20px}
 .track-record-header{display:flex;align-items:flex-end;flex-wrap:wrap;gap:16px}
 .track-record-header h1{font-size:24px;font-weight:600;letter-spacing:-.01em;margin:0}
 .track-record-header p{margin:6px 0 0;font-size:14px;line-height:1.6;color:var(--t-text-2);max-width:620px}

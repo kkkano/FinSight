@@ -621,18 +621,28 @@ test('G5 capability validation appears only after two seconds or a confirmed fai
   await finish(page, '模型不支持研究工具，研究已中断。', { run_status: 'failed', success: false, error_code: 'model_tool_calling_unsupported' });
 });
 
-test('D7 appearance and confirmation preferences apply immediately and survive refresh', async ({ page }) => {
+test('D7 外观与推理偏好刷新后生效，历史免确认配置不会进入请求', async ({ page }) => {
   await installControlledApp(page);
   await page.goto('/chat');
-  await page.getByTestId('chat-model-switcher').click();
+  await page.evaluate((owner) => localStorage.setItem(`finsight-research-preferences:${owner}`,
+    JSON.stringify({ watchlistAutoConfirm: true, showProviderReasoning: true })), ALPHA);
+  await page.reload();
+  await page.getByTestId('sidebar-nav-settings').click();
+  await expect(page.getByRole('checkbox', { name: '显示供应商原始推理' })).toBeChecked();
   await page.getByRole('button', { name: '深色', exact: true }).click();
   await expect(page.locator('html')).toHaveClass(/dark/);
   await page.getByRole('radio', { name: '红涨绿跌', exact: true }).check();
-  await page.getByRole('checkbox', { name: '自选增删免确认', exact: true }).check();
+  await expect(page.getByRole('checkbox', { name: '自选增删免确认' })).toHaveCount(0);
   await page.getByRole('button', { name: '关闭设置', exact: true }).click();
   await page.reload();
   await expect(page.locator('html')).toHaveClass(/dark/);
-  await page.getByTestId('chat-model-switcher').click();
+  await page.getByTestId('sidebar-nav-settings').click();
   await expect(page.getByRole('radio', { name: '红涨绿跌', exact: true })).toBeChecked();
-  await expect(page.getByRole('checkbox', { name: '自选增删免确认', exact: true })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: '自选增删免确认' })).toHaveCount(0);
+  await page.getByRole('button', { name: '关闭设置', exact: true }).click();
+  await send(page);
+  const request = await page.evaluate(() => (window as unknown as { controlledAcceptance: { posts: Frame[] } }).controlledAcceptance.posts[0]);
+  expect(request.context).toMatchObject({ show_provider_reasoning: true });
+  expect(request.context).not.toHaveProperty('watchlist_auto_confirm');
+  await finish(page, '已收到研究请求。');
 });

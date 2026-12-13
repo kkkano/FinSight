@@ -4,7 +4,7 @@ import { createConversationServices } from './conversationPersistence';
 import { createChatSessionSlice, getInitialTraceRawEnabled, getInitialTraceViewMode, getInitialTraceRawShowRawJson } from './chatSession';
 import { createConversationsSlice } from './conversations';
 import { createComposerSlice } from './composer';
-import { createThemeSlice, getInitialTheme, getInitialColorConvention, getInitialLayout, applyThemeClass, applyColorConventionClass } from './theme';
+import { createThemeSlice, getInitialTheme, getInitialColorConvention, getInitialLayout, applyThemeClass, applyColorConventionClass, applyLayoutModeClass } from './theme';
 import { createAuthSlice } from './auth';
 import { getInitialEntryMode, getInitialSessionId, buildAnonymousSessionId } from './sessionIdentity';
 import { flushPersist } from './persistScheduler';
@@ -23,6 +23,7 @@ const initialTraceViewMode = getInitialTraceViewMode();
 const initialTraceRawShowRawJson = getInitialTraceRawShowRawJson();
 applyThemeClass(initialTheme);
 applyColorConventionClass(initialColorConvention);
+applyLayoutModeClass(initialLayout);
 
 /** 按域组合；持久化、恢复与账号切换实现留在各自slice及服务闭包。 */
 export const useStore = create<AppState>((set, get, api) => {

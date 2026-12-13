@@ -70,8 +70,8 @@ export function ResearchArtifactView({ artifact, sources = [] }: { artifact: Res
       </button>
     </div>
     {showData ? <div className="max-h-[420px] overflow-auto p-3"><table className="w-full text-xs">
-      <thead><tr>{columns.map((key) => <th className="border-b border-t-border px-3 py-2 text-left font-medium" key={key}>{artifactColumnLabel(artifact, key)}</th>)}</tr></thead>
-      <tbody>{rows.slice(0, 200).map((row, i) => <tr key={i}>{columns.map((key) => <td key={key} className="border-b border-t-divider px-3 py-2 num">{artifactValueLabel(key, row[key])}</td>)}</tr>)}</tbody>
+      <thead className="sticky top-0 bg-t-bg-2"><tr>{columns.map((key) => <th className="border-b border-t-border px-3 py-2 text-left font-semibold text-t-text2" key={key}>{artifactColumnLabel(artifact, key)}</th>)}</tr></thead>
+      <tbody>{rows.slice(0, 200).map((row, i) => <tr key={i} className="transition-colors hover:bg-t-hover">{columns.map((key) => <td key={key} className="border-b border-t-divider px-3 py-2 num">{artifactValueLabel(key, row[key])}</td>)}</tr>)}</tbody>
     </table>{rows.length > 200 && <p className="pt-3 text-t-text3">显示前200行；下载包含完整数据。</p>}</div>
       : option ? <><EChart option={option} onChartReady={(chart) => { instance.current = chart; }} style={{ height: expanded ? '55vh' : 'clamp(220px,32vw,292px)' }} />
           {windows.length > 0 && <details className="border-t border-t-divider px-4 py-2 text-xs text-t-text3">

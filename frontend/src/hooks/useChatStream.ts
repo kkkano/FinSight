@@ -300,6 +300,9 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
 
     try {
       // 4. 所有发送/重试共用同一个 SSE 管线。
+      const requestContext = { ...requestSnapshot.context, show_provider_reasoning: initialState.showProviderReasoning === true };
+      // 历史消息中的请求快照可能带有已停用的免确认偏好。
+      if ('watchlist_auto_confirm' in requestContext) delete requestContext.watchlist_auto_confirm;
       const request: SendMessageBody = {
           query: userMsgContent,
           ...(requestSnapshot.reviewRevision ? { review_revision: requestSnapshot.reviewRevision } : {}),
@@ -311,8 +314,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
           client_user_message_id: userMessageId,
           client_assistant_message_id: aiMsgId,
           history,
-          context: { ...requestSnapshot.context, show_provider_reasoning: initialState.showProviderReasoning === true,
-            watchlist_auto_confirm: initialState.watchlistAutoConfirm === true },
+          context: requestContext,
           options: {
             output_mode: outputMode,
             ...(outputMode === 'investment_report' ? { strict_selection: false } : {}),

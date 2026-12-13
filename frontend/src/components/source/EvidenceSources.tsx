@@ -1,3 +1,4 @@
+import { BookOpen, ChevronRight } from 'lucide-react';
 import type { EvidenceItem } from '../../types';
 import { sourceTitleDisplayName } from '../../utils/sourceDisplayName';
 import { SourceDetails } from './SourceDetails';
@@ -12,8 +13,13 @@ export function EvidenceSources({ sources }: { sources: EvidenceItem[] }) {
     groups.set(name, [...(groups.get(name) || []), { source, index }]);
   });
   return <section className={styles.sourceList} aria-label="回答来源">
-    <details data-testid="answer-sources">
-      <summary className={styles.sourceGroupHeading}>来源 <span>{groups.size} 类 · {sources.length} 项</span></summary>
+    <details data-testid="answer-sources" className="group/sources">
+      <summary className={styles.sourceGroupHeading}>
+        <BookOpen size={13} className="shrink-0 text-t-accent" />
+        <span>来源</span>
+        <span className="!ml-1 rounded-full bg-t-bg-2 px-2 py-0.5 text-[11px] num text-t-text3">{groups.size} 类 · {sources.length} 项</span>
+        <ChevronRight size={13} className="ml-auto shrink-0 text-t-text3 transition-transform group-open/sources:rotate-90" />
+      </summary>
       {sources.length <= 6 ? <div className={styles.sourceGroupItems}>{sources.map((source, index) => <EvidenceSourceEntry key={source.source_id || index} source={source} index={index} />)}</div>
       : <div className={styles.sourceGroups}>{[...groups].map(([name, entries]) => <details key={name} data-testid="source-group">
         <summary className={styles.sourceGroupHeading}>{name}<span>{entries.length} 项</span></summary>

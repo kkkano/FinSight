@@ -1,6 +1,6 @@
 # FinSight 当前架构
 
-文档校准：2026-11-14。本文描述当前源码的唯一原生研究架构。用户已选择 APIKL 的 `gpt-6.1-terra`，原生 tools/SSE 探针已有实际证据；完整质量对照、候选及实际部署状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。文档更新日期不代表上线日期。
+文档校准：2026-12-13。本文描述当前源码的唯一原生研究架构（含 2026-12-13 研究交付原子化、预算防饿死、追问自动恢复、只读性能优化及全站终端级交互打磨）。完整质量对照、候选及实际部署状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。文档更新日期不代表上线日期。
 
 ## 1. 产品与入口
 
@@ -12,20 +12,23 @@
 
 ```mermaid
 flowchart LR
-    WEB[React SPA] --> API[FastAPI]
+    WEB[React SPA / 终端工作台] --> API[FastAPI]
     API --> EXEC[唯一 execute SSE 入口]
     EXEC --> LOOP[原生研究循环]
     LOOP <--> MODEL[本轮用户模型]
-    LOOP --> REG[工具注册表]
+    LOOP --> REG[工具注册表 / strict_selection]
     REG --> DATA[行情 财报 新闻 搜索]
     REG --> RAG[按需知识工具]
     REG --> ART[句柄图表和数据表]
+    REG --> SNAP[RunData 串行脏盘快照 / 分类型 TTL]
     REG -. compute profile .-> PY[隔离 Python 与 finsight]
-    LOOP --> REVIEW[只读核查]
+    LOOP -->|预留 review_reserve 预算| REVIEW[只读核查 / 剥离大数组]
     REVIEW --> DELIVERY[结构质量与有界追加或版本修订]
-    DELIVERY --> SAVE[权威消息 blocks 终态]
-    SAVE --> WEB
-    SAVE --> PG[(PostgreSQL)]
+    DELIVERY --> TX[单事务原子提交 4 表<br/>runs / messages / reports / citations]
+    TX -->|成功| CTX[update_session_context 异常隔离]
+    TX -->|回滚| EXP[expire_lease 立即收敛 interrupted]
+    TX --> WEB
+    TX --> PG[(PostgreSQL)]
     RAG --> PG
     RAG -. 可选语义 .-> EMBED[托管 API 或独立 local-ml]
     API --> USERPRED[用户 Prediction 与 Outcome]
@@ -64,11 +67,18 @@ sequenceDiagram
     GATE->>API: 已验证 owner 与请求级模型
     API->>STORE: 按 owner 保存问题与运行身份
     STORE-->>API: 新运行或幂等已有运行
+    API->>STORE: recent_run_ids 自动恢复前序未过期资料
     API->>RT: 原问题 上下文 图片 技能 预算
+    Note over API,RT: 后台心跳监测租约失效即立即 run_context.cancel()
     RT-->>UI: 原文增量 工具状态 数据产物
-    RT->>RT: 默认核查及有界收尾
-    RT->>STORE: 正文 blocks 核查 质量与终态
-    STORE-->>API: 提交水位与保存状态
+    RT->>RT: 预留预算执行只读核查及有界收尾
+    RT->>STORE: 单事务原子写 runs / messages / reports / citations
+    alt 提交成功
+        STORE-->>API: persistence_status=saved + report_index 回执
+        API->>API: 确认落库后隔离更新 session_context
+    else 事务回滚
+        STORE-->>API: 回滚并调用 expire_lease 立即收敛租约
+    end
     API-->>UI: 唯一终态及权威助手消息
     UI->>API: 重连读取快照及后续事件
     API-->>UI: 已保存内容或明确中断状态
@@ -84,7 +94,7 @@ ticker、Dashboard 上下文和 history 是研究输入，不能覆盖资源归�
 
 `profiles.py` 声明 Price、Technical、Fundamental、News、Macro、Risk、Deep Search 角色。主研究员用 spawn_agents 并行分工，所有角色共享本轮资料、token 预留和配额；专业角色不能再委派。技能从 `skills/*.md` 读取，系统提示词提供目录，load_skill 只返回方法，不增加工具权限。
 
-`data.py` 保存未改写的原始资料、衍生计算和来源关系。来源首次出现分配整数编号；`citations.py` 仅解析编号并查账本。read_data 分页回读真实记录，render_chart/render_table 直接引用数据字段。共享数据不等于跨 owner 共享，旧记录恢复保持原 TTL。
+`data.py` 保存未改写的原始资料、衍生计算和来源关系，通过 `_save_lock` 与 `_mutation_version/_saved_version` 脏状态机保证仅在数据变化时串行写盘（防止并行工具旧快照覆盖新快照）。来源首次出现分配整数编号；`citations.py` 仅解析编号并查账本。`record()` 按类型区分 TTL（`quote` 15 分钟、`news` 30 分钟、其余 12 小时），普通追问通过 `recent_run_ids` 按序容错恢复最近 5 次前序快照并自动剔除过期条目。`registry.py` 在 `strict_selection` 下按结构化 URL/文档 ID 统一过滤可见句柄。
 
 `compactor.py` 保留系统/用户消息和近期轮次，完整旧工具轮次可改为可回读存根或研究笔记。预算估算使用本地 tokenizer 并加余量，计费使用供应商 usage，不能将 UTF-8 字节数当作实际 token。
 
@@ -102,9 +112,9 @@ ticker、Dashboard 上下文和 history 是研究输入，不能覆盖资源归�
 
 `verifier.py` 在同一循环上创建只读核查运行：输入原问题、原答案、实际数据索引/来源/产物，只允许 read_data、run_python、submit_review，最多 4 轮和 90 秒。默认父模型，显式换模型仍共享 owner、数据、预算、取消与用量。Review/Finding/Coverage 禁止额外字段，quote 必须逐字存在；坏提交/超时返回 unavailable，核查推理不公开。
 
-`finalize.py` 对数据回答默认核查、对报告必核查，提前保留一部分原运行预算用于收尾。answer.completed 先让正文可读，review.* 独立更新。chat findings 只标注，用户显式 review_revision 新开一轮修订；coverage 缺交付可以追加一次。报告可自动修订一次，以新 content.revised 块保留 revision_of/review_id 和原文，再核查。
+`finalize.py` 对数据回答默认核查、对报告必核查；root 循环在工具轮次计算剩余预算时预留 `review_reserve = min(12000, max(4000, int(max * 0.12)))`，并对 `CapacityExceeded("run_token_budget_exhausted")` 与 `TimeoutError` 对称收尾，保留已流式生成的正文。`verifier.py` 传给核查员的 `artifacts` 剥离原始大 `data` 数组（仅保留元数据与引用句柄），并显式区分 `review_budget_exhausted` 与 `review_context_exceeded`。
 
-质量来自引用解析、工具错误、核查及循环是否完整结束。报告需最终 pass 且无 findings/未交付项，引用有效且收尾完整，才进入默认索引；否则保留草稿。已经显示的正文不被规则删除或模板替换。终态持久化成功才返回 saved，完整字段见[事件合同](execution-event-contract.md)。
+质量来自引用解析、工具错误、核查及循环是否完整结束。报告需同时满足非空正文、零未知引用、至少 1 条有效引用、核查 `completed + pass`、零 findings、非空 `coverage` 且全部 `met=true`、`stopped=completed` 才可发布；`report_id` 采用跨租户安全的确定性 `rpt_<sha256(owner:run_id)[:24]>`。发布时在 `_finish_locked` 同一 PostgreSQL 事务内原子写入 `research_runs`、`conversation_messages`、`reports` 与 `report_citations`，回滚后立即调用 `expire_lease` 收敛租约，避免 90 秒假 `running`。会话删除同样在单事务内先锁线程、再清报告及引用、最后删线程，彻底消除孤儿报告竞态。完整字段见[事件合同](execution-event-contract.md)。
 
 ## 5. 计算与真实数据
 
@@ -125,7 +135,7 @@ ticker、Dashboard 上下文和 history 是研究输入，不能覆盖资源归�
 | 操作收据与额度租约 | FINSIGHT_ACTION_STORE / FINSIGHT_RUNTIME_QUOTA_DB SQLite |
 | 固定 US20 公开评估账本 | 独立 prediction_ledger.db 与 watchdog 投递记录 |
 
-PostgreSQL schema 由 Alembic 管理，应用启动只验证 revision。M4 的 review/revision 字段存入既有消息 JSON，不新增表。文件/SQLite 辅助状态不替代业务 PostgreSQL。
+PostgreSQL schema 由 Alembic 管理，应用启动只验证 revision，2026-12-13 重构保持零 schema 迁移。安全边界如实声明：`research_runs` 与 `conversation_messages` 启用了 PostgreSQL FORCE RLS；`conversation_threads`、`reports` 与 `report_citations` 通过严格应用层 `WHERE user_id = :user_id` 与事务内所有权校验隔离。会话列表 `GET /api/conversations?summary_only=true` 使用 `PostgresConversationStore.list_summaries()` 单 SQL 摘要投影，避免全量拉取历史大 JSONB。M4 的 review/revision 与报告回放产物存入既有 JSONB，不新增表。
 
 资源 owner 只来自已验证 Supabase 身份。模型配置、自选确认、续研、知识票据、报告与运行重放分别校验范围；客户端不能用 session 或上下文覆盖 owner。共享报告使用明确字段投影，私有思考和凭据不进入公开响应。
 
@@ -149,7 +159,7 @@ PostgreSQL schema 由 Alembic 管理，应用启动只验证 revision。M4 的 r
 
 图表和表格从服务端数据产物生成。正文 Markdown 中出现工具名、图表标记或代码不触发工具执行；无 blocks 的历史消息保留展示兼容，新 runtime 不经过历史补图改写。
 
-固定文案集中 zh.ts，工具名/错误码只在诊断详情中出现。用户可见的“已核查”“资料不足以核实”和“核查未完成”对应不同结构状态。深浅主题和涨跌配色不改变成功/失败语义；样式以 DESIGN 与现有 CSS/token 为准。
+固定文案集中 `zh.ts`（含 `review_budget_exhausted` / `review_context_exceeded`），工具名/错误码只在诊断详情中出现。用户可见的“已核查”“资料不足以核实”和“核查未完成”对应不同结构状态。深浅主题、涨跌配色与居中/全宽布局（`layoutMode` -> `:root[data-layout]`）统一由语义 token 驱动；前端工作台提供 FinSight Research Canvas 2×2 启动卡、`/` 技能选择器、`⌘K` 标的直达命令面板、语义化独立核查卡、报告全屏阅读/Markdown 导出/历史制品回放及右侧行情一键联动。
 
 ## 8. 模型与部署边界
 

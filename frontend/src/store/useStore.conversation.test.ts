@@ -64,6 +64,21 @@ describe('useStore conversation lifecycle', () => {
     vi.clearAllMocks();
   });
 
+  it('ignores a server history response from the previous account', async () => {
+    let resolveList!: (rows: Array<Record<string, unknown>>) => void;
+    const list = vi.spyOn(apiClient, 'listConversationSummaries').mockImplementation(
+      () => new Promise((resolve) => { resolveList = resolve; }),
+    );
+    const pending = useStore.getState().refreshConversationSummaries();
+    useStore.getState().setAuthIdentity({ userId: 'another-user', email: null });
+    expect(list.mock.calls[0][0]?.aborted).toBe(true);
+    resolveList([{ session_id: 'public:test-user:server-saved', title: 'Private previous thread',
+      message_count: 2, updated_at: 60, created_at: 59 }]);
+    await pending;
+    expect(useStore.getState().conversationSummaries.map((summary) => summary.title)).not.toContain('Private previous thread');
+    expect(useStore.getState().conversationListStatus).toBe('idle');
+  });
+
   it('clears the current conversation context without rotating session id', () => {
     const state = useStore.getState();
     const controller = new AbortController();

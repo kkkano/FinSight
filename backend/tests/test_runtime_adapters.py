@@ -91,6 +91,33 @@ def test_timeout_is_structured_and_does_not_copy_exception_message():
     assert "private-provider-detail" not in result.model_dump_json()
 
 
+def test_performance_comparison_exposes_numeric_rows_and_preserves_text_client(monkeypatch):
+    from datetime import datetime
+    import pandas as pd
+    from backend.tools import price
+
+    closing = pd.DataFrame({"Close": [50., 40.]}, index=pd.DatetimeIndex([datetime.now().replace(day=1), datetime.now()]))
+    monkeypatch.setattr(price, "create_ticker", lambda _: SimpleNamespace(history=lambda **_: closing))
+    monkeypatch.setattr(price.time, "sleep", lambda _: None)
+    result = invoke_adapter("get_performance_comparison", {"tickers": {"Intel": "INTC"}},
+                            lambda _: pytest.fail("研究工具不应解析文本表格"))
+    assert result.status == "ok" and result.data["rows"][0]["ticker"] == "INTC"
+    assert result.data["rows"][0]["ytd_return_pct"] == pytest.approx(-20)
+    assert "-20.00%" in price.get_performance_comparison(["INTC"])
+
+
+def test_read_data_opens_sec_filings_and_material_event_tables():
+    from backend.agent_runtime.data import RunData
+
+    data = RunData("fixture-owner", "session", "run", "INTC")
+    filing = {"form": "8-K", "filing_date": "2026-11-02"}
+    event = {**filing, "subject": "季度业绩"}
+    ref = data.record("get_sec_material_events", {"ticker": "INTC"},
+                      {"ticker": "INTC", "filings": [filing], "events": [event]})
+    assert data.rows(ref, "filings")[0] == {**filing, "ticker": "INTC", "source_table": "filings"}
+    assert data.rows(ref, "events")[0] == {**event, "ticker": "INTC", "source_table": "events"}
+
+
 def test_company_profile_uses_structured_provider_without_formatting(monkeypatch):
     from backend.tools import financial
     raw = {"longName": "协议样本公司", "marketCap": 42.125, "currency": "fixture-unit"}

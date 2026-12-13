@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import type {
   EvidenceLedger,
+  EvidenceItem,
   QueryCoverage,
   ReportIR,
 } from '../../types/index';
-import { AlertTriangle, Link2Off, Maximize2, Share2, X } from 'lucide-react';
+import type { ResearchArtifact, ResearchReview } from '../../types/runtime';
+import { AlertTriangle, Download, Link2Off, Maximize2, Share2, Star, X } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { useWatchlist } from '../../hooks/useWatchlist';
 import {
@@ -21,6 +23,7 @@ import { SynthesisReportBlock } from './ReportCharts';
 import { EvidenceLedgerPanel } from './EvidenceLedgerPanel';
 import { ReportCockpit } from './ReportCockpit';
 import { FactCheckCard } from './FactCheckCard';
+import { ResearchArtifactView } from '../chat/ResearchArtifactView';
 import { useToast } from '../ui';
 
 export interface ReportViewProps {
@@ -55,6 +58,32 @@ const readReportArtifacts = (report: ReportIR): Record<string, any> => {
   return {};
 };
 
+const readVisualArtifacts = (report: ReportIR): ResearchArtifact[] => {
+  const meta = readObject(report.meta);
+  const rawList = Array.isArray((report as any).artifacts)
+    ? (report as any).artifacts
+    : Array.isArray(meta?.artifacts)
+      ? meta.artifacts
+      : [];
+  return rawList.filter(
+    (item: unknown): item is ResearchArtifact =>
+      Boolean(item)
+      && typeof item === 'object'
+      && ((item as any).kind === 'chart' || (item as any).kind === 'table')
+      && typeof (item as any).artifact_id === 'string'
+      && typeof (item as any).title === 'string',
+  );
+};
+
+const readSynthesisReport = (report: ReportIR): string => {
+  const direct = String((report as any).synthesis_report || '').trim();
+  if (direct) return direct;
+  return (report.sections || [])
+    .flatMap((sec) => (sec.contents || []).map((item) => (typeof item?.content === 'string' ? item.content.trim() : '')))
+    .filter(Boolean)
+    .join('\n\n');
+};
+
 const formatCoverageTarget = (target: string | Record<string, unknown>): string => {
   if (typeof target === 'string') return target;
   const candidate =
@@ -66,6 +95,21 @@ const formatCoverageTarget = (target: string | Record<string, unknown>): string 
     target.id ||
     '未命名目标';
   return String(candidate);
+};
+
+const REVIEW_STATUS_LABELS: Record<string, string> = {
+  pass: '核查通过',
+  revise: '建议修订',
+  insufficient: '资料不足',
+  unavailable: '核查未完成',
+  completed: '已完成',
+  failed: '核查失败',
+  running: '核查中',
+};
+
+const formatReviewOutcome = (item: ResearchReview): string => {
+  const key = item.status === 'completed' ? item.verdict : item.status;
+  return (key && REVIEW_STATUS_LABELS[key]) || key || '已记录';
 };
 
 export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false }) => {
@@ -87,6 +131,7 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
   });
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [showOriginalDraft, setShowOriginalDraft] = useState(false);
 
   /* ---------------------------------------------------------------- */
   /*  Derived / memoized values                                        */
@@ -111,6 +156,27 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
   const sourceSummary = useMemo(() => buildSourceSummary(report.citations), [report.citations]);
   const evidenceBadges = useMemo(() => buildEvidenceBadges(report.citations || []), [report.citations]);
   const reportHints = useMemo(() => extractReportHints(report), [report]);
+  const synthesisText = useMemo(() => readSynthesisReport(report), [report]);
+  const visualArtifacts = useMemo(() => readVisualArtifacts(report), [report]);
+  const artifactSources = useMemo<EvidenceItem[]>(
+    () => (report.citations || []).map((citation) => ({
+      title: citation.title,
+      url: citation.url,
+      snippet: citation.snippet,
+      published_date: citation.published_date,
+      source: citation.title,
+      source_id: citation.source_id,
+      source_id_original: (citation as any).source_id_original,
+    } as EvidenceItem)),
+    [report.citations],
+  );
+  const replayMeta = useMemo(() => {
+    if (readOnly) return { reviews: [] as ResearchReview[], revision: null as { original?: string; content?: string; review_id?: string } | null };
+    const meta = readObject(report.meta);
+    const reviews = Array.isArray(meta?.reviews) ? (meta.reviews as ResearchReview[]) : [];
+    const revision = readObject(meta?.report_revision) as { original?: string; content?: string; review_id?: string } | null;
+    return { reviews, revision };
+  }, [readOnly, report.meta]);
   const researchArtifacts = useMemo(() => {
     const artifacts = readReportArtifacts(report);
     const meta = readObject(report.meta);
@@ -175,7 +241,7 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
       <div className="flex items-center gap-2 font-semibold">
         <AlertTriangle size={14} />
         查询覆盖缺口
-        <span className="ml-auto font-normal tabular-nums">{unansweredTargets.length} pending</span>
+        <span className="ml-auto font-normal tabular-nums">待补充 {unansweredTargets.length} 项</span>
       </div>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {unansweredTargets.slice(0, 6).map((target, index) => (
@@ -195,6 +261,49 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
     </div>
   ) : null;
 
+  const visualArtifactsNode = visualArtifacts.length > 0 ? (
+    <div className="space-y-4">
+      {visualArtifacts.map((artifact) => (
+        <ResearchArtifactView key={artifact.artifact_id} artifact={artifact} sources={artifactSources} />
+      ))}
+    </div>
+  ) : null;
+
+  const reviewHistoryNode = !readOnly && (replayMeta.reviews.length > 0 || replayMeta.revision) ? (
+    <div className="rounded-xl border border-fin-border bg-fin-bg-secondary/60 px-4 py-3 text-xs space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-fin-text">
+          独立核查记录 · 共 {replayMeta.reviews.length} 轮
+          {replayMeta.revision ? '（已按核查意见完成修订）' : ''}
+        </span>
+        {replayMeta.revision?.original && (
+          <button
+            type="button"
+            onClick={() => setShowOriginalDraft((prev) => !prev)}
+            className="text-fin-primary hover:underline font-medium"
+          >
+            {showOriginalDraft ? '收起修订前初稿' : '查看修订前初稿'}
+          </button>
+        )}
+      </div>
+      {replayMeta.reviews.length > 0 && (
+        <div className="flex flex-wrap gap-2 text-[11px] text-fin-text-secondary">
+          {replayMeta.reviews.map((item, idx) => (
+            <span key={item.review_id || idx} className="rounded-md border border-fin-border bg-fin-card px-2 py-0.5">
+              第 {idx + 1} 轮：{formatReviewOutcome(item)}
+              {Array.isArray(item.findings) && item.findings.length > 0 ? ` · ${item.findings.length} 项意见` : ''}
+            </span>
+          ))}
+        </div>
+      )}
+      {showOriginalDraft && replayMeta.revision?.original && (
+        <div className="mt-2 rounded-lg border border-fin-border bg-fin-card p-3 whitespace-pre-wrap text-fin-text-secondary max-h-80 overflow-auto">
+          {replayMeta.revision.original}
+        </div>
+      )}
+    </div>
+  ) : null;
+
   /* ---------------------------------------------------------------- */
   /*  Effects                                                          */
   /* ---------------------------------------------------------------- */
@@ -208,7 +317,13 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
   useEffect(() => {
     if (isFullscreen) {
       setExpandedSections((prev) => ({ ...prev, synthesis: true }));
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') setIsFullscreen(false);
+      };
+      window.addEventListener('keydown', onKeyDown);
+      return () => window.removeEventListener('keydown', onKeyDown);
     }
+    return undefined;
   }, [isFullscreen]);
 
   /* ---------------------------------------------------------------- */
@@ -274,6 +389,26 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
     }
   };
 
+  const handleExportMarkdown = () => {
+    const lines = [
+      `# ${report.title || `${report.ticker} 深度研究报告`}`,
+      '',
+      `- 标的：${report.ticker}${report.company_name ? ` (${report.company_name})` : ''}`,
+      `- 生成时间：${formattedDateShort}`,
+      '',
+      report.summary ? `## 核心摘要\n\n${report.summary}\n` : '',
+      synthesisText || '',
+    ].filter(Boolean);
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `${(report.ticker || 'report').replace(/[^a-zA-Z0-9._-]/g, '_')}_${report.report_id}.md`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+    toast({ type: 'success', title: '已导出 Markdown 报告' });
+  };
+
   const toggleSynthesis = () => {
     setExpandedSections((prev) => ({ ...prev, synthesis: !prev.synthesis }));
   };
@@ -292,13 +427,14 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
 
   if (isFullscreen) {
     return (
-      <div className="fixed inset-0 z-50 bg-white dark:bg-slate-900 overflow-auto">
+      <div className="fixed inset-0 z-50 bg-t-bg overflow-auto">
         <button
           onClick={() => setIsFullscreen(false)}
-          className="fixed top-4 right-4 z-[60] p-2 bg-slate-200 dark:bg-slate-700 rounded-full hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors"
+          className="fixed top-4 right-4 z-[60] inline-flex items-center gap-1.5 px-3 py-1.5 bg-t-surface border border-t-border text-t-text2 rounded-full hover:bg-t-hover hover:text-t-text shadow-md transition-colors text-xs font-medium"
           title="退出全屏"
         >
-          <X size={20} className="text-slate-700 dark:text-slate-200" />
+          <X size={16} />
+          退出全屏
         </button>
         <div className="p-8 max-w-5xl mx-auto">
           <div className="space-y-6">
@@ -316,12 +452,15 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
 
             <div className="space-y-4">
               <SynthesisReportBlock
-                synthesisReport={(report as any).synthesis_report || ''}
+                synthesisReport={synthesisText}
                 isExpanded={expandedSections['synthesis'] ?? false}
                 onToggle={toggleSynthesis}
                 onExpand={expandSynthesis}
                 onCollapse={collapseSynthesis}
               />
+
+              {visualArtifactsNode}
+              {reviewHistoryNode}
 
               {report.fact_check && <FactCheckCard factCheck={report.fact_check} />}
 
@@ -351,18 +490,7 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
   /* ---------------------------------------------------------------- */
 
   return (
-    <div className="bg-fin-panel rounded-2xl shadow-[0_10px_30px_-18px_rgba(15,23,42,0.45)] border border-fin-border overflow-hidden max-w-4xl mx-auto my-4 relative">
-      {/* Fullscreen button */}
-      {!readOnly && (
-        <button
-          onClick={() => setIsFullscreen(true)}
-          className="absolute bottom-4 right-4 z-10 p-2 bg-fin-bg-secondary rounded-lg hover:bg-fin-hover transition-colors shadow-sm border border-fin-border"
-          title="全屏查看报告"
-        >
-          <Maximize2 size={16} className="text-fin-text-secondary" />
-        </button>
-      )}
-
+    <div className="bg-fin-panel rounded-2xl shadow-[0_10px_30px_-18px_rgba(15,23,42,0.45)] border border-fin-border overflow-hidden max-w-[var(--t-artifact-max,900px)] mx-auto my-4 relative">
       {/* ===== 方案A 紧凑指挥台主体 ===== */}
       <div className="p-6">
         <ReportCockpit
@@ -378,6 +506,8 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
 
         {/* 深入区：研究产物 / 完整证据账本（Agent 分析详情已并入核心观点去重） */}
         <div className="mt-6 space-y-4">
+          {visualArtifactsNode}
+          {reviewHistoryNode}
           {report.fact_check && <FactCheckCard factCheck={report.fact_check} />}
 
           {hasResearchArtifacts && (
@@ -400,15 +530,24 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
       {/* Footer */}
       {!readOnly && (
         <div className="px-6 py-4 bg-fin-bg-secondary border-t border-fin-border flex flex-wrap items-center justify-between gap-3 text-[11px] text-fin-muted">
-          <span>Generated by FinSight AI ? Deep Research Engine</span>
+          <span>FinSight 深度研究引擎 · 数据与引用来源见正文及证据池</span>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handleWatchlist}
               disabled={actionState.watchlist}
-              className="px-3 py-1 rounded-full border border-fin-border bg-fin-card text-fin-text-secondary text-[11px] hover:border-fin-primary hover:text-fin-primary transition disabled:opacity-60"
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-fin-border bg-fin-card text-fin-text-secondary text-[11px] hover:border-fin-primary hover:text-fin-primary transition disabled:opacity-60"
             >
-              {watchlisted ? 'Remove Watchlist' : 'Save to Watchlist'}
+              <Star size={12} className={watchlisted ? 'fill-current text-t-warning' : ''} />
+              {watchlisted ? '移出自选' : '加入自选'}
+            </button>
+            <button
+              type="button"
+              onClick={handleExportMarkdown}
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-fin-border bg-fin-card text-fin-text-secondary text-[11px] hover:border-fin-primary hover:text-fin-primary transition"
+            >
+              <Download size={12} />
+              导出 Markdown
             </button>
             <button
               type="button"
@@ -430,6 +569,15 @@ export const ReportView: React.FC<ReportViewProps> = ({ report, readOnly = false
                 撤销分享
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setIsFullscreen(true)}
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-fin-border bg-fin-card text-fin-text-secondary text-[11px] hover:border-fin-primary hover:text-fin-primary transition"
+              title="全屏查看报告"
+            >
+              <Maximize2 size={12} />
+              全屏阅读
+            </button>
             <span className="text-2xs text-fin-muted">ID: {report.report_id}</span>
           </div>
         </div>

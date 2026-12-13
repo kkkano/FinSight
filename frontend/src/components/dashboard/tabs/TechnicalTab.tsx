@@ -36,15 +36,15 @@ export function TechnicalTab({ predictionOverlay }: TechnicalTabProps) {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-y border-t-border py-2 text-2xs text-t-text3">
         <span>规则指标 · RSI、MACD、均线和支撑阻力均由服务端基于真实 K 线计算</span>
-        <span className="rounded border border-t-accent/30 bg-t-accent/10 px-1.5 py-0.5 text-t-accent">RULES</span>
+        <span className="rounded border border-t-accent/30 bg-t-accent/10 px-1.5 py-0.5 text-t-accent font-medium">规则计算</span>
       </div>
 
       {/* K-line chart with support/resistance — full width */}
       {!technicals && technicalsFallbackReason && (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3">
-          <div className="text-xs font-semibold text-amber-200">技术面数据暂不可用</div>
-          <div className="mt-1 text-2xs text-amber-100/90">原因：{technicalsFallbackReason}</div>
-          <div className="mt-1 text-2xs text-amber-100/80">
+        <div className="rounded-lg border border-t-warning/40 bg-t-warning/10 px-4 py-3">
+          <div className="text-xs font-semibold text-t-warning">技术面数据暂不可用</div>
+          <div className="mt-1 text-2xs text-t-text2">原因：{technicalsFallbackReason}</div>
+          <div className="mt-1 text-2xs text-t-text3">
             建议：稍后重试，或切换流动性更高的标的以验证是否为数据源瞬时抖动。
           </div>
         </div>

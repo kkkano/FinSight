@@ -38,7 +38,6 @@ from backend.api.session_context import (
     _get_session_context,
     _list_session_contexts,
     _resolve_thread_id,
-    _schedule_report_index,
     _update_session_context,
 )
 from backend.api.system_router import SystemRouterDeps, create_system_router
@@ -352,6 +351,7 @@ def create_app() -> FastAPI:
             list_session_contexts=_list_session_contexts,
             clear_session_context=_clear_session_context,
             list_conversation_records=lambda user_id: get_conversation_store().list(user_id=user_id),
+            list_conversation_summaries=lambda user_id: get_conversation_store().list_summaries(user_id=user_id),
             get_conversation_record=lambda session_id, user_id: get_conversation_store().get(
                 session_id, user_id=user_id
             ),
@@ -379,7 +379,6 @@ def create_app() -> FastAPI:
     execution_router = create_execution_router(
         ExecutionRouterDeps(
             resolve_thread_id=_resolve_thread_id,
-            schedule_report_index=_schedule_report_index,
             update_session_context=_update_session_context,
         )
     )

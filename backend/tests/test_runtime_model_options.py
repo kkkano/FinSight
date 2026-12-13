@@ -122,7 +122,8 @@ async def test_qwen_option_uses_authorized_endpoint_and_keeps_default_and_secret
         assert "research-qwen-fixture-key" not in catalogue.text and "api_key" not in catalogue.text
         assert catalogue.json()["default_model_id"] == legacy.SERVER_DEFAULT_MODEL_ID
         response = await client.get("/api/execute", headers=model_header(model_id=model_options.QWEN_API_MODEL_ID))
-        assert response.json() == {"model": "qwen3.8-flash", "base_url": "https://api.kunyou.asia/v1", "effort": None}
+        assert option["effort_options"] == ["none", "low", "medium", "xhigh"]
+        assert response.json() == {"model": "qwen3.8-flash", "base_url": "https://api.kunyou.asia/v1", "effort": "xhigh"}
     assert legacy.current_model() is None
     selected = await model_options.resolve_selection({"source": "system", "model_id": model_options.QWEN_API_MODEL_ID})
     with legacy.model_selection_scope(selected), legacy.server_model_scope():
@@ -138,7 +139,7 @@ async def test_qwen_option_requires_auth_and_rejects_overrides_and_unsupported_e
         headers = model_header(model_id=model_options.QWEN_API_MODEL_ID)
         headers.pop("Authorization")
         assert (await client.get("/api/execute", headers=headers)).status_code == 401
-        for extra in ({"api_key": "untrusted-key"}, {"base_url": "https://other.invalid"}, {"effort": "low"}, {"effort": {}}):
+        for extra in ({"api_key": "untrusted-key"}, {"base_url": "https://other.invalid"}, {"effort": "max"}, {"effort": {}}):
             response = await client.get("/api/execute", headers=model_header(model_id=model_options.QWEN_API_MODEL_ID, **extra))
             assert response.status_code == 400
             assert "untrusted-key" not in response.text and "research-qwen-fixture-key" not in response.text
@@ -151,3 +152,41 @@ async def test_qwen_option_requires_auth_and_rejects_overrides_and_unsupported_e
 async def test_step_empty_object_effort_is_rejected_instead_of_becoming_default():
     with pytest.raises(legacy.ModelSelectionError):
         await model_options.resolve_selection({"source": "system", "model_id": model_options.STEP_API_MODEL_ID, "effort": {}})
+
+
+@pytest.mark.asyncio
+async def test_configured_terra_shows_official_efforts_and_propagates_the_choice(monkeypatch):
+    monkeypatch.setenv("FINSIGHT_AGENT_MODEL", "gpt-6.1-terra")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app()), base_url="http://test") as client:
+        catalog = (await client.get("/api/models")).json()
+        default = next(item for item in catalog["models"] if item["id"] == catalog["default_model_id"])
+        assert default["effort_options"] == ["none", "low", "medium", "high", "xhigh", "max"]
+        assert default["default_effort"] == "medium"
+        for choice in ("none", "max"):
+            response = await client.get("/api/execute", headers=model_header(model_id=default["id"], effort=choice))
+            assert response.json()["effort"] == choice
+        bad = await client.get("/api/execute", headers=model_header(model_id=default["id"], effort="ultra"))
+        assert bad.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_added_model_uses_registered_efforts_without_bypassing_custom_access(monkeypatch):
+    monkeypatch.setenv("FINSIGHT_AGENT_MODEL_EFFORTS", '{"new-model":["minimal","high"]}')
+    monkeypatch.setattr(legacy, "is_safe_url", lambda url: url == "https://valid.example.com/v1")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app()), base_url="http://test") as client:
+        caps = (await client.get("/api/models/capabilities", params={"model": "new-model"})).json()
+        assert caps["effort_options"] == ["minimal", "high"] and caps["default_effort"] is None
+        custom = {"source": "custom", "api_key": "existing-fixture-key", "model": "new-model",
+                  "model_id": None, "base_url": "https://valid.example.com/v1", "effort": "high"}
+
+        def headers(**extra):
+            payload = {key: value for key, value in {**custom, **extra}.items() if key != "model_id"}
+            return {"X-FinSight-Model": base64.b64encode(json.dumps(payload).encode()).decode(),
+                    "Authorization": "Bearer fixture-session"}
+
+        assert (await client.get("/api/execute", headers=headers())).status_code == 400
+        assert (await client.get("/api/execute", headers=headers(
+            context_acknowledged=True, base_url="https://127.0.0.1/v1"))).status_code == 400
+        response = await client.get("/api/execute", headers=headers(context_acknowledged=True))
+        assert response.json()["effort"] == "high"
+        assert "existing-fixture-key" not in response.text

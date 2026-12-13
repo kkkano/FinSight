@@ -146,7 +146,7 @@ function QuoteCard({
     <button
       type="button"
       onClick={onOpen}
-      className="group min-h-[160px] min-w-0 rounded-lg border border-t-border bg-t-surface p-5 text-left transition-colors hover:border-t-accent/50 hover:bg-t-hover"
+      className="group min-h-[160px] min-w-0 rounded-xl border border-t-border bg-t-surface p-5 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-t-accent/50 hover:bg-t-hover hover:shadow-md"
       data-testid="today-watchlist-card"
     >
       <div className="flex items-start justify-between gap-3">
@@ -159,7 +159,7 @@ function QuoteCard({
       <div className="mt-5 flex items-end justify-between gap-2">
         <div>
           <div className="font-mono text-xl font-semibold tabular-nums text-t-text">{isLoading ? '读取中...' : formatMoney(quote?.price, quote?.currency)}</div>
-          <div className={`mt-1 text-xs ${hasPrice ? (isUp ? 'text-t-up' : 'text-t-down') : 'text-t-text3'}`}>
+          <div className={`mt-1.5 inline-flex items-center rounded-full px-2 py-0.5 font-mono text-xs font-medium tabular-nums ${hasPrice ? (isUp ? 'bg-t-up/10 text-t-up' : 'bg-t-down/10 text-t-down') : 'bg-t-bg2 text-t-text3'}`}>
             {isLoading ? '等待行情' : hasPrice ? formatPercent(quote?.changePct) : '行情不可用'}
           </div>
         </div>

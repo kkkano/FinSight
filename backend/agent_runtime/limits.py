@@ -90,9 +90,14 @@ class TokenReservations:
         self.reserved = 0
         self._lock = asyncio.Lock()
 
+    @property
+    def remaining(self) -> int | None:
+        return self.maximum - self.spent - self.reserved if self.maximum else None
+
     async def reserve(self, count: int) -> int:
         async with self._lock:
-            if self.spent + self.reserved + count > self.maximum:
+            remaining = self.remaining
+            if remaining is not None and count > remaining:
                 raise CapacityExceeded("run_token_budget_exhausted")
             self.reserved += count
         return count

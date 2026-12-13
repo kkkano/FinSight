@@ -4,6 +4,8 @@ export const zh = {
   data: { generatedUnverified: '未核实数据', generatedDescription: '数据由 AI 生成，尚未与行情来源核对，请勿用于实际行情判断。' },
   errors: {
     review_timeout: { message: '核查超时，回答已保留。', action: '可稍后重新研究。', retryable: true },
+    review_budget_exhausted: { message: '本轮研究用量接近上限，独立核查未执行，原回答已保留。', action: '可稍后新开一轮补充核查。', retryable: true },
+    review_context_exceeded: { message: '回答与引用资料篇幅较长，超出单次核查上下文上限，原回答已保留。', action: '可缩小问题范围后重新核查。', retryable: true },
     review_invalid_submission: { message: '核查结果未通过校验，回答已保留。', action: '可稍后重新研究。', retryable: true },
     review_turn_limit: { message: '核查达到步骤上限，尚未完成。', action: '可稍后重新研究。', retryable: true },
     review_not_submitted: { message: '核查未返回结论，回答已保留。', action: '可稍后重新研究。', retryable: true },
@@ -11,6 +13,7 @@ export const zh = {
     review_failed: { message: '核查未能完成，回答已保留。', action: '可稍后重新研究。', retryable: true },
     review_cancelled: { message: '核查已停止，回答已保留。', action: '可稍后重新研究。', retryable: true },
     unknown: { message: '研究没有完成，生成的内容已保留。', action: '请稍后重试。', retryable: true },
+    run_token_budget_exhausted: { message: '本轮研究的剩余用量不足以完成回答。', action: '点“重新研究”可接着使用本轮已保存的资料。', retryable: true },
     model_timeout: { message: '模型响应超时，研究已中断。', action: '请稍后重试。', retryable: true },
     model_probe_timeout: { message: '检查模型的工具调用能力时超时了。', action: '请稍后重试或更换模型。', retryable: true },
     TimeoutError: { message: '处理超时，研究没有完成。', action: '请稍后重试。', retryable: true },
@@ -73,7 +76,6 @@ export const zh = {
   report: { deepResearch: '深度研究', freshnessUnknown: '时效未注明', fresh24h: '最新来源 24 小时内',
     fresh72h: '最新来源 72 小时内', fresh7d: '最新来源 7 天内', older7d: '最新来源超过 7 天' },
   settings: {
-    watchlistAutoConfirm: '自选增删免确认',
     showProviderReasoning: '显示供应商原始推理',
     loginToAdjust: '登录后可调整',
   },

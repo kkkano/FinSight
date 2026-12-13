@@ -1,4 +1,4 @@
-import { Eraser, Moon, Sun, PanelRightOpen } from 'lucide-react';
+import { BookOpen, Eraser, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { MouseEvent } from 'react';
 import { AgentLogPanel } from '../agent-log';
@@ -92,13 +92,42 @@ export function ChatWorkspace({
 
   return (
     <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden relative">
-      <header className="h-[60px] bg-fin-card border-b border-fin-border flex items-center justify-between px-6 shrink-0 max-lg:px-3">
+      <header className="h-[60px] bg-t-surface/95 backdrop-blur-sm border-b border-t-border flex items-center justify-between px-6 shrink-0 max-lg:px-3">
         <div className="min-w-0 flex-1 pr-3">
-          <h1 className="truncate text-[14.5px] font-semibold text-t-text">{hasUserMessages ? conversationSummaries.find((item) => item.sessionId === sessionId)?.title || '新对话' : '新对话'}</h1>
-          <p className="mt-0.5 text-xs text-t-text3 max-sm:hidden">{turnCount && updatedAt
-            ? `${turnCount} 轮 · 更新于 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}`
-            : '输入问题，查看依据'}</p>
-          {latestResearch && <p className="mt-0.5 text-xs text-t-text3 max-sm:hidden">{observedTickers.join('、') || '当前对话'} · {sourceCount} 个来源</p>}
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="truncate text-[14.5px] font-semibold tracking-tight text-t-text">
+              {hasUserMessages ? conversationSummaries.find((item) => item.sessionId === sessionId)?.title || '新对话' : '新对话'}
+            </h1>
+            {observedTickers.slice(0, 3).map((ticker) => (
+              <button
+                key={ticker}
+                type="button"
+                onClick={() => onDashboardRequest(ticker)}
+                title={`查看 ${ticker} 个股看板`}
+                className="num hidden sm:inline-flex shrink-0 items-center rounded-md border border-t-border bg-t-bg-2 px-1.5 py-0.5 text-[11px] font-medium text-t-text2 transition-colors hover:border-t-accent/50 hover:text-t-accent"
+              >
+                {ticker}
+              </button>
+            ))}
+          </div>
+          <div className="mt-0.5 flex items-center gap-2 text-[11.5px] text-t-text3 max-sm:hidden">
+            <span className="truncate">
+              {turnCount && updatedAt
+                ? `${turnCount} 轮 · 更新于 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}`
+                : '行情、财报、新闻与独立核查均有据可查'}
+            </span>
+            {latestResearch && sourceCount > 0 && (
+              <button
+                type="button"
+                onClick={contextPanel.onExpand}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-t-bg-2 px-2 py-0.5 text-[11px] text-t-text2 transition-colors hover:bg-t-hover hover:text-t-accent"
+                title="在右侧面板查看参考来源"
+              >
+                <BookOpen size={11} />
+                <span className="num">{sourceCount}</span> 个来源
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0 max-lg:justify-end max-lg:overflow-x-auto scrollbar-hide">
@@ -125,11 +154,11 @@ export function ChatWorkspace({
             type="button"
             data-testid={!contextPanel.isExpanded ? 'context-panel-expand' : undefined}
             onClick={contextPanel.isExpanded ? contextPanel.onCollapse : contextPanel.onExpand}
-            className="design-ghost relative [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"
+            className={`design-ghost relative [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 ${contextPanel.isExpanded ? '!border-t-accent/40 !bg-t-accent/10 !text-t-accent' : ''}`}
             title={contextPanel.isExpanded ? '收起标的面板' : '展开标的与研究详情'}
             aria-label={contextPanel.isExpanded ? '收起标的面板' : '展开标的与研究详情'}
           >
-            <PanelRightOpen size={16} />
+            {contextPanel.isExpanded ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
           </button>
         </div>
       </header>

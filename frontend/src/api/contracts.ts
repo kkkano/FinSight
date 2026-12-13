@@ -18,7 +18,6 @@ export interface ChatContext {
   selected_metric?: DashboardResearchContext['selectedMetric'];
   time_range?: DashboardResearchContext['timeRange'];
   data_refs?: string[];
-  watchlist_auto_confirm?: boolean;
   show_provider_reasoning?: boolean;
 }
 

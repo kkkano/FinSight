@@ -40,6 +40,17 @@ export const applyColorConventionClass = (colorConvention: ColorConvention) => {
   document.documentElement.classList.toggle('cn-colors', colorConvention === 'cn');
 };
 
+export const applyLayoutModeClass = (layoutMode: LayoutMode) => {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  const value = layoutMode === 'full' ? 'full' : 'centered';
+  if (root?.dataset) {
+    root.dataset.layout = value;
+  } else if (typeof root?.setAttribute === 'function') {
+    root.setAttribute('data-layout', value);
+  }
+};
+
 export type ThemeSlice = Pick<AppState, "theme" | "colorConvention" | "layoutMode" | "watchlistAutoConfirm" | "showProviderReasoning" | "chatStyle" | "showRightPanel" | "setTheme" | "setColorConvention" | "setLayoutMode" | "setChatStyle" | "setWatchlistAutoConfirm" | "setShowProviderReasoning" | "setShowRightPanel" | "toggleRightPanel">;
 
 export const createThemeSlice = (initial: { initialTheme: Theme; initialColorConvention: ColorConvention; initialLayout: LayoutMode }): StateCreator<AppState, [], [], ThemeSlice> => (set) => {
@@ -78,6 +89,7 @@ setColorConvention: (colorConvention) => {
 
 setLayoutMode: (mode) =>
     set(() => {
+      applyLayoutModeClass(mode);
       if (typeof window !== 'undefined') {
         window.localStorage.setItem('finsight-layout', mode);
       }

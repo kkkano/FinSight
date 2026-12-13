@@ -113,31 +113,33 @@ async def test_followup_token_limit_delivers_original_answer_and_review_as_parti
 async def test_report_revision_is_model_generated_keeps_original_and_publishes_after_recheck(make_pipeline):
     revised = "重新核对后，合成报价为 42 美元。[1]"
     review = {**PASS, "verdict": "revise", "findings": [FINDING]}
-    indexed = []
     run = make_pipeline([*initial_turns(), tool_turn(("submit-1", "submit_review", review)),
         text_turn(revised), tool_turn(("submit-2", "submit_review", PASS))], output_mode="investment_report",
-        tools={"get_stock_price": quote_tool()}, index_report=lambda **kwargs: indexed.append(deepcopy(kwargs)) or True)
+        tools={"get_stock_price": quote_tool()})
     events = [event async for event in run.stream]
     final = events[-1]
     assert final["response"] == revised and final["report_revision"]["original"] == ANSWER
     texts = [block for block in final["blocks"] if block["kind"] == "text"]
     assert [block["content"] for block in texts] == [ANSWER, revised]
     assert texts[1]["revision_of"] == [texts[0]["id"]]
-    assert final["publishable"] is True and len(indexed) == 1
-    assert indexed[0]["report"]["sections"][0]["contents"][0]["content"] == revised
+    assert final["publishable"] is True and isinstance(final["report"], dict)
+    assert final["report"]["sections"][0]["contents"][0]["content"] == revised
+    assert final["report"]["synthesis_report"] == revised
+    assert final["report"]["generated_at"] and final["report"]["summary"]
+    assert final["report"]["meta"]["report_revision"]["original"] == ANSWER
+    assert len(final["report"]["meta"]["reviews"]) == 2
+    assert run.saved[-1]["report"]["report_id"] == final["report"]["report_id"]
     assert len([event for event in events if event["type"] == "content.revised"]) == 1
     assert "get_stock_price" in {tool["function"]["name"] for tool in run.model.inputs[3]["tools"]}
 
 
 @pytest.mark.asyncio
 async def test_unavailable_review_preserves_report_draft_without_indexing(make_pipeline):
-    indexed = []
-    run = make_pipeline([text_turn("报告草稿。"), text_turn("没有提交协议")], output_mode="investment_report",
-                        index_report=lambda **kwargs: indexed.append(kwargs))
+    run = make_pipeline([text_turn("报告草稿。"), text_turn("没有提交协议")], output_mode="investment_report")
     events = [event async for event in run.stream]
     final = events[-1]
     assert final["response"] == "报告草稿。" and final["blocked_report"]
-    assert final["publishable"] is False and final["report"] is None and indexed == []
+    assert final["publishable"] is False and final["report"] is None and run.saved[-1]["report"] is None
     assert final["quality"]["review"]["status"] == "unavailable"
 
 

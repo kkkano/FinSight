@@ -148,7 +148,8 @@ export const ReportCockpit: React.FC<ReportCockpitProps> = ({
   evidenceBadges,
   metricItems,
 }) => {
-  const [synthExpanded, setSynthExpanded] = useState(false);
+  const viewpoints = report.core_viewpoints || [];
+  const [synthExpanded, setSynthExpanded] = useState(viewpoints.length === 0);
 
   const presentation = getReportPresentation(report);
   const sentiment = presentation.sentiment;
@@ -161,10 +162,16 @@ export const ReportCockpit: React.FC<ReportCockpitProps> = ({
     () => agentEntries.filter(([, s]) => s?.status === 'success' || s?.status === 'fallback').length,
     [agentEntries],
   );
-  const viewpoints = report.core_viewpoints || [];
   const risks = report.risks || [];
   const citations: Citation[] = report.citations || [];
-  const synthesis = (report as any).synthesis_report || '';
+  const synthesis = useMemo(() => {
+    const direct = String((report as any).synthesis_report || '').trim();
+    if (direct) return direct;
+    const sectionTexts = (report.sections || [])
+      .flatMap((sec) => (sec.contents || []).map((item) => (typeof item?.content === 'string' ? item.content.trim() : '')))
+      .filter(Boolean);
+    return sectionTexts.join('\n\n');
+  }, [report]);
 
   /* stat 带：均为确定存在的字段 */
   const stats = [

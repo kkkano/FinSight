@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import time
 import uuid
@@ -10,9 +11,10 @@ import re
 from pathlib import Path
 from copy import deepcopy
 from functools import wraps
-from threading import RLock
+from threading import Lock, RLock
 from typing import Any
 
+from .adapters.catalog import TOOL_KINDS
 from .context import dumps
 
 
@@ -22,7 +24,8 @@ class DatasetRowsError(ValueError):
         self.summary, self.details = summary, details
 
 
-_ROW_KEYS = ("rows", "bars", "data", "kline_data", "prices", "historical", "quarterly", "results", "output")
+_ROW_KEYS = ("rows", "bars", "data", "kline_data", "prices", "historical", "quarterly", "results", "output",
+             "filings", "events")
 _EARNINGS_TABLES = ("earnings_estimate", "eps_trend", "eps_revisions")
 _SEC_METRICS = ("revenue", "gross_profit", "operating_income", "net_income", "eps", "total_assets",
                 "total_liabilities", "cash_and_equivalents", "long_term_debt", "operating_cash_flow", "capital_expenditures", "free_cash_flow",
@@ -37,6 +40,8 @@ _PROVENANCE_CONTAINERS = ("sources", "news", "articles", "results", "filings", "
                           "data", "quote", "document", "structured_data", "result", "output")
 _LEDGER_KINDS = {"quote": "price_snapshot", "series": "price_history", "table": "fundamental_snapshot",
                  "news": "news_context", "document": "document_context", "computation": "computation", "chart": "chart"}
+_DEFAULT_TTL_SECONDS = 12 * 3600
+_KIND_TTL_SECONDS = {"quote": 900, "news": 1800}
 
 
 def fact_metadata_preview(metadata: dict) -> dict:
@@ -110,7 +115,11 @@ class RunData:
         self._source_identities: dict[str, str] = {}
         self._next_source_number = 1
         self._lock = RLock()
+        self._save_lock = Lock()
+        self._mutation_version = 0
+        self._saved_version = 0
         self.records: dict[str, dict] = {}
+        self.current_derived_handles: set[str] = set()
         self.record_expires_at: dict[str, float] = {}
         self.sources: dict[str, dict] = {}
         self._source_links: dict[str, list[str]] = {}
@@ -119,6 +128,20 @@ class RunData:
         self.steps: list[dict] = []
         self.results: dict[str, dict] = {}
         self.storage_dir = Path(os.getenv("FINSIGHT_ARTIFACT_DIR", str(Path(__file__).resolve().parents[2] / "data/agent_artifacts")))
+
+    @property
+    def needs_save(self) -> bool:
+        with self._lock:
+            return self._mutation_version > self._saved_version
+
+    @_locked
+    def add_artifact(self, artifact: dict) -> bool:
+        artifact_id = artifact.get("artifact_id")
+        if any(item.get("artifact_id") == artifact_id for item in self.artifacts):
+            return False
+        self.artifacts.append(artifact)
+        self._mutation_version += 1
+        return True
 
     @_locked
     def record(self, tool: str, inputs: dict, output: Any, *, status: str = "success", envelope=None, kind: str | None = None) -> str:
@@ -147,24 +170,38 @@ class RunData:
             record["envelope"] = declaration
         if kind is not None:
             record["kind"] = kind
-        encoded = dumps(record)
         existing = ref in self.records
-        if existing and declaration is None:
+        resolved_kind = kind or TOOL_KINDS.get(tool)
+        derived = resolved_kind in {"computation", "chart"} or tool == "render_table"
+        if existing and (declaration is None or self.records[ref].get("envelope") == declaration):
+            if derived and status == "success":
+                self.current_derived_handles.add(ref)
             return ref
+        encoded = dumps(record)
         if len(encoded.encode()) > 5_000_000:
             raise ValueError("tool_result_too_large")
-        if sum(len(dumps(row)) for row in self.records.values()) + len(encoded) > 20_000_000:
+        if sum(len(dumps(row)) for key, row in self.records.items() if key != ref) + len(encoded) > 20_000_000:
             raise ValueError("run_data_budget_exhausted")
         if not existing:
+            ttl = _KIND_TTL_SECONDS.get(resolved_kind, _DEFAULT_TTL_SECONDS)
             self.records[ref] = record
-            self.record_expires_at[ref] = time.time() + 12 * 3600
+            self.record_expires_at[ref] = time.time() + ttl
             step = {"id": ref, "kind": "tool", "name": tool, "inputs": inputs, "task_ids": ["research"]}
             self.steps.append(step)
             self.results[ref] = {"output": output, "status": status}
+            self._mutation_version += 1
         else:
-            self.records[ref].setdefault("envelope", declaration)
-            if kind is not None:
-                self.records[ref].setdefault("kind", kind)
+            mutated = False
+            if "envelope" not in self.records[ref]:
+                self.records[ref]["envelope"] = declaration
+                mutated = True
+            if kind is not None and "kind" not in self.records[ref]:
+                self.records[ref]["kind"] = kind
+                mutated = True
+            if mutated:
+                self._mutation_version += 1
+        if derived and status == "success":
+            self.current_derived_handles.add(ref)
         if status != "success" or output is None or output == "" or output == [] or output == {}:
             return ref
         parents = _parent_refs(inputs)
@@ -174,8 +211,11 @@ class RunData:
         inherited = [sid for parent in parents for sid in self.source_refs(parent)]
         inherited.extend(self.source_aliases.get(str(sid), str(sid)) for sid in declared_refs)
         if inherited:
-            self._source_links[ref] = list(dict.fromkeys(
+            updated_links = list(dict.fromkeys(
                 sid for sid in [*self._source_links.get(ref, []), *inherited] if sid in self.sources))
+            if updated_links != self._source_links.get(ref, []):
+                self._source_links[ref] = updated_links
+                self._mutation_version += 1
         if parents or declared_refs or kind == "computation" or tool in {"run_analysis_code", "run_python"}:
             # 计算结果只能继承声明的输入来源，不能把结果内容变成新的金融出处。
             return ref
@@ -250,12 +290,16 @@ class RunData:
         snippet = item.get("snippet") or item.get("summary") or item.get("content")
         if isinstance(snippet, str):
             citation["snippet"] = clean_text(snippet, 1500)
-        self.sources[source_id] = {**previous, **citation, "source_id": source_id, "title": clean_text(str(title), 300),
-                                   "url": clean_text(url, 4096) if isinstance(url, str) and url.startswith(("http://", "https://")) else None,
-                                   "data_ref": previous.get("data_ref", ref)}
+        updated = {**previous, **citation, "source_id": source_id, "title": clean_text(str(title), 300),
+                   "url": clean_text(url, 4096) if isinstance(url, str) and url.startswith(("http://", "https://")) else None,
+                   "data_ref": previous.get("data_ref", ref)}
         links = self._source_links.setdefault(ref, [])
+        if source_id in links and self.sources.get(source_id) == updated:
+            return source_id
+        self.sources[source_id] = updated
         if source_id not in links:
             links.append(source_id)
+        self._mutation_version += 1
         return source_id
 
     def _complete_source_metadata(self, ref: str) -> None:
@@ -268,7 +312,6 @@ class RunData:
         inputs = {key: value for key, value in record["inputs"].items()
                   if key in {"ticker", "period", "interval", "operation", "window", "frequency", "limit"}}
         metadata = {"tool": record["tool"], "parameters": inputs}
-        from .adapters.catalog import TOOL_KINDS
         kind = record.get("kind") or TOOL_KINDS.get(record["tool"])
         if kind is not None:
             metadata["tool_kind"] = kind
@@ -418,21 +461,39 @@ class RunData:
         scope = hashlib.sha256((self.owner + ":" + self.session_id).encode()).hexdigest()[:32]
         return self.storage_dir / scope / (hashlib.sha256(run_id.encode()).hexdigest()[:32] + ".json")
 
-    def save(self) -> None:
-        path = self._path(self.run_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"format": "finsight-run-data.v1", "owner": self.owner, "session_id": self.session_id, "run_id": self.run_id,
-                   "expires_at": max(self.record_expires_at.values(), default=time.time() + 12 * 3600), **self.snapshot()}
-        encoded = dumps(payload)
-        self.cleanup_expired()
-        current_size = path.stat().st_size if path.exists() else 0
-        used = sum(candidate.stat().st_size for candidate in self.storage_dir.glob("*/*.json") if candidate.is_file())
-        maximum = max(16, int(os.getenv("FINSIGHT_ARTIFACT_CACHE_MAX_MB", "512"))) * 1024 * 1024
-        if used - current_size + len(encoded.encode("utf-8")) > maximum:
-            raise OSError("artifact_cache_capacity_exceeded")
-        temporary = path.with_suffix("." + uuid.uuid4().hex[:8] + ".tmp")
-        temporary.write_text(encoded, encoding="utf-8")
-        os.replace(temporary, path)
+    def save(self, force: bool = False) -> None:
+        with self._save_lock:
+            path = self._path(self.run_id)
+            with self._lock:
+                version = self._mutation_version
+                if not force and version == self._saved_version and path.is_file():
+                    return
+                expires_at = max(self.record_expires_at.values(), default=time.time() + _DEFAULT_TTL_SECONDS)
+                snapshot = self.snapshot()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "format": "finsight-run-data.v1",
+                "owner": self.owner,
+                "session_id": self.session_id,
+                "run_id": self.run_id,
+                "expires_at": expires_at,
+                **snapshot,
+            }
+            encoded = dumps(payload)
+            self.cleanup_expired()
+            current_size = path.stat().st_size if path.exists() else 0
+            used = sum(candidate.stat().st_size for candidate in self.storage_dir.glob("*/*.json") if candidate.is_file())
+            maximum = max(16, int(os.getenv("FINSIGHT_ARTIFACT_CACHE_MAX_MB", "512"))) * 1024 * 1024
+            if used - current_size + len(encoded.encode("utf-8")) > maximum:
+                raise OSError("artifact_cache_capacity_exceeded")
+            temporary = path.with_suffix("." + uuid.uuid4().hex[:8] + ".tmp")
+            try:
+                temporary.write_text(encoded, encoding="utf-8")
+                os.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)
+            with self._lock:
+                self._saved_version = version
 
     def cleanup_expired(self) -> int:
         """只清理本运行时标记、已过期且位于缓存根内的文件，不接触历史/报告/数据库。"""
@@ -444,23 +505,31 @@ class RunData:
                 continue
             try:
                 value = json.loads(path.read_text(encoding="utf-8"))
-                if value.get("format") == "finsight-run-data.v1" and value.get("expires_at", 0) < time.time():
+                if (isinstance(value, dict) and value.get("format") == "finsight-run-data.v1"
+                        and value.get("expires_at", 0) < time.time()):
                     path.unlink()
                     count += 1
-            except (OSError, ValueError):
+            except (OSError, ValueError, TypeError, RecursionError):
                 continue
         return count
 
     def restore(self, parent_run_id: str) -> bool:
-        path = self._path(parent_run_id)
-        if not path.is_file() or path.stat().st_size > 30_000_000:
+        try:
+            path = self._path(parent_run_id)
+            if not path.is_file() or path.stat().st_size > 30_000_000:
+                return False
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                return False
+            expiry = float(payload["expires_at"])
+            if (payload.get("owner") != self.owner or payload.get("session_id") != self.session_id
+                    or payload.get("run_id") != parent_run_id or not math.isfinite(expiry) or expiry <= time.time()):
+                return False
+            return self._restore_records(payload)
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
             return False
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        if (payload.get("owner") != self.owner or payload.get("session_id") != self.session_id
-                or payload.get("run_id") != parent_run_id or payload.get("expires_at", 0) < time.time()):
-            return False
-        return self._restore_records(payload)
 
+    @_locked
     def _restore_records(self, payload: dict) -> bool:
         """只迁移已声明的引用字段；历史正文与原始金融数值不做替换。"""
         records = {}
@@ -522,5 +591,7 @@ class RunData:
                 prior[artifact["artifact_id"]] = references({key: artifact[key] for key in
                     ("artifact_id", "kind", "title", "dataset_refs", "source_refs", "spec", "coverage", "method", "limitations") if key in artifact})
         self.prior_artifacts = list(prior.values())[-30:]
+        if self.records:
+            self._mutation_version += 1
         return bool(self.records)
 

@@ -101,22 +101,18 @@ def qwen_research_model() -> ModelConfig | None:
 
 
 def resolve_model() -> ModelConfig:
-    from backend.services.model_selection import current_model
+    from backend.agent_runtime.model_options import model_capabilities
+    from backend.services.model_selection import current_model, resolve_default_model
     selected = current_model()
     configured = configured_model()
     # 显式用户选择优先，不静默借用系统模型。
-    if selected is not None:
-        if (configured is not None and selected.source == "system" and selected.model == configured.model
-                and selected.base_url.rstrip("/") == configured.base_url.rstrip("/")):
-            return replace(configured, effort=selected.effort)
-        window, output = model_budgets(selected.model)
-        return ModelConfig(selected.model, selected.base_url.rstrip("/"), selected.api_key,
-                           selected.endpoint_name, window, output, selected.effort)
-    if configured is not None:
-        return configured
-    from backend.services.model_selection import resolve_default_model
-    selected = resolve_default_model()
+    selected = selected if selected is not None else resolve_default_model()
+    effort = selected.effort if selected.effort is not None else model_capabilities(
+        selected.model, selected.base_url)["default_effort"]
+    if (configured is not None and selected.source == "system" and selected.model == configured.model
+            and selected.base_url.rstrip("/") == configured.base_url.rstrip("/")):
+        return replace(configured, effort=effort)
     window, output = model_budgets(selected.model)
     return ModelConfig(selected.model, selected.base_url.rstrip("/"), selected.api_key,
-                       selected.endpoint_name, window, output, selected.effort)
+                       selected.endpoint_name, window, output, effort)
 

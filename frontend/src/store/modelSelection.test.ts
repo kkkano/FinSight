@@ -129,6 +129,17 @@ describe('request-scoped model selection', () => {
     expect(useModelSelectionStore.getState().metadata?.label).toBe('Step 5 Preview');
   });
 
+  it('omits an unsupported saved effort when the server default model changes', () => {
+    const store = useModelSelectionStore.getState();
+    const model = { ...metadata, id: 'system:server-default', model: 'gpt-6.1-terra',
+      effort_options: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], available: true };
+    store.setCatalog([model], model.id);
+    store.applySelection({ source: 'system', model_id: model.id, effort: 'max' }, model);
+    expect(decodeHeader()).toEqual({ source: 'system', model_id: model.id, effort: 'max' });
+    store.setCatalog([{ ...model, model: 'qwen3.8-flash', effort_options: ['none', 'low', 'medium', 'xhigh'] }], model.id);
+    expect(decodeHeader()).toEqual({ source: 'system', model_id: model.id });
+  });
+
   it.each([
     ['base_url', 'api.example.com/v1'],
     ['base_url', 'http://api.example.com/v1'],

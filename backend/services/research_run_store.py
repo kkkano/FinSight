@@ -22,6 +22,7 @@ from backend.services.conversation_store import (
     jsonb_text,
 )
 from backend.services.database import create_core_engine, is_production_mode, resolve_core_postgres_dsn
+from backend.services.report_index import ReportIndexStoreUnavailable, upsert_report_on_connection
 
 
 WORKER_ID = uuid.uuid4().hex
@@ -113,15 +114,24 @@ class PostgresResearchRunStore:
 
     def previous_run_id(self, session_id: str, before_run_id: str, *, user_id: str) -> str | None:
         """只选同一用户/会话、当前运行之前的终态；读取资料不会重新执行旧任务。"""
+        recent = self.recent_run_ids(session_id, before_run_id, user_id=user_id, limit=1)
+        return recent[0] if recent else None
+
+    def recent_run_ids(
+        self, session_id: str, before_run_id: str, *, user_id: str, limit: int = 5,
+    ) -> list[str]:
+        """按倒序返回同一用户/会话、当前运行之前的最近终态运行 ID（最多 limit 条）。"""
+        capped = max(1, min(20, int(limit)))
         with self._transaction(user_id) as (conn, owner):
-            return conn.execute(text("""
+            rows = conn.execute(text("""
                 SELECT run_id FROM research_runs
                 WHERE user_id=:owner AND session_id=:sid
                   AND sequence < (SELECT sequence FROM research_runs
                                   WHERE user_id=:owner AND session_id=:sid AND run_id=:current)
-                  AND status IN ('completed','failed','interrupted')
-                ORDER BY sequence DESC LIMIT 1
-            """), {"owner": owner, "sid": session_id, "current": before_run_id}).scalar_one_or_none()
+                  AND status IN ('completed','failed','interrupted','cancelled')
+                ORDER BY sequence DESC LIMIT :limit
+            """), {"owner": owner, "sid": session_id, "current": before_run_id, "limit": capped}).scalars().all()
+            return [str(item) for item in rows if item]
 
     def begin(
         self, *, user_id: str, run_id: str, session_id: str, query: str, fingerprint: str,
@@ -195,6 +205,15 @@ class PostgresResearchRunStore:
                 "UPDATE research_runs SET lease_expires_at=now()+make_interval(secs=>:lease),updated_at=now() "
                 "WHERE user_id=:owner AND run_id=:run_id AND worker_id=:worker_id AND status='running'"
             ), {"owner": owner, "run_id": run_id, "worker_id": WORKER_ID, "lease": LEASE_SECONDS})
+            return bool(result.rowcount)
+
+    def expire_lease(self, run_id: str, *, user_id: str) -> bool:
+        """终态事务回滚后立即收紧当前 worker 租约，避免客户端在 90 秒内误判仍在运行。"""
+        with self._transaction(user_id) as (conn, owner):
+            result = conn.execute(text(
+                "UPDATE research_runs SET lease_expires_at=now(),updated_at=now() "
+                "WHERE user_id=:owner AND run_id=:run_id AND worker_id=:worker_id AND status='running'"
+            ), {"owner": owner, "run_id": run_id, "worker_id": WORKER_ID})
             return bool(result.rowcount)
 
     def checkpoint(self, run_id: str, snapshot: dict[str, Any], *, user_id: str) -> dict[str, Any]:
@@ -292,8 +311,36 @@ class PostgresResearchRunStore:
             message["artifacts"] = payload["artifacts"]
         if isinstance(payload.get("actions"), list):
             message["actions"] = payload["actions"]
+        if isinstance(payload.get("reviews"), list):
+            message["reviews"] = payload["reviews"]
+        if isinstance(payload.get("report_revision"), dict):
+            message["report_revision"] = payload["report_revision"]
         if isinstance(payload.get("review_revision"), dict):
             message["review_revision"] = payload["review_revision"]
+        if status == "completed" and payload.get("publishable") is True and isinstance(payload.get("report"), dict):
+            report_obj = payload["report"]
+            report_meta = report_obj.get("meta") if isinstance(report_obj.get("meta"), dict) else {}
+            if report_meta.get("run_id") not in (None, row["run_id"]):
+                raise ReportIndexStoreUnavailable("report run_id mismatch")
+            if report_meta.get("session_id") not in (None, row["session_id"]):
+                raise ReportIndexStoreUnavailable("report session_id mismatch")
+            receipt = upsert_report_on_connection(
+                conn,
+                session_id=row["session_id"],
+                report=report_obj,
+                trace_digest={"run_id": row["run_id"], "runtime": report_meta.get("runtime") or "agent_runtime"},
+                include_blocked=False,
+                user_id=owner,
+            )
+            if receipt.get("skipped") or not receipt.get("report_id"):
+                raise ReportIndexStoreUnavailable("report quality blocked during atomic commit")
+            report_index_receipt = {
+                "indexed": True,
+                "report_id": receipt["report_id"],
+                "session_id": row["session_id"],
+            }
+            payload["report_index"] = report_index_receipt
+            message["report_index"] = report_index_receipt
         self._insert_message(conn, owner, row, message, finalize=True)
         messages = _merge_messages(current["messages"], [], _canonical_messages(conn, owner, row["session_id"]))
         thread = _write_thread(conn, owner, row["session_id"], current, messages)

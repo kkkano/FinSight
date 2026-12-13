@@ -7,6 +7,14 @@ import sqlite3
 from pathlib import Path
 
 
+def _read_action(conn: sqlite3.Connection, owner: str, run_id: str, action_id: str) -> dict | None:
+    row = conn.execute(
+        "SELECT payload FROM runtime_actions WHERE owner=? AND run_id=? AND action_id=?",
+        (owner, run_id, action_id),
+    ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
 class ActionStore:
     def __init__(self, path: str | Path | None = None):
         root = Path(__file__).resolve().parents[2]
@@ -18,24 +26,33 @@ class ActionStore:
         conn.execute("CREATE TABLE IF NOT EXISTS runtime_actions (owner TEXT, run_id TEXT, action_id TEXT, payload TEXT, PRIMARY KEY(owner,run_id,action_id))")
         return conn
 
+    def list_for_run(self, owner: str, run_id: str) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT payload FROM runtime_actions WHERE owner=? AND run_id=? ORDER BY rowid",
+                (owner, run_id),
+            )
+            return [json.loads(row[0]) for row in rows]
+
+    def get(self, owner: str, run_id: str, action_id: str) -> dict | None:
+        with self.connect() as conn:
+            return _read_action(conn, owner, run_id, action_id)
+
     def propose(self, owner: str, run_id: str, action: dict) -> dict:
         with self.connect() as conn:
             conn.execute("INSERT OR IGNORE INTO runtime_actions VALUES (?,?,?,?)",
                          (owner, run_id, action["action_id"], json.dumps(action, ensure_ascii=False)))
-            row = conn.execute("SELECT payload FROM runtime_actions WHERE owner=? AND run_id=? AND action_id=?",
-                               (owner, run_id, action["action_id"])).fetchone()
-            return json.loads(row[0])
+            receipt = _read_action(conn, owner, run_id, action["action_id"])
+            if receipt is None:
+                raise ValueError("action_not_found")
+            return receipt
 
     def claim(self, owner: str, run_id: str, action_id: str, payload_hash: str, confirmed: bool) -> tuple[dict, bool]:
         import time
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute("SELECT payload FROM runtime_actions WHERE owner=? AND run_id=? AND action_id=?",
-                               (owner, run_id, action_id)).fetchone()
-            if row is None:
-                raise ValueError("action_not_found")
-            action = json.loads(row[0])
-            if action["payload_hash"] != payload_hash:
+            action = _read_action(conn, owner, run_id, action_id)
+            if action is None or action["payload_hash"] != payload_hash:
                 raise ValueError("action_not_found")
             if action["status"] != "proposed":
                 return action, False

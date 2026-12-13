@@ -1,4 +1,4 @@
-import { LogOut, Moon, Settings, Sun, X } from 'lucide-react';
+import { AlignCenter, LogOut, Maximize2, Moon, Settings, Sun, X } from 'lucide-react';
 import type { FC } from 'react';
 import { useState } from 'react';
 
@@ -26,8 +26,6 @@ export const SettingsModal: FC<SettingsModalProps> = ({ isOpen, onClose }) => {
     setColorConvention,
     layoutMode,
     setLayoutMode,
-    watchlistAutoConfirm,
-    setWatchlistAutoConfirm,
     showProviderReasoning,
     setShowProviderReasoning,
     authIdentity,
@@ -81,71 +79,106 @@ export const SettingsModal: FC<SettingsModalProps> = ({ isOpen, onClose }) => {
       <div className="space-y-4 p-5">
         <ModelSettings />
         <Card className="space-y-3 bg-fin-bg/40 p-4">
-          <label className="flex items-center gap-2 text-sm text-fin-text"><input type="checkbox" className="accent-fin-primary"
-            checked={watchlistAutoConfirm} disabled={!authIdentity?.userId}
-            onChange={(event) => setWatchlistAutoConfirm(event.target.checked)} />{zh.settings.watchlistAutoConfirm}</label>
-          <label className="flex items-center gap-2 text-sm text-fin-text"><input type="checkbox" className="accent-fin-primary"
-            checked={showProviderReasoning} disabled={!authIdentity?.userId}
-            onChange={(event) => setShowProviderReasoning(event.target.checked)} />{zh.settings.showProviderReasoning}</label>
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <h3 className="text-sm font-medium text-fin-text">研究过程展示</h3>
+              <p className="mt-1 text-xs leading-relaxed text-fin-muted">
+                展开底层推理模型返回的原始思考过程（仅在模型支持时显示）。
+              </p>
+            </div>
+            <label className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs font-medium text-fin-text">
+              <input
+                type="checkbox"
+                className="h-4 w-4 rounded accent-fin-primary"
+                checked={showProviderReasoning}
+                disabled={!authIdentity?.userId}
+                onChange={(event) => setShowProviderReasoning(event.target.checked)}
+              />
+              <span>{zh.settings.showProviderReasoning}</span>
+            </label>
+          </div>
           {!authIdentity?.userId && <p className="text-xs text-fin-muted">{zh.settings.loginToAdjust}</p>}
         </Card>
-        <Card className="space-y-3 bg-fin-bg/40 p-4">
+        <Card className="space-y-4 bg-fin-bg/40 p-4">
           <h3 className="text-sm font-medium text-fin-text">外观</h3>
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              variant={theme === 'light' ? 'primary' : 'secondary'}
-              onClick={() => setTheme('light')}
-              className="justify-center"
-            >
-              <Sun size={15} /> 浅色
-            </Button>
-            <Button
-              variant={theme === 'dark' ? 'primary' : 'secondary'}
-              onClick={() => setTheme('dark')}
-              className="justify-center"
-            >
-              <Moon size={15} /> 深色
-            </Button>
+          <div className="space-y-1.5">
+            <div className="text-xs text-fin-muted">主题模式</div>
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                variant={theme === 'light' ? 'primary' : 'secondary'}
+                onClick={() => setTheme('light')}
+                className="justify-center"
+              >
+                <Sun size={15} /> 浅色
+              </Button>
+              <Button
+                variant={theme === 'dark' ? 'primary' : 'secondary'}
+                onClick={() => setTheme('dark')}
+                className="justify-center"
+              >
+                <Moon size={15} /> 深色
+              </Button>
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <label className="flex cursor-pointer items-center gap-2 rounded border border-fin-border px-3 py-2 text-fin-text">
-              <input
-                type="radio"
-                name="color-convention"
-                checked={colorConvention === 'intl'}
-                onChange={() => setColorConvention('intl')}
-              />
-              绿涨红跌
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 rounded border border-fin-border px-3 py-2 text-fin-text">
-              <input
-                type="radio"
-                name="color-convention"
-                checked={colorConvention === 'cn'}
-                onChange={() => setColorConvention('cn')}
-              />
-              红涨绿跌
-            </label>
+          <div className="space-y-1.5">
+            <div className="text-xs text-fin-muted">行情涨跌配色</div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 transition-colors ${colorConvention === 'intl' ? 'border-fin-primary bg-fin-primary/10 text-fin-text font-medium' : 'border-fin-border text-fin-text-secondary hover:border-fin-primary/40'}`}>
+                <input
+                  type="radio"
+                  name="color-convention"
+                  className="sr-only"
+                  checked={colorConvention === 'intl'}
+                  onChange={() => setColorConvention('intl')}
+                />
+                <span className="inline-flex items-center gap-1" aria-hidden="true">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                  <span className="h-2 w-2 rounded-full bg-rose-500" />
+                </span>
+                <span>绿涨红跌（国际）</span>
+              </label>
+              <label className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 transition-colors ${colorConvention === 'cn' ? 'border-fin-primary bg-fin-primary/10 text-fin-text font-medium' : 'border-fin-border text-fin-text-secondary hover:border-fin-primary/40'}`}>
+                <input
+                  type="radio"
+                  name="color-convention"
+                  className="sr-only"
+                  checked={colorConvention === 'cn'}
+                  onChange={() => setColorConvention('cn')}
+                />
+                <span className="inline-flex items-center gap-1" aria-hidden="true">
+                  <span className="h-2 w-2 rounded-full bg-rose-500" />
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                </span>
+                <span>红涨绿跌（A股）</span>
+              </label>
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 text-xs">
-            <label className="flex cursor-pointer items-center gap-2 rounded border border-fin-border px-3 py-2 text-fin-text">
-              <input
-                type="radio"
-                name="layout-mode"
-                checked={layoutMode === 'centered'}
-                onChange={() => setLayoutMode('centered')}
-              />
-              居中布局
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 rounded border border-fin-border px-3 py-2 text-fin-text">
-              <input
-                type="radio"
-                name="layout-mode"
-                checked={layoutMode === 'full'}
-                onChange={() => setLayoutMode('full')}
-              />
-              铺满宽度
-            </label>
+          <div className="space-y-1.5">
+            <div className="text-xs text-fin-muted">内容区宽度</div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 transition-colors ${layoutMode === 'centered' ? 'border-fin-primary bg-fin-primary/10 text-fin-text font-medium' : 'border-fin-border text-fin-text-secondary hover:border-fin-primary/40'}`}>
+                <input
+                  type="radio"
+                  name="layout-mode"
+                  className="sr-only"
+                  checked={layoutMode === 'centered'}
+                  onChange={() => setLayoutMode('centered')}
+                />
+                <AlignCenter size={14} className="shrink-0" />
+                <span>居中阅读</span>
+              </label>
+              <label className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 transition-colors ${layoutMode === 'full' ? 'border-fin-primary bg-fin-primary/10 text-fin-text font-medium' : 'border-fin-border text-fin-text-secondary hover:border-fin-primary/40'}`}>
+                <input
+                  type="radio"
+                  name="layout-mode"
+                  className="sr-only"
+                  checked={layoutMode === 'full'}
+                  onChange={() => setLayoutMode('full')}
+                />
+                <Maximize2 size={14} className="shrink-0" />
+                <span>宽屏铺满</span>
+              </label>
+            </div>
           </div>
         </Card>
 

@@ -169,8 +169,13 @@ export function TurnActivity({ thinking = [], isLoading = false, startedAt, erro
     {/* 播报只含活动与终态，计时和正文流更新不改变这个区域。 */}
     <span role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-testid="research-status">{caption}</span>
     <button type="button" className="turn-activity-toggle" onClick={() => { setOpen(!open); onExpandedChange?.(!open); }} aria-expanded={open}>
-      {live ? <Loader2 size={14} className="animate-spin" /> : open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+      {live ? <Loader2 size={13} className="animate-spin text-t-accent" />
+        : failed ? <CircleAlert size={13} className="text-t-error" />
+          : partial ? <CircleAlert size={13} className="text-fin-warning" />
+            : stopped ? <Square size={11} className="text-t-text3" />
+              : <Check size={13} className="text-t-success" />}
       <span>{caption}{elapsed !== undefined ? zh.chat.durationSeconds(elapsed) : ''}{count ? zh.chat.toolCallCount(count) : ''}</span>
+      {!live && (open ? <ChevronDown size={13} className="text-t-text3" /> : <ChevronRight size={13} className="text-t-text3" />)}
     </button>
     {open && !summaryOnly && <div>
       {terminal?.message && (failed || partial) && <p className="px-2 py-2 text-sm text-t-text2">{terminal.message}</p>}

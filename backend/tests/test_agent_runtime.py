@@ -365,12 +365,23 @@ def test_action_receipt_is_cross_instance_and_owner_scoped(tmp_path):
     proposal={"action_id":"a","action":"watchlist.add","ticker":"AAPL","payload_hash":"f"*64,
               "status":"proposed","expires_at":time.time()+60}
     a.propose("owner","run",proposal)
+    assert b.get("other", "run", "a") is None
+    assert b.get("owner", "other-run", "a") is None
+    assert b.list_for_run("other", "run") == []
+    assert b.list_for_run("owner", "other-run") == []
     with pytest.raises(ValueError):b.claim("other","run","a","f"*64,True)
     first,execute=a.claim("owner","run","a","f"*64,True)
     second,again=b.claim("owner","run","a","f"*64,True)
     assert execute and not again and second["status"]=="executing"
     first["status"]="completed";a.finish("owner","run",first)
     assert b.claim("owner","run","a","f"*64,True)[0]["status"]=="completed"
+    a.propose("other", "run", {**proposal, "ticker": "MSFT"})
+    a.propose("owner", "other-run", {**proposal, "ticker": "META"})
+    pending = a.propose("owner", "run", {**proposal, "action_id": "0", "ticker": "NVDA"})
+    assert b.get("owner", "run", "a") == first
+    assert b.list_for_run("owner", "run") == [first, pending]
+    assert b.get("other", "run", "a")["ticker"] == "MSFT"
+    assert b.get("owner", "other-run", "a")["ticker"] == "META"
 
 
 def test_global_window_reservations_include_unsettled_requests(tmp_path):
@@ -455,6 +466,7 @@ async def test_specialist_results_are_awaited_without_nested_delegation(tmp_path
 
 @pytest.mark.asyncio
 async def test_structured_watchlist_confirmation_can_execute_or_cancel_once(monkeypatch,tmp_path):
+    from backend.agent_runtime.actions import ActionStore
     from backend.agent_runtime.service import confirm_action
     calls=[]
     monkeypatch.setattr("backend.services.watchlist_store.get_watchlist_store",
@@ -474,6 +486,8 @@ async def test_structured_watchlist_confirmation_can_execute_or_cancel_once(monk
     receipt = await confirm_action(rt.context.owner, rt.context.run_id, action["action_id"], action["payload_hash"], False)
     assert receipt["status"] == "cancelled" and len(calls) == 1
     await rt.close()
+    receipts = ActionStore().list_for_run(rt.context.owner, rt.context.run_id)
+    assert [row["status"] for row in receipts] == ["completed", "cancelled"]
 
 def png_url():
     import base64,struct,zlib

@@ -74,6 +74,8 @@ export interface AppState {
   clearConversationContext: () => void;
   startNewChat: () => void;
   conversationSummaries: ConversationSummary[];
+  conversationListStatus: 'idle' | 'loading' | 'ready' | 'error';
+  refreshConversationSummaries: () => Promise<void>;
   selectConversation: (sessionId: string) => void;
   deleteConversation: (sessionId: string) => void;
   currentTicker: string | null;

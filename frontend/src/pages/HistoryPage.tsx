@@ -386,6 +386,7 @@ function ReportsHistoryPanel({ initialReportId }: { initialReportId: string | nu
 
 export function HistoryPage() {
   const owner = useStore((state) => state.authIdentity?.userId);
+  const conversationCount = useStore((state) => state.conversationSummaries.length);
   const [searchParams] = useSearchParams();
   const reportId = searchParams.get('report')?.trim() || null;
   const [tab, setTab] = useState<HistoryTab>(reportId ? 'reports' : searchParams.get('view') === 'predictions' ? 'predictions' : 'conversations');
@@ -399,23 +400,23 @@ export function HistoryPage() {
   return (
     <main className="flex h-full min-h-0 flex-col bg-t-bg" data-testid="history-page">
       <header className="shrink-0 border-b border-t-divider bg-t-surface px-5 py-5 sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="mx-auto flex w-full max-w-[var(--t-shell-max,1280px)] flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
               <History size={20} className="text-t-text2" />
               <h1 className="text-xl font-semibold text-t-text">历史记录</h1>
             </div>
           </div>
-          <div className="inline-flex rounded-md bg-t-bg p-1" role="tablist" aria-label="历史视图">
+          <div className="inline-flex rounded-lg border border-t-border bg-t-bg2/80 p-1" role="tablist" aria-label="历史视图">
             <button type="button" role="tab" aria-selected={tab === 'conversations'} onClick={() => setTab('conversations')}
-              className={`inline-flex min-h-9 items-center gap-2 rounded px-3 text-sm ${tab === 'conversations' ? 'bg-t-hover font-medium text-t-text' : 'text-t-text2'}`}>
-              <MessageSquare size={15} />对话</button>
+              className={`inline-flex min-h-9 items-center gap-2 rounded-md px-3 text-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-t-accent ${tab === 'conversations' ? 'bg-t-surface font-medium text-t-text shadow-sm' : 'text-t-text2 hover:text-t-text'}`}>
+              <MessageSquare size={15} />对话{conversationCount > 0 ? <span className="rounded-full bg-t-bg2 px-1.5 py-0.5 font-mono text-[11px] text-t-text3">{conversationCount}</span> : null}</button>
             <button
               type="button"
               role="tab"
               aria-selected={tab === 'predictions'}
               onClick={() => setTab('predictions')}
-              className={`inline-flex min-h-9 items-center gap-2 rounded px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-t-accent ${tab === 'predictions' ? 'bg-t-hover font-medium text-t-text' : 'text-t-text2 hover:text-t-text'}`}
+              className={`inline-flex min-h-9 items-center gap-2 rounded-md px-3 text-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-t-accent ${tab === 'predictions' ? 'bg-t-surface font-medium text-t-text shadow-sm' : 'text-t-text2 hover:text-t-text'}`}
             >
               <Target size={15} /> {zh.history.predictions}
             </button>
@@ -424,7 +425,7 @@ export function HistoryPage() {
               role="tab"
               aria-selected={tab === 'reports'}
               onClick={() => setTab('reports')}
-              className={`inline-flex min-h-9 items-center gap-2 rounded px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-t-accent ${tab === 'reports' ? 'bg-t-hover font-medium text-t-text' : 'text-t-text2 hover:text-t-text'}`}
+              className={`inline-flex min-h-9 items-center gap-2 rounded-md px-3 text-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-t-accent ${tab === 'reports' ? 'bg-t-surface font-medium text-t-text shadow-sm' : 'text-t-text2 hover:text-t-text'}`}
             >
               <FileText size={15} /> 研究报告
             </button>

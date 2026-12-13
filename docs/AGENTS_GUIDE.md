@@ -1,6 +1,6 @@
 # FinSight Agent 指南
 
-文档校准：2026-11-14。本文描述当前源码的主研究员、专业角色、工具与交付合同；研究模型为用户选择的 APIKL `gpt-6.1-terra`。完整质量、48 项验收及实际部署状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)，不以实现或单个探针推定验收通过。
+文档校准：2026-12-13。本文描述当前源码的主研究员、专业角色、工具与交付合同（含 2026-12-13 核查预算预留、预算耗尽对称收尾、追问分类型 TTL 自动恢复、`RunData` 串行脏状态落盘与 `strict_selection` 句柄过滤）。完整质量、验收及实际部署状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)，不以实现或单个探针推定验收通过。
 
 ## 唯一研究循环
 
@@ -22,22 +22,23 @@
 
 模型上下文按本轮实际模型设置；令牌估算使用本地 tokenizer 并预留差异，实际计费以供应商 usage 结算。压缩失败保留可回读资料或明确预算错误，不裁掉用户问题来伪装完成。
 
-完整工具请求的预约量超过本轮剩余额度时，循环先尝试已有收尾分支；子角色保留必需的结构化提交工具。原子预约仍是最终预算检查，连收尾也无法容纳时保留预算失败；不提高上限或改写原文。
+完整工具请求的预约量超过本轮剩余额度时，循环先尝试已有收尾分支；root 角色计算工具轮次剩余预算时额外预留 `review_reserve = min(12000, max(4000, int(max * 0.12)))` 防止核查阶段饿死；`initial_answer` 捕获 `CapacityExceeded("run_token_budget_exhausted")` 后与 `TimeoutError` 对称收尾并保留已流式输出的文本。子角色保留必需的结构化提交工具。原子预约仍是最终预算检查，连收尾也无法容纳时保留预算失败；不提高上限或改写原文。
 
 ```mermaid
 flowchart TD
     REQUEST[原问题与已验证运行身份] --> LEAD[主研究员原生工具循环]
+    PREV[recent_run_ids 自动恢复未过期快照] --> LEAD
     LEAD --> SELECT{模型选择下一步}
-    SELECT --> DATA[金融工具与知识回读]
+    SELECT --> DATA[金融工具与知识回读 / strict_selection]
     SELECT --> TEAM[spawn_agents 独立专业任务]
     SELECT --> METHOD[load_skill 研究方法]
-    DATA --> TRANSCRIPT[工具信封及资料句柄回传]
+    DATA --> TRANSCRIPT[工具信封 / 脏版本串行落盘]
     TEAM --> TRANSCRIPT
     METHOD --> TRANSCRIPT
     TRANSCRIPT --> LEAD
     SELECT --> ANSWER[实际回答与数据产物]
-    ANSWER --> REVIEW[只读核查]
-    REVIEW --> FINAL[有界收尾与权威保存]
+    ANSWER -->|预留 review_reserve| REVIEW[只读核查 / 元数据摘要]
+    REVIEW --> FINAL[单事务原子落库 4 表]
 ```
 
 `profiles.py` 限定专业职责和金融工具；实际注册表还提供授权的数据回读与计算工具。角色选择由模型依据任务决定，角色名称不是固定业务阶段。
@@ -77,7 +78,7 @@ flowchart TD
 
 `GET /api/skills` 与模型共享 `backend/agent_runtime/skills/` 的目录。用户最多选择 3 项，未知 ID 拒绝；方法不改变工具范围、委派深度或预算。
 
-原始资料保存为 owner/session/run 范围的记录；来源首次出现分配 `[1]`、`[2]` 等整数。表格和图表引用真实数值，完整 OHLC 不重复放入每条来源。普通追问可恢复同会话未过期资料，每条记录原 TTL 不因新 run 续期；历史产物与当前新交付明确区分，最新行情仍需模型获取当前资料。
+原始资料保存为 owner/session/run 范围的记录；来源首次出现分配 `[1]`、`[2]` 等整数。表格和图表引用真实数值，完整 OHLC 不重复放入每条来源。`RunData` 通过 `_save_lock` 与 `_mutation_version/_saved_version` 仅在数据变化时串行落盘；`record()` 按类型写入默认 TTL（`quote` 15 分钟、`news` 30 分钟、其余 12 小时）。普通追问按 `recent_run_ids`（最近 5 次已完成/失败/中断/取消运行）容错恢复首份可读快照并剔除过期项，坏快照自动跳过不拖垮整条会话；每条记录原 TTL 不因新 run 续期，历史产物与当前新交付明确区分。当 `ui_context.strict_selection` 开启时，`context_index`/`read_data`/`run_python`/`render_chart`/`render_table` 统一按结构化 URL/文档 ID 过滤可见句柄。
 
 一轮研究中的三种内容不可混淆：工具信封供协议与错误处理使用，原始记录供 `read_data` 和计算回读，来源账本供引用解析。控制回执和计算方法可以解释过程，却不能增加金融来源数量。知识命中带当前 owner/session 的回读票据；文档更新、过期或失去权限后，旧票据不能读取新内容。
 
@@ -91,7 +92,7 @@ flowchart TD
 - 最多 4 轮、90 秒，只开放 `read_data/run_python/submit_review`。
 - `Review/ReviewFinding/Coverage` 拒绝额外字段，verdict 只允许 pass/revise/insufficient。
 - finding.quote 必须在被核查答案中逐字存在；校验的是提交参数，不对自然语言意图做规则匹配。
-- 无提交、无效提交、模型失败和超时返回 unavailable/error_code，不能冒充 pass 或 insufficient；取消传播并清理核查运行。
+- 无提交、无效提交、模型失败、预算耗尽（`review_budget_exhausted`）、上下文超限（`review_context_exceeded`）和超时均明确返回 `unavailable` 与对应 `error_code`，不能冒充 pass 或 insufficient；传给核查员的 `artifacts` 剥离原始大 `data` 数组以防撑爆上下文；取消传播并清理核查运行。
 - 私有核查推理不公开。核查结果只标注，不删除或替换用户已看到的字句。
 
 `answer.completed` 让正文立即可读，`review.started/finished` 独立展示核查状态；同一 SSE 保持到保存后的唯一 done。聊天 findings 由用户点“按核查意见修订”后开启新 run，使用 `review_revision` 结构参数和原 run 资料。coverage 未交付事项可自动追加一次；报告 findings 可在发布前修订一次，新增 `content.revised` 块并保留 `revision_of/review_id` 和原版。新核查通过 `supersedes_review_id` 关联前次核查。
@@ -108,7 +109,7 @@ flowchart TD
 
 ## 权限、模型与独立预测
 
-服务端 owner 只来自已验证身份。数据票据回读、恢复、操作确认和私有报告均重新检查归属。自选操作使用持久提案、payload hash 和确认收据；账户的结构化免确认设置可复用授权，不从用户文字或外部资料猜授权。
+服务端 owner 只来自已验证身份。数据票据回读、恢复、操作确认和私有报告均重新检查归属。自选操作统一采用持久提案（`ActionStore`，支持 `list_for_run` / `get` 查询）、`payload_hash` 和显式确认收据；已移除进程内无效对象 `_ACTIONS` 与未生效的前端免确认开关，不从用户文字或外部资料猜授权。
 
 用户显式模型优先于研究配置，核查与专业角色不能静默借用另一用户或端点的密钥。供应商原始推理按账户设置与私有消息合同处理，单 run 展示上限 20,000 字符，不进入金融证据、普通复制或公开报告。
 

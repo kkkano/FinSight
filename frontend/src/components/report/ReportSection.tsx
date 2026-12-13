@@ -105,30 +105,30 @@ export const ReportSection: React.FC<ReportSectionProps> = ({
       id={sectionId}
       data-report-anchor={anchorPrefix}
       data-section-order={section.order}
-      className={`border ${hasError ? 'border-amber-300 dark:border-amber-700' : 'border-slate-200 dark:border-slate-700'} rounded-xl overflow-hidden bg-white dark:bg-slate-900 shadow-sm transition-all ${isActive ? 'ring-1 ring-blue-200 dark:ring-blue-500/40' : ''}`}
+      className={`border ${hasError ? 'border-t-warning/50' : 'border-t-border'} rounded-xl overflow-hidden bg-t-surface shadow-sm transition-all ${isActive ? 'ring-1 ring-t-accent/40' : ''}`}
     >
       <button
         onClick={onToggle}
-        className={`w-full flex items-center justify-between px-4 py-3 ${hasError ? 'bg-amber-50/80 dark:bg-amber-900/20' : 'bg-slate-50/80 dark:bg-slate-800/60'} hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors`}
+        className={`w-full flex items-center justify-between px-4 py-3 ${hasError ? 'bg-t-warning/10' : 'bg-t-bg2/70'} hover:bg-t-hover transition-colors`}
       >
         <div className="flex items-center gap-3">
-          <span className={`h-6 w-6 rounded-full ${hasError ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300' : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'} flex items-center justify-center text-xs font-bold`}>
+          <span className={`h-6 w-6 rounded-full ${hasError ? 'bg-t-warning/15 text-t-warning' : 'bg-t-accent/15 text-t-accent'} flex items-center justify-center text-xs font-bold`}>
             {section.order}
           </span>
           <div className="text-left">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{section.title}</h3>
+            <h3 className="text-sm font-semibold text-t-text">{section.title}</h3>
             {agentName && (
               <div className="flex items-center gap-2 mt-0.5">
-                <span className="text-2xs px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                <span className="text-2xs px-1.5 py-0.5 rounded bg-t-bg2 border border-t-border text-t-text2">
                   {agentName}
                 </span>
                 {status === 'not_run' && (
-                  <span className="text-2xs px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-400">
+                  <span className="text-2xs px-1.5 py-0.5 rounded bg-t-bg2 text-t-text3">
                     未运行
                   </span>
                 )}
                 {dataSources.length > 0 && (
-                  <span className="text-2xs text-slate-400">
+                  <span className="text-2xs text-t-text3">
                     · {dataSources.join(', ')}
                   </span>
                 )}
@@ -136,32 +136,32 @@ export const ReportSection: React.FC<ReportSectionProps> = ({
             )}
           </div>
         </div>
-        {isOpen ? <ChevronUp size={16} className="text-slate-500" /> : <ChevronDown size={16} className="text-slate-500" />}
+        {isOpen ? <ChevronUp size={16} className="text-t-text3" /> : <ChevronDown size={16} className="text-t-text3" />}
       </button>
 
       <div
         className={`grid transition-all duration-300 ease-out ${isOpen ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
       >
         <div className="overflow-hidden">
-          <div className="p-4 bg-white dark:bg-slate-900 space-y-4">
+          <div className="p-4 bg-t-surface space-y-4">
             {section.contents.map((content: ReportContent, idx: number) => {
-              const chartTitle = content.metadata?.title || 'Untitled';
+              const chartTitle = content.metadata?.title || '未命名图表';
               const imageUrl = typeof content.content === 'string' ? content.content : content.content?.url;
-              const imageAlt = content.metadata?.title || content.content?.alt || 'Report visual';
+              const imageAlt = content.metadata?.title || content.content?.alt || '报告配图';
               const chartOption = content.type === 'chart' ? buildChartOption(content) : null;
               const themedChartOption = chartOption ? applyChartTheme(chartOption, chartTheme) : null;
               const citations = content.citation_refs || [];
 
               return (
-                <div key={idx} className="text-sm text-slate-700 dark:text-slate-200">
+                <div key={idx} className="text-sm text-t-text2">
                   {content.type === 'text' && (
-                    <div className="leading-relaxed prose prose-sm prose-slate dark:prose-invert max-w-none">
+                    <div className="fs-prose leading-relaxed prose prose-sm dark:prose-invert max-w-none">
                       <ReactMarkdown remarkPlugins={markdownPlugins}>{normalizeMarkdown(String(content.content || ''))}</ReactMarkdown>
                     </div>
                   )}
 
                   {content.type === 'chart' && (
-                    <div className="bg-slate-50 dark:bg-slate-800 p-3 rounded-lg border border-slate-200 dark:border-slate-700">
+                    <div className="bg-t-bg2/60 p-3 rounded-lg border border-t-border">
                       {themedChartOption ? (
                         <ReactECharts
                           option={themedChartOption}
@@ -170,32 +170,32 @@ export const ReportSection: React.FC<ReportSectionProps> = ({
                           lazyUpdate
                         />
                       ) : (
-                        <div className="h-[260px] flex items-center justify-center text-slate-400 flex-col">
+                        <div className="h-[260px] flex items-center justify-center text-t-text3 flex-col">
                           <BarChart2 size={32} className="mb-2 opacity-60" />
-                          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                            Chart: {chartTitle}
+                          <span className="text-xs font-semibold text-t-text2">
+                            图表：{chartTitle}
                           </span>
-                          <span className="text-[11px] text-slate-400 mt-1">Missing chart option data.</span>
+                          <span className="text-[11px] text-t-text3 mt-1">暂无可渲染的图表配置</span>
                         </div>
                       )}
                     </div>
                   )}
 
                   {content.type === 'table' && (
-                    <div className="overflow-x-auto">
-                      <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-700">
-                        <thead className="bg-slate-50 dark:bg-slate-800">
+                    <div className="overflow-x-auto rounded-lg border border-t-border">
+                      <table className="min-w-full divide-y divide-t-border">
+                        <thead className="bg-t-bg2">
                           <tr>
                             {content.content.headers?.map((h: string, i: number) => (
-                              <th key={i} className="px-3 py-2 text-left text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">{h}</th>
+                              <th key={i} className="px-3 py-2 text-left text-[11px] font-semibold text-t-text3 tracking-wider">{h}</th>
                             ))}
                           </tr>
                         </thead>
-                        <tbody className="bg-white dark:bg-slate-900 divide-y divide-slate-200 dark:divide-slate-700">
+                        <tbody className="bg-t-surface divide-y divide-t-divider">
                           {content.content.rows?.map((row: string[], rI: number) => (
-                            <tr key={rI}>
+                            <tr key={rI} className="hover:bg-t-hover/60 transition-colors">
                               {row.map((cell, cI) => (
-                                <td key={cI} className="px-3 py-2 whitespace-nowrap text-xs text-slate-600 dark:text-slate-300">{cell}</td>
+                                <td key={cI} className="px-3 py-2 whitespace-nowrap text-xs text-t-text2">{cell}</td>
                               ))}
                             </tr>
                           ))}
@@ -205,7 +205,7 @@ export const ReportSection: React.FC<ReportSectionProps> = ({
                   )}
 
                   {content.type === 'image' && imageUrl && (
-                    <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
+                    <div className="overflow-hidden rounded-lg border border-t-border">
                       <img src={imageUrl} alt={imageAlt} className="w-full h-auto" />
                     </div>
                   )}
@@ -219,7 +219,7 @@ export const ReportSection: React.FC<ReportSectionProps> = ({
                             key={ref}
                             type="button"
                             onClick={() => onCitationJump(ref)}
-                            className="px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900 text-[11px] text-slate-500 dark:text-slate-300 hover:border-blue-400 hover:text-blue-600 transition"
+                            className="px-2 py-0.5 rounded-full border border-t-border bg-t-bg2 text-[11px] text-t-text2 hover:border-t-accent hover:text-t-accent transition"
                             title={citation?.title || ref}
                           >
                             {citation?.source_id || ref}

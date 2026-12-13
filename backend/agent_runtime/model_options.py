@@ -4,23 +4,53 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+from dataclasses import replace
 
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from fastapi import HTTPException
+
+from backend.config.settings import runtime_settings
 from backend.services import model_selection as legacy
 from .config import qwen_research_model, stepfun_research_model
 
 STEP_API_MODEL_ID = "stepfun-api:step-5-preview"
 QWEN_API_MODEL_ID = "qwen-api:qwen3.8-flash"
+_RESEARCH_EFFORT = "finsight.research_effort"
+_DEEPSEEK_FLASH = (
+    ("low", "high", "max"), "high",
+    "https://api-docs.deepseek.com/guides/thinking_mode",
+)
+_OFFICIAL_EFFORTS = {
+    "gpt-6.1-terra": (("none", "low", "medium", "high", "xhigh", "max"), "medium",
+                     "https://developers.openai.com/api/docs/models/gpt-6.1-terra"),
+    "qwen3.8-flash": (("none", "low", "medium", "xhigh"), "xhigh",
+                     "https://www.alibabacloud.com/help/en/model-studio/qwen-api-via-openai-chat-completions"),
+    "deepseek-flash": _DEEPSEEK_FLASH,
+    "deepseek-v4.1-flash-1017": _DEEPSEEK_FLASH,
+    "deepseek-v4-flash": _DEEPSEEK_FLASH,
+}
 
 
 def model_capabilities(model: str, base_url: str = "") -> dict:
+    model = model.strip()
     capabilities = legacy.model_capabilities(model, base_url)
-    if model.strip() == legacy.STEP_MODEL and base_url.rstrip("/") in {"", "https://api.stepfun.com/v1"}:
-        capabilities = {**capabilities, "vision": True}
+    if model == legacy.STEP_MODEL:
+        if base_url.rstrip("/") in {"", "https://api.stepfun.com/v1"}:
+            capabilities["vision"] = True
+    elif model in _OFFICIAL_EFFORTS:
+        options, default, url = _OFFICIAL_EFFORTS[model]
+        capabilities.update(effort_options=list(options), default_effort=default, docs_url=url)
+    else:
+        capabilities["effort_options"] = list(dict.fromkeys(runtime_settings().model_efforts.get(model, ())))
     return capabilities
 
 
 def system_models() -> list[dict]:
     models = legacy.system_models()
+    for item in models:
+        capabilities = model_capabilities(item["model"])
+        item.update({key: capabilities[key] for key in ("effort_options", "default_effort", "docs_url")})
     configured = stepfun_research_model()
     if configured is not None:
         models.append({"id": STEP_API_MODEL_ID, "model": configured.model,
@@ -44,30 +74,46 @@ def _research_model(payload):
     return None
 
 
+def _with_effort(selected: legacy.SelectedModel, effort) -> legacy.SelectedModel:
+    caps = model_capabilities(selected.model, selected.base_url)
+    if effort in (None, ""):
+        effort = caps["default_effort"]
+    if effort is not None and (not isinstance(effort, str) or effort not in caps["effort_options"]):
+        raise legacy.ModelSelectionError("该模型不支持所选 effort，请使用供应商默认设置")
+    return replace(selected, effort=effort)
+
+
 async def resolve_selection(payload) -> legacy.SelectedModel:
     configured = _research_model(payload)
     if configured is None:
-        return await legacy.resolve_selection(payload)
-    if set(payload) - {"source", "model_id", "effort"}:
-        raise legacy.ModelSelectionError("系统模型不接受自定义地址或密钥")
-    effort = payload.get("effort")
-    if configured.model == legacy.STEP_MODEL:
-        effort = "medium" if effort in (None, "") else effort
-        if effort not in ("low", "medium", "high"):
-            raise legacy.ModelSelectionError("该模型不支持所选 effort，请使用供应商默认设置")
-        configured = stepfun_research_model(effort)
-    elif effort not in (None, ""):
-        raise legacy.ModelSelectionError("该模型不支持所选 effort，请使用供应商默认设置")
-    return legacy.SelectedModel("system", configured.model, configured.base_url, configured.api_key,
-                                configured.endpoint_name, configured.effort)
+        if not isinstance(payload, dict):
+            return await legacy.resolve_selection(payload)
+        base = {key: value for key, value in payload.items() if key != "effort"}
+        selected = await legacy.resolve_selection(base)
+    else:
+        if set(payload) - {"source", "model_id", "effort"}:
+            raise legacy.ModelSelectionError("系统模型不接受自定义地址或密钥")
+        selected = legacy.SelectedModel("system", configured.model, configured.base_url, configured.api_key,
+                                        configured.endpoint_name)
+    return _with_effort(selected, payload.get("effort"))
 
 
 class ResearchModelSelectionMiddleware:
-    """适配显式选择的研究模型；其他请求委托共享模型边界。"""
+    """在共享模型边界完成认证和地址校验后应用研究档位。"""
 
     def __init__(self, app, authenticate=None):
         self.app, self.authenticate = app, authenticate
-        self.fallback = legacy.ModelSelectionMiddleware(app, authenticate=authenticate)
+        self.fallback = legacy.ModelSelectionMiddleware(self._apply_effort, authenticate=authenticate)
+
+    async def _apply_effort(self, scope, receive, send):
+        if _RESEARCH_EFFORT not in scope:
+            return await self.app(scope, receive, send)
+        try:
+            selected = _with_effort(legacy.current_model(), scope[_RESEARCH_EFFORT])
+        except legacy.ModelSelectionError as exc:
+            return await JSONResponse({"detail": str(exc)}, status_code=400)(scope, receive, send)
+        with legacy.model_selection_scope(selected):
+            return await self.app(scope, receive, send)
 
     async def __call__(self, scope, receive, send):
         if (scope["type"] != "http" or scope.get("method") == "OPTIONS"
@@ -82,11 +128,14 @@ class ResearchModelSelectionMiddleware:
         except (ValueError, TypeError, binascii.Error, UnicodeError):
             return await self.fallback(scope, receive, send)
         if _research_model(payload) is None:
-            return await self.fallback(scope, receive, send)
-
-        from fastapi import HTTPException
-        from starlette.requests import Request
-        from starlette.responses import JSONResponse
+            if not isinstance(payload, dict) or "effort" not in payload:
+                return await self.fallback(scope, receive, send)
+            # 共享边界负责鉴权、内网地址校验和超时。仅在它验证后处理档位。
+            effort = payload.pop("effort")
+            base = base64.b64encode(json.dumps(payload).encode("utf-8"))
+            headers = [(name, base if name.lower() == legacy.MODEL_HEADER else value)
+                       for name, value in scope["headers"]]
+            return await self.fallback({**scope, "headers": headers, _RESEARCH_EFFORT: effort}, receive, send)
         try:
             await legacy.require_model_user(Request(scope, receive), self.authenticate)
             selected = await resolve_selection(payload)

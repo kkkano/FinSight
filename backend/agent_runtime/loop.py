@@ -20,6 +20,10 @@ from .registry import ToolRegistry
 
 FINAL_INSTRUCTION = "这是本次运行最后一轮，不再提供工具。请基于已有资料完成回答，说明尚未取得的资料。表格使用普通 Markdown，不要生成工具调用或在正文模拟工具调用。"
 
+_UI_CONTEXT_KEYS = ("view", "active_symbol", "source_view", "source_tab", "tickers", "tickers_override",
+    "selection", "selections", "strict_selection", "selected_metric", "time_range", "data_refs",
+    "output_mode", "skill_ids", "selected_skills", "selected_agents", "review_revision")
+_has_ui_value = lambda value: value is not None and (not isinstance(value, (str, list, tuple, set, dict)) or len(value) > 0)
 
 @dataclass(frozen=True)
 class AgentSpec:
@@ -117,8 +121,7 @@ async def run(rt, spec, task, handles=None, transcript=None):
     profile = AGENT_PROFILES.get(spec.role)
     if profile and not spec.system_prompt:
         system += "\n\n" + profile.mandate_zh
-    ui = {key: rt.ui_context[key] for key in ("view", "active_symbol", "tickers", "tickers_override", "selection", "selections",
-          "strict_selection", "output_mode", "skill_ids", "selected_skills", "selected_agents", "review_revision") if key in rt.ui_context}
+    ui = {key: rt.ui_context[key] for key in _UI_CONTEXT_KEYS if key in rt.ui_context and _has_ui_value(rt.ui_context[key])}
     content = task
     if spec.agent_id == "root" and rt.ui_context.get("images"):
         content = [{"type": "text", "text": task}] + [{"type": "image_url", "image_url": {"url": item["data_url"]}}
@@ -142,15 +145,25 @@ async def run(rt, spec, task, handles=None, transcript=None):
         if last and not spec.terminal_tools:
             messages.append({"role": "user", "content": FINAL_INSTRUCTION})
         fitted = await compactor.fit(messages, schemas, model.config.context_window, model.config.max_output)
-        if not last and not model.fits_run_budget(fitted, schemas):
+        # 继续查资料还要再发一次已有上下文写答案，不能把这份预算也花在工具轮。
+        max_output = model.config.max_output
+        remaining = rt.budget.remaining
+        review_reserve = min(12000, max(4000, int(rt.budget.maximum * 0.12))) if spec.agent_id == "root" and remaining is not None and rt.budget.maximum > 0 else 0
+        effective_remaining = max(0, remaining - review_reserve) if remaining is not None else None
+        if not last and schemas and effective_remaining is not None and (model.reservation_tokens(fitted, schemas)
+                + tokens(fitted) + min(2048, max_output) > effective_remaining):
+            last = True
             schemas = [tool.openai() for name, tool in tools.items() if name in spec.terminal_tools]
             if not spec.terminal_tools:
                 messages.append({"role": "user", "content": FINAL_INSTRUCTION})
             fitted = await compactor.fit(messages, schemas, model.config.context_window, model.config.max_output)
+        if last or not schemas:
+            fitted, max_output = compactor.fit_final(fitted, schemas, model.config.context_window, max_output,
+                                                      rt.budget.remaining, rt.registry.model_text)
         calls, text, reasoning, finish = {}, "", "", None
         block = spec.agent_id + "_text_" + uuid.uuid4().hex
         rt.stages[spec.agent_id] = "model_response"
-        async for chunk in model.stream(fitted, schemas):
+        async for chunk in model.stream(fitted, schemas, max_tokens=max_output):
             if chunk.get("runtime_retry"):
                 await rt.emit("activity.updated", {"activity_id": spec.agent_id + "_model", **chunk["runtime_retry"]}, spec.agent_id)
             for choice in chunk.get("choices", []):
@@ -211,7 +224,7 @@ async def run(rt, spec, task, handles=None, transcript=None):
         results = await asyncio.gather(*(rt.registry.execute(call, spec.agent_id, spec.role, spec.depth,
                     permitted=tools) for call in calls.values()))
         for call, result in zip(calls.values(), results):
-            compactor.bind(call["id"], rt.registry.metadata(result)["handles"])
+            compactor.bind(call["id"], rt.registry.metadata(result)["handles"], result)
             messages.append({"role": "tool", "tool_call_id": call["id"],
                 "content": rt.registry.model_text(result, min(8000, int(model.config.context_window * .06)))})
         if any(call["function"]["name"] in spec.terminal_tools and result.status == "ok" for call, result in zip(calls.values(), results)):

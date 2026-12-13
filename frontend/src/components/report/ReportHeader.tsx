@@ -17,7 +17,7 @@ const SentimentBadge: React.FC<{ report: ReportIR }> = ({ report }) => {
   const colors: Record<Exclude<Sentiment, 'unknown'>, string> = {
     bullish: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-200',
     bearish: 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-200',
-    neutral: 'bg-slate-100 text-slate-700 dark:bg-slate-700/50 dark:text-slate-200',
+    neutral: 'bg-t-bg2 text-t-text2 border border-t-border',
   };
 
   const { sentiment, judgmentLabel } = getReportPresentation(report);
@@ -38,7 +38,7 @@ const RecommendationBadge: React.FC<{ recommendation: string }> = ({ recommendat
     HOLD: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-200',
     SELL: 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-200',
   };
-  const className = styles[normalized] ?? 'bg-slate-100 text-slate-700 dark:bg-slate-700/50 dark:text-slate-200';
+  const className = styles[normalized] ?? 'bg-t-bg2 text-t-text2 border border-t-border';
 
   return (
     <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide ${className}`}>
@@ -66,7 +66,7 @@ const AGENT_COLORS: Record<string, { bg: string; text: string; border: string }>
   deep_search_agent:   { bg: 'bg-rose-50 dark:bg-rose-900/20',    text: 'text-rose-700 dark:text-rose-300',    border: 'border-rose-200 dark:border-rose-800' },
 };
 
-const DEFAULT_AGENT_COLOR = { bg: 'bg-slate-50 dark:bg-slate-800', text: 'text-slate-700 dark:text-slate-300', border: 'border-slate-200 dark:border-slate-700' };
+const DEFAULT_AGENT_COLOR = { bg: 'bg-t-bg2', text: 'text-t-text2', border: 'border-t-border' };
 
 /* ------------------------------------------------------------------ */
 /*  CoreViewpointCard                                                  */
@@ -84,9 +84,9 @@ const CoreViewpointCard: React.FC<{ viewpoint: CoreViewpoint }> = ({ viewpoint }
         <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${colors.text} ${colors.bg} border ${colors.border}`}>
           {viewpoint.title}
         </span>
-        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+        <span className="text-[11px] text-t-text3">
           {viewpoint.evidence_count > 0 && (
-            <span className="ml-1.5 text-slate-400 dark:text-slate-500">
+            <span className="ml-1.5 text-t-text3">
               {viewpoint.evidence_count} 条来源
             </span>
           )}
@@ -94,7 +94,7 @@ const CoreViewpointCard: React.FC<{ viewpoint: CoreViewpoint }> = ({ viewpoint }
       </div>
 
       {/* Headline */}
-      <p className="text-sm font-medium text-slate-800 dark:text-slate-100 leading-relaxed">
+      <p className="text-sm font-medium text-t-text leading-relaxed">
         {viewpoint.headline}
       </p>
 
@@ -102,14 +102,14 @@ const CoreViewpointCard: React.FC<{ viewpoint: CoreViewpoint }> = ({ viewpoint }
       {hasDetail && (
         <>
           {expanded && (
-            <div className="mt-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+            <div className="mt-2 text-xs text-t-text2 leading-relaxed whitespace-pre-line">
               {viewpoint.detail}
             </div>
           )}
           <button
             type="button"
             onClick={() => setExpanded(!expanded)}
-            className="mt-1.5 flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+            className="mt-1.5 flex items-center gap-1 text-[11px] text-t-text3 hover:text-t-text transition-colors"
           >
             {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
             {expanded ? '收起' : '展开详情'}
@@ -123,7 +123,7 @@ const CoreViewpointCard: React.FC<{ viewpoint: CoreViewpoint }> = ({ viewpoint }
           {viewpoint.data_sources.slice(0, 4).map((src) => (
             <span
               key={src}
-              className="px-1.5 py-0.5 rounded text-2xs bg-white/60 dark:bg-slate-900/40 text-slate-500 dark:text-slate-400 border border-slate-200/60 dark:border-slate-700/40"
+              className="px-1.5 py-0.5 rounded text-2xs bg-t-surface/80 text-t-text3 border border-t-border"
             >
               {src}
             </span>
@@ -148,7 +148,7 @@ const CoreViewpointsSection: React.FC<{
   if (viewpoints && viewpoints.length > 0) {
     return (
       <>
-        <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-300 mb-2">
+        <div className="text-xs font-semibold uppercase tracking-wider text-t-text3 mb-2">
           核心观点
         </div>
         <div className="space-y-2">
@@ -161,7 +161,7 @@ const CoreViewpointsSection: React.FC<{
             {sourceSummary.map((item) => (
               <span
                 key={item.domain}
-                className={sourceItemClassName ?? 'px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 text-slate-500 dark:text-slate-300'}
+                className={sourceItemClassName ?? 'px-2 py-0.5 rounded-full border border-t-border bg-t-surface text-t-text2'}
               >
                 {item.domain} · {item.count}
               </span>
@@ -175,10 +175,10 @@ const CoreViewpointsSection: React.FC<{
   // Fallback: render summary as markdown blob
   return (
     <>
-      <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-300 mb-2">
+      <div className="text-xs font-semibold uppercase tracking-wider text-t-text3 mb-2">
         核心观点
       </div>
-      <div className="prose prose-sm dark:prose-invert max-w-none text-slate-700 dark:text-slate-200 leading-relaxed">
+      <div className="fs-prose prose prose-sm dark:prose-invert max-w-none text-t-text2 leading-relaxed">
         <ReactMarkdown remarkPlugins={markdownPlugins}>{normalizeMarkdown(report.summary)}</ReactMarkdown>
       </div>
       {sourceSummary.length > 0 && (
@@ -186,7 +186,7 @@ const CoreViewpointsSection: React.FC<{
           {sourceSummary.map((item) => (
             <span
               key={item.domain}
-              className={sourceItemClassName ?? 'px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 text-slate-500 dark:text-slate-300'}
+              className={sourceItemClassName ?? 'px-2 py-0.5 rounded-full border border-t-border bg-t-surface text-t-text2'}
             >
               {item.domain} · {item.count}
             </span>
@@ -225,15 +225,15 @@ export const ReportHeader: React.FC<ReportHeaderProps> = ({
   const recommendation = presentation.sentiment ? report.recommendation : undefined;
   if (fullscreen) {
     return (
-      <div className="border-b border-slate-200/80 dark:border-slate-700/70 pb-6">
-        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 mb-2">
-          <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-200 font-semibold uppercase tracking-wide">
-            Deep Research
+      <div className="border-b border-t-border pb-6">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-t-text3 mb-2">
+          <span className="px-2 py-0.5 rounded-full bg-t-accent/15 text-t-accent font-semibold tracking-wide">
+            深度研究
           </span>
-          <span className="font-mono bg-slate-200/80 dark:bg-slate-700 px-2 py-0.5 rounded text-[11px]">{report.ticker}</span>
+          <span className="font-mono bg-t-bg2 text-t-text px-2 py-0.5 rounded text-[11px]">{report.ticker}</span>
           <span>{formattedDate}</span>
         </div>
-        <h1 className="text-2xl font-bold text-slate-900 dark:text-white mb-2">{report.title}</h1>
+        <h1 className="text-2xl font-bold text-t-text mb-2">{report.title}</h1>
         <div className="flex flex-wrap items-center gap-2">
           <SentimentBadge report={report} />
           {recommendation && <RecommendationBadge recommendation={recommendation} />}
@@ -246,12 +246,12 @@ export const ReportHeader: React.FC<ReportHeaderProps> = ({
           <SourceTrustBadge sourceType="report" />
         </div>
         <div className="mt-3"><QualityBadge quality={presentation.quality} /></div>
-        <div className="mt-4 p-4 bg-slate-50 dark:bg-slate-800 rounded-lg">
-          {report.core_viewpoints?.length ? <p className="mb-3 text-sm text-slate-700 dark:text-slate-200">总体结论：{presentation.summary}</p> : null}
+        <div className="mt-4 p-4 bg-t-surface border border-t-border rounded-xl">
+          {report.core_viewpoints?.length ? <p className="mb-3 text-sm text-t-text">总体结论：{presentation.summary}</p> : null}
           <CoreViewpointsSection
             report={{ ...report, summary: presentation.summary }}
             sourceSummary={sourceSummary}
-            sourceItemClassName="px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-900/60 text-slate-500 dark:text-slate-300"
+            sourceItemClassName="px-2 py-0.5 rounded-full border border-t-border bg-t-bg2 text-t-text2"
           />
         </div>
         {warningNode && <div className="mt-4">{warningNode}</div>}
@@ -262,18 +262,18 @@ export const ReportHeader: React.FC<ReportHeaderProps> = ({
   /* Normal (card) mode */
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-        <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-200 font-semibold uppercase tracking-wide">
-          Deep Research
+      <div className="flex flex-wrap items-center gap-2 text-xs text-t-text3">
+        <span className="px-2 py-0.5 rounded-full bg-t-accent/15 text-t-accent font-semibold tracking-wide">
+          深度研究
         </span>
-        <span className="font-mono bg-slate-200/80 dark:bg-slate-700 px-2 py-0.5 rounded text-[11px]">{report.ticker}</span>
-        <span className="text-slate-300 dark:text-slate-600">·</span>
+        <span className="font-mono bg-t-bg2 text-t-text px-2 py-0.5 rounded text-[11px]">{report.ticker}</span>
+        <span className="text-t-text3">·</span>
         <span>{formattedDate}</span>
       </div>
       <div>
-        <h2 className="text-xl font-semibold text-slate-900 dark:text-white">{report.title}</h2>
+        <h2 className="text-xl font-semibold text-t-text">{report.title}</h2>
         {report.company_name && (
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{report.company_name}</p>
+          <p className="text-xs text-t-text3 mt-1">{report.company_name}</p>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -290,12 +290,12 @@ export const ReportHeader: React.FC<ReportHeaderProps> = ({
       <QualityBadge quality={presentation.quality} />
 
       {/* Summary box */}
-      <div className="mt-4 rounded-xl border border-slate-200/80 dark:border-slate-700/60 bg-white/70 dark:bg-slate-900/60 p-4">
-        {report.core_viewpoints?.length ? <p className="mb-3 text-sm text-slate-700 dark:text-slate-200">总体结论：{presentation.summary}</p> : null}
+      <div className="mt-4 rounded-xl border border-t-border bg-t-surface p-4">
+        {report.core_viewpoints?.length ? <p className="mb-3 text-sm text-t-text">总体结论：{presentation.summary}</p> : null}
         <CoreViewpointsSection
           report={{ ...report, summary: presentation.summary }}
           sourceSummary={sourceSummary}
-          sourceItemClassName="px-2 py-0.5 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 text-slate-500 dark:text-slate-300"
+          sourceItemClassName="px-2 py-0.5 rounded-full border border-t-border bg-t-bg2 text-t-text2"
         />
 
         {(reportHints.is_compare || reportHints.has_conflict) && (
@@ -311,7 +311,7 @@ export const ReportHeader: React.FC<ReportHeaderProps> = ({
               </span>
             )}
             {Array.isArray(reportHints.conflict_agents) && reportHints.conflict_agents.length > 0 && (
-              <span className="text-2xs text-slate-500 dark:text-slate-400">
+              <span className="text-2xs text-t-text3">
                 冲突来源：{reportHints.conflict_agents.join(', ')}
               </span>
             )}
@@ -321,8 +321,8 @@ export const ReportHeader: React.FC<ReportHeaderProps> = ({
       {warningNode && <div className="mt-4">{warningNode}</div>}
 
       {/* Icon */}
-      <div className="absolute top-6 right-6 h-12 w-12 rounded-2xl bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center">
-        <TrendingUp className="text-blue-600 dark:text-blue-300" size={22} />
+      <div className="absolute top-6 right-6 h-12 w-12 rounded-2xl bg-t-accent/15 flex items-center justify-center">
+        <TrendingUp className="text-t-accent" size={22} />
       </div>
     </div>
   );

@@ -16,6 +16,7 @@ class ConversationRouterDeps:
     list_session_contexts: Callable[[], list[dict[str, Any]]]
     clear_session_context: Callable[[str, str], Any]
     list_conversation_records: Callable[[str], list[dict[str, Any]]] | None = None
+    list_conversation_summaries: Callable[[str], list[dict[str, Any]]] | None = None
     get_conversation_record: Callable[[str, str], dict[str, Any] | None] | None = None
     upsert_conversation_record: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None
     delete_conversation_record: Callable[[str, str], bool] | None = None
@@ -103,7 +104,7 @@ def create_conversation_router(deps: ConversationRouterDeps) -> APIRouter:
         return normalized, user_id
 
     @router.get("/api/conversations")
-    async def list_conversations(request: Request):
+    async def list_conversations(request: Request, summary_only: bool = False):
         user_id = _authenticated_user(request)
         context_items = deps.list_session_contexts()
         context_by_session = {
@@ -111,6 +112,31 @@ def create_conversation_router(deps: ConversationRouterDeps) -> APIRouter:
             for item in context_items
             if _belongs_to_user(str(item.get("session_id") or "").strip(), user_id)
         }
+        if summary_only and deps.list_conversation_summaries is not None:
+            summaries = await asyncio.to_thread(deps.list_conversation_summaries, user_id)
+            items = []
+            for summary in summaries:
+                if not isinstance(summary, dict):
+                    continue
+                session_id = str(summary.get("session_id") or "").strip()
+                if not session_id or not _belongs_to_user(session_id, user_id):
+                    continue
+                items.append({
+                    "session_id": session_id,
+                    "title": summary.get("title"),
+                    "message_count": int(summary.get("message_count") or 0),
+                    "last_message_preview": summary.get("last_message_preview"),
+                    "created_at": summary.get("created_at"),
+                    "updated_at": summary.get("updated_at"),
+                    "current_focus": context_by_session.get(session_id, {}).get("current_focus"),
+                    "run_status": summary.get("run_status"),
+                    "answer_status": summary.get("answer_status"),
+                })
+            return {
+                "success": True,
+                "items": items,
+                "count": len(items),
+            }
         records = await asyncio.to_thread(deps.list_conversation_records, user_id) if deps.list_conversation_records else []
         items: list[dict[str, Any]] = []
         for record in records:
@@ -118,6 +144,25 @@ def create_conversation_router(deps: ConversationRouterDeps) -> APIRouter:
                 continue
             session_id = str(record.get("session_id") or "").strip()
             if not session_id or not _belongs_to_user(session_id, user_id):
+                continue
+            if summary_only:
+                messages = record.get("messages") or []
+                visible = [message for message in messages if isinstance(message, dict)
+                           and message.get("role") in {"user", "assistant"} and message.get("id") != "welcome"]
+                if not visible:
+                    continue
+                last_answer = next((message for message in reversed(visible) if message["role"] == "assistant"), {})
+                items.append({
+                    "session_id": session_id,
+                    "title": record.get("title"),
+                    "message_count": len(visible),
+                    "last_message_preview": record.get("last_message_preview"),
+                    "created_at": record.get("created_at"),
+                    "updated_at": record.get("updated_at"),
+                    "current_focus": context_by_session.get(session_id, {}).get("current_focus"),
+                    "run_status": last_answer.get("run_status"),
+                    "answer_status": last_answer.get("answer_status"),
+                })
                 continue
             items.append(
                 _merge_conversation(
@@ -184,6 +229,11 @@ def create_conversation_router(deps: ConversationRouterDeps) -> APIRouter:
         if deps.get_conversation_record and owned_record is None:
             raise HTTPException(status_code=404, detail="conversation not found")
         cleared: dict[str, Any] = {}
+        deleted_store = 0
+        if deps.delete_conversation_record:
+            deleted_store = (
+                1 if await asyncio.to_thread(deps.delete_conversation_record, normalized, user_id) else 0
+            )
         if owned_record is not None:
             clear_result = deps.clear_session_context(normalized, user_id)
             if inspect.isawaitable(clear_result):
@@ -192,9 +242,7 @@ def create_conversation_router(deps: ConversationRouterDeps) -> APIRouter:
                 cleared = clear_result
         if deps.delete_conversation_record:
             cleared = dict(cleared)
-            cleared["conversation_store"] = (
-                1 if await asyncio.to_thread(deps.delete_conversation_record, normalized, user_id) else 0
-            )
+            cleared["conversation_store"] = deleted_store
         return {
             "success": True,
             "session_id": normalized,

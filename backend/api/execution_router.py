@@ -118,15 +118,15 @@ class ExecuteRequest(BaseModel):
 @dataclass(frozen=True)
 class ExecutionRouterDeps:
     resolve_thread_id: Callable[[Optional[str]], str]
-    schedule_report_index: Callable[..., None]
     update_session_context: Callable[..., None]
+    schedule_report_index: Callable[..., Any] | None = None
 
 
 @dataclass(frozen=True)
 class RuntimeDeliveryDeps:
-    schedule_report_index: Callable[..., Any]
     update_session_context: Callable[..., Any]
     persist_run_event: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+    schedule_report_index: Callable[..., Any] | None = None
 
 
 class InstructionRequest(BaseModel):
@@ -266,6 +266,11 @@ def _persist_callback(store: PostgresResearchRunStore | None, run_id: str, user_
             return await asyncio.to_thread(store.finish, run_id, payload, user_id=user_id)
         except Exception as exc:
             logger.error("研究终态保存失败 run_id=%s error_type=%s", run_id, type(exc).__name__)
+            if not isinstance(exc, ResearchRunConflict) and hasattr(store, "expire_lease"):
+                try:
+                    await asyncio.to_thread(store.expire_lease, run_id, user_id=user_id)
+                except Exception as lease_exc:
+                    logger.warning("回滚后收紧租约失败 run_id=%s error_type=%s", run_id, type(lease_exc).__name__)
             return {
                 **event, "persistence_status": "failed", "run_status": "persistence_failed",
                 "success": False, "answer_status": "partial" if event.get("response") else "unavailable",
@@ -349,6 +354,7 @@ def _buffered_sse_response(
     thread_id: str,
     user_id: str,
     store: PostgresResearchRunStore | None = None,
+    run_context: RunContext | None = None,
 ) -> StreamingResponse:
     key = _run_key(run_id, user_id)
     replay_buffer.start_run(key)
@@ -360,6 +366,9 @@ def _buffered_sse_response(
             try:
                 alive = await asyncio.to_thread(store.heartbeat, run_id, user_id=user_id)
                 if not alive:
+                    logger.warning("研究运行租约失效，立即中止 worker run_id=%s", run_id)
+                    if run_context is not None:
+                        run_context.cancel()
                     return
             except Exception as exc:
                 logger.warning("研究运行心跳失败 run_id=%s error_type=%s", run_id, type(exc).__name__)
@@ -382,7 +391,7 @@ def _buffered_sse_response(
                 terminal_seen = True
                 if payload.get("type") != "done" and not payload.get("response") and preview:
                     payload["response"] = "".join(preview)
-                if payload.get("persistence_status") not in {"saved", "failed", "ephemeral"}:
+                if payload.get("persistence_status") not in {"saved", "failed", "ephemeral", "unconfirmed"}:
                     payload = await persist(payload)
             replay_buffer.append(key, payload)
 
@@ -595,12 +604,23 @@ def create_execution_router(deps: ExecutionRouterDeps) -> APIRouter:
             async def checkpoint(snapshot):
                 return await asyncio.to_thread(store.checkpoint, run_id, snapshot, user_id=user_id)
             pipeline_extra["checkpoint"] = checkpoint
+        ui_context = _request_ui_context(request, user_id)
+        if (store is not None and not request.resume_from_run_id
+                and not request.review_revision and hasattr(store, "recent_run_ids")):
+            try:
+                previous_run_ids = await asyncio.to_thread(
+                    store.recent_run_ids, thread_id, run_id, user_id=user_id, limit=5
+                )
+                if previous_run_ids:
+                    ui_context["auto_restore_run_ids"] = previous_run_ids
+            except Exception as exc:
+                logger.warning("读取前序运行记录失败 run_id=%s error_type=%s", run_id, type(exc).__name__)
         pipeline = _native_pipeline_with_preflight(
             deps=_build_execution_deps(deps, _persist_callback(store, run_id, user_id)),
             query=request.query,
             thread_id=thread_id,
             run_id=run_id,
-            ui_context=_request_ui_context(request, user_id),
+            ui_context=ui_context,
             output_mode=output_mode,
             strict_selection=strict_selection,
             original_query=request.query,
@@ -610,7 +630,9 @@ def create_execution_router(deps: ExecutionRouterDeps) -> APIRouter:
             run_context=run_context,
             **pipeline_extra,
         )
-        return _buffered_sse_response(pipeline, run_id=run_id, thread_id=thread_id, user_id=user_id, store=store)
+        return _buffered_sse_response(
+            pipeline, run_id=run_id, thread_id=thread_id, user_id=user_id, store=store, run_context=run_context,
+        )
 
     @router.get("/api/execute/runs/{run_id}")
     async def get_run(run_id: str, http_request: Request):

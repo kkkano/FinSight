@@ -53,8 +53,19 @@
   --t-chart-grid: #e8eaef;
   --t-shadow-card: 0 1px 2px rgba(15,23,42,.05), 0 6px 20px rgba(15,23,42,.05);
   --t-shadow-welcome: 0 1px 2px rgba(15,23,42,.05), 0 10px 30px rgba(15,23,42,.07);
+  --t-chat-max: 780px;
+  --t-artifact-max: 960px;
+  --t-shell-max: 1152px;
+  --t-track-max: 1020px;
 
   color-scheme: light;
+}
+
+:root[data-layout="full"] {
+  --t-chat-max: 1120px;
+  --t-artifact-max: 1280px;
+  --t-shell-max: 1536px;
+  --t-track-max: 1400px;
 }
 
 :root.dark {
@@ -354,15 +365,16 @@ input[type=number]::-webkit-outer-spin-button {
 }
 .fs-prose pre { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--t-border); border-radius: 10px; background: var(--t-elevated); overflow-x: auto; }
 .fs-prose pre code { background: none; border: 0; padding: 0; font-size: 12.5px; line-height: 1.7; }
-.fs-prose blockquote { margin: 0 0 14px; padding-left: 12px; border-left: 2px solid var(--t-border); color: var(--t-text-2); }
+.fs-prose blockquote { margin: 0 0 14px; padding: 8px 14px; border-left: 3px solid rgb(var(--t-accent) / 0.45); border-radius: 0 8px 8px 0; background: var(--t-bg-2); color: var(--t-text-2); }
 .fs-prose hr { margin: 20px 0; border: 0; border-top: 1px solid var(--t-line); }
-.fs-prose table { width: 100%; margin: 0 0 14px; border-collapse: collapse; font-size: 13px; }
+.fs-prose table { width: 100%; margin: 0 0 14px; border-collapse: collapse; font-size: 13px; border: 1px solid var(--t-line); border-radius: 10px; overflow: hidden; }
+.fs-prose thead { background: var(--t-bg-2); }
 .fs-prose th {
-  padding: 8px 12px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--t-line-2);
   color: var(--t-text-3);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   text-align: left;
   white-space: nowrap;
 }
@@ -371,6 +383,7 @@ input[type=number]::-webkit-outer-spin-button {
   border-bottom: 1px solid var(--t-line);
   font-variant-numeric: tabular-nums;
 }
+.fs-prose tbody tr:hover td { background: var(--t-hover); }
 .fs-prose tr:last-child td { border-bottom: 0; }
 
 /* Claude 原稿页面：只使用上面的项目 token。 */

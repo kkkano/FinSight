@@ -18,7 +18,7 @@ from .adapters import ADAPTERS, adapt_result, invoke_adapter
 from .adapters.catalog import TOOL_KINDS
 from .analysis import render_chart, run_analysis_code
 from .context import dumps, tokens
-from .data import DatasetRowsError
+from .data import DatasetRowsError, _parent_refs
 from .diagnostics import error_info, safe_preview
 from .envelope import ToolError, ToolResult, to_model, to_ui
 from .profiles import AGENT_PROFILES
@@ -229,7 +229,77 @@ class ToolRegistry:
         self._cache = {}
         self._results = {}
         self._agent_handles = {}
+        self._current_run_handles = set()
         self.attempts = []
+
+    @staticmethod
+    def _normalize_selection_url(value) -> str:
+        if not isinstance(value, str) or not value.strip():
+            return ""
+        from urllib.parse import urldefrag
+        return urldefrag(value.strip())[0].rstrip("/")
+
+    def _selection_scope(self) -> tuple[set[str], set[str]]:
+        context = self.runtime.ui_context or {}
+        items = []
+        if isinstance(context.get("selection"), dict):
+            items.append(context["selection"])
+        if isinstance(context.get("selections"), list):
+            items.extend(item for item in context["selections"] if isinstance(item, dict))
+        allowed_urls: set[str] = set()
+        allowed_ids: set[str] = set()
+        for item in items:
+            normalized_url = self._normalize_selection_url(item.get("url"))
+            if normalized_url:
+                allowed_urls.add(normalized_url)
+            for key in ("id", "document_id"):
+                raw_id = item.get(key)
+                if isinstance(raw_id, str) and raw_id.strip():
+                    allowed_ids.add(raw_id.strip())
+        return allowed_urls, allowed_ids
+
+    def _handle_in_selection_scope(self, ref: str, _seen: set[str] | None = None) -> bool:
+        if not self.runtime.ui_context.get("strict_selection"):
+            return True
+        data = self.runtime.data
+        record = data.records.get(ref)
+        if record is None:
+            return False
+        seen = set(_seen or ())
+        if ref in seen:
+            return False
+        seen.add(ref)
+        allowed_urls, allowed_ids = self._selection_scope()
+        inputs = record.get("inputs") if isinstance(record.get("inputs"), dict) else {}
+        if ref in allowed_ids:
+            return True
+        doc_id = inputs.get("document_id")
+        if isinstance(doc_id, str) and doc_id.strip() and doc_id.strip() in allowed_ids:
+            return True
+        tool_name = record.get("tool")
+        if tool_name in {"search_memory", "read_document"}:
+            return False
+        input_url = inputs.get("url")
+        if isinstance(input_url, str) and input_url.strip():
+            return self._normalize_selection_url(input_url) in allowed_urls
+        if record.get("kind") == "computation" or tool_name in {"run_analysis_code", "run_python"}:
+            parents = _parent_refs(inputs)
+            if parents:
+                return all(self._handle_in_selection_scope(parent, seen) for parent in parents)
+            return ref in self._current_run_handles
+        source_urls = {
+            self._normalize_selection_url(data.sources[sid].get("url"))
+            for sid in data._source_links.get(ref, [])
+            if sid in data.sources
+        }
+        source_urls.discard("")
+        if source_urls and source_urls.intersection(allowed_urls):
+            return True
+        return False
+
+    def _enforce_handle_selection(self, ref: str) -> None:
+        if self.runtime.ui_context.get("strict_selection") and not self._handle_in_selection_scope(ref):
+            raise ValueError("selection_scope_violation")
 
     def skills_index(self):
         return "\n".join(f"- {item['id']}（{item['name']}）: {item['description']}" for item in skill_catalog())
@@ -326,9 +396,11 @@ class ToolRegistry:
 
     def context_index(self, handles=None):
         data = self.runtime.data
+        strict = bool(self.runtime.ui_context.get("strict_selection"))
         return [{"handle": ref, "tool": data.records[ref]["tool"], "kind": data.records[ref].get("kind"),
                  "inputs": data.records[ref]["inputs"], "source_refs": data.source_refs(ref)}
-                for ref in (data.records if handles is None else handles) if ref in data.records]
+                for ref in (data.records if handles is None else handles)
+                if ref in data.records and (not strict or self._handle_in_selection_scope(ref))]
 
     async def _financial(self, spec, args):
         key = hashlib.sha256(json.dumps([spec.name, args], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
@@ -381,11 +453,8 @@ class ToolRegistry:
             args = spec.validate(args)
             _validate(args, spec.parameters)
             if name == "fetch_url_content" and self.runtime.ui_context.get("strict_selection"):
-                from urllib.parse import urldefrag
-                context = self.runtime.ui_context
-                items = context.get("selections") or ([context["selection"]] if context.get("selection") else [])
-                allowed = {urldefrag(str(item.get("url") or ""))[0].rstrip("/") for item in items if isinstance(item, dict)}
-                if urldefrag(args["url"])[0].rstrip("/") not in allowed:
+                allowed_urls, _ = self._selection_scope()
+                if self._normalize_selection_url(args["url"]) not in allowed_urls:
                     raise ValueError("selection_scope_violation")
             display = to_ui(ToolResult(status="empty", kind=kind), name, args)
             await self.runtime.emit("tool.started", {"tool_call_id": call_id, "name": name,
@@ -407,18 +476,23 @@ class ToolRegistry:
             if spec.financial and result.kind != "control":
                 recorded_args = json.loads(json.dumps(args, ensure_ascii=False, sort_keys=True))
                 handles = [self.runtime.data.record(name, recorded_args, result.data, envelope=result)]
+                self._current_run_handles.update(handles)
             elif name == "search_memory":
                 handles = [self._record_knowledge(name, args, result)]
+                self._current_run_handles.update(handles)
             elif name == "read_data" and args["handle"].startswith("knowledge:"):
                 handles = [self._record_knowledge("read_document", {"document_id": args["handle"],
                     "offset": args.get("offset", 0), "max_chars": args.get("limit", 6000)}, result)]
+                self._current_run_handles.update(handles)
             elif name in {"read_data", "render_chart", "render_table"}:
                 handles = [args["handle"]]
             elif name == "run_python" and isinstance(result.data, dict):
                 handles = result.data.get("data_refs", [])
+                self._current_run_handles.update(handles)
             elif name == "spawn_agents" and isinstance(result.data, dict):
                 handles = result.data.get("data_refs", [])
-            if handles:
+                self._current_run_handles.update(handles)
+            if handles and self.runtime.data.needs_save:
                 try:
                     await asyncio.to_thread(self.runtime.data.save)
                 except OSError:
@@ -495,10 +569,8 @@ class ToolRegistry:
 
     def _check_knowledge_selection(self, document_id):
         if self.runtime.ui_context.get("strict_selection"):
-            context = self.runtime.ui_context
-            items = context.get("selections") or ([context["selection"]] if context.get("selection") else [])
-            if not any(document_id and document_id in {item.get("id"), item.get("document_id")}
-                       for item in items if isinstance(item, dict)):
+            _, allowed_ids = self._selection_scope()
+            if not (isinstance(document_id, str) and document_id.strip() in allowed_ids):
                 raise ValueError("selection_scope_violation")
 
     async def _read_data(self, args):
@@ -516,8 +588,7 @@ class ToolRegistry:
             return result
         if handle not in data.records:
             raise ValueError("dataset_not_found_in_this_run")
-        if data.records[handle]["tool"] in {"search_memory", "read_document"}:
-            self._check_knowledge_selection(data.records[handle]["inputs"].get("document_id"))
+        self._enforce_handle_selection(handle)
         rows = data.rows(handle, table=args.get("table"))
         offset, limit = args.get("offset", 0), args.get("limit", 100)
         if rows:
@@ -536,12 +607,19 @@ class ToolRegistry:
             "total_chars": len(raw), "next_offset": min(len(raw), offset + limit), "has_more": offset + limit < len(raw)})
 
     async def _run_python(self, args):
+        for handle in args["handles"]:
+            if handle not in self.runtime.data.records:
+                raise ValueError("dataset_not_found_in_this_run")
+            self._enforce_handle_selection(handle)
         raw = await run_analysis_code(self.runtime.data, args["code"], args["handles"], timeout=self.runtime.context.timeout(60))
         return adapt_result("run_analysis_code", raw, args)
 
     async def _artifact(self, args, agent_id, table=False):
         args = {**args, "table": args.get("table") or None}
         data, handle = self.runtime.data, args["handle"]
+        if handle not in data.records:
+            raise ValueError("dataset_not_found_in_this_run")
+        self._enforce_handle_selection(handle)
         if table:
             rows = data.rows(handle, table=args.get("table"))
             columns = args["columns"]
@@ -552,8 +630,7 @@ class ToolRegistry:
                 "version": 1, "kind": "table", "title": args["title"][:200], "dataset_refs": [handle],
                 "source_refs": data.source_refs(handle), "spec": spec,
                 "data": {"rows": [{column: deepcopy(row.get(column)) for column in columns} for row in rows]}}
-            if not any(item["artifact_id"] == artifact["artifact_id"] for item in data.artifacts):
-                data.artifacts.append(artifact)
+            data.add_artifact(artifact)
         else:
             artifact = render_chart(data, dataset_ref=handle, **{key: value for key, value in args.items() if key != "handle"})
         await self.runtime.emit("artifact.ready", {"artifact": artifact}, agent_id=agent_id)
@@ -566,6 +643,8 @@ class ToolRegistry:
         for item in args["tasks"]:
             if any(handle not in self.runtime.data.records for handle in item["handles"]):
                 raise ValueError("dataset_not_found_in_this_run")
+            for handle in item["handles"]:
+                self._enforce_handle_selection(handle)
 
         async def child(item):
             agent_id = "agent_" + uuid.uuid4().hex[:10]
