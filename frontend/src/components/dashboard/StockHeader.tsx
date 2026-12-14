@@ -8,6 +8,7 @@ import { useStore } from '../../store/useStore';
 import { apiClient } from '../../api/client';
 import type { SnapshotData, ChartPoint, ValuationData } from '../../types/dashboard';
 import { sourceDisplayName } from '../../utils/sourceDisplayName';
+import { TickerLogo } from '../common/TickerLogo';
 import { useToast } from '../ui';
 
 interface StockHeaderProps { ticker: string; displayName: string; assetType: string; snapshot: SnapshotData; charts: Record<string, ChartPoint[]>; valuation?: ValuationData | null; loading?: boolean; onResearch?: () => void; controls?: ReactNode }
@@ -36,7 +37,7 @@ export function StockHeader({ticker,displayName,snapshot,charts,loading,onResear
   const status=isDaily?`${timeText} 收盘价 · 非实时 · ${source}`:`${({pre_market:'盘前',after_hours:'盘后',regular:'盘中'} as Record<string,string>)[session||'']||'行情快照'} · ${quoteDetails?.delay_seconds!=null?`延迟 ${Math.round(quoteDetails.delay_seconds/60)} 分钟`:'延迟情况未注明'} · ${timeText} · ${source}`;
   const inWatchlist=watchlist.some(item=>item.symbol===ticker);
   const toggle=async()=>{try{if(inWatchlist)await removeWatchItemApi(ticker);else await addWatchItemApi(ticker);}catch(error){toast({type:'error',title:'自选操作未完成',message:error instanceof Error?error.message:'请稍后重试'});}};
-  return <header className="dashboard-header"><div><div className="dashboard-stock-name"><h1>{companyName||ticker}</h1>{(companyName!==ticker||exchange)&&<span className="num text-[13px] text-t-text3">{ticker}{exchange?` · ${exchange}`:''}</span>}</div><div className="dashboard-price-line">
+  return <header className="dashboard-header"><div><div className="dashboard-stock-name"><TickerLogo symbol={ticker} name={companyName} size={32} /><h1>{companyName||ticker}</h1>{(companyName!==ticker||exchange)&&<span className="num text-[13px] text-t-text3">{ticker}{exchange?` · ${exchange}`:''}</span>}</div><div className="dashboard-price-line">
     {loading&&!close?<div className="t-skeleton h-11 w-36"/>:<span className="dashboard-price num">{typeof close==='number'&&Number.isFinite(close)?close.toFixed(2):'暂无'}</span>}
     {change!=null&&percent!=null&&<span className={`num text-[15px] ${change>=0?'text-t-up':'text-t-down'}`}>{change>=0?'+':''}{change.toFixed(2)} ({percent>=0?'+':''}{percent.toFixed(2)}%)</span>}
     <span className="design-caption inline-flex items-center gap-1.5"><span className="size-1.5 rounded-full" style={{background:'var(--t-amber)'}}/>{close==null?'行情暂时取不到，刷新后重试':status}</span>

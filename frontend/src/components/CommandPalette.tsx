@@ -4,16 +4,18 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowUpDown,
   FileText,
+  Flame,
   Gauge,
   GitCompare,
+  Globe,
   History,
+  Loader2,
   MessageSquarePlus,
   MessageCircleQuestion,
   Moon,
   Search,
   Settings,
   Sparkles,
-  Star,
   Sun,
   Target,
   TrendingUp,
@@ -21,19 +23,40 @@ import {
 import { useStore } from '../store/useStore';
 import { useDashboardStore } from '../store/dashboardStore';
 import { useWatchlist } from '../hooks/useWatchlist';
+import {
+  getTrendingTickers,
+  searchTickers,
+  type TickerDirectoryItem,
+} from '../api/marketDirectory';
 import { buildDashboardAskAiDraft } from '../utils/dashboardAskAi';
 import { getDashboardRouteSymbol } from '../utils/dashboardRouteContext';
 import { useChatHandoff } from '../hooks/useChatHandoff';
+import { TickerLogo } from './common/TickerLogo';
 import { Dialog } from './ui/Dialog';
+
+type PaletteGroup =
+  | '搜索结果'
+  | '标的速达'
+  | '最近热门标的'
+  | '全部标的'
+  | '快速研究'
+  | '工作区'
+  | '偏好设置';
+
+type PaletteView = 'recommended' | 'trending' | 'all';
 
 interface CommandAction {
   id: string;
   label: string;
   hint?: string;
-  group: '标的速达' | '快速研究' | '工作区' | '偏好设置';
-  icon: FC<{ size?: number; className?: string }>;
+  group: PaletteGroup;
+  icon?: FC<{ size?: number; className?: string }>;
+  tickerSymbol?: string;
+  tickerName?: string | null;
+  badge?: string;
   shortcut?: string;
   keywords?: string[];
+  onAskAi?: () => void;
   execute: () => void;
 }
 
@@ -62,6 +85,13 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [view, setView] = useState<PaletteView>('recommended');
+  const [trendingItems, setTrendingItems] = useState<TickerDirectoryItem[]>([]);
+  const [catalogItems, setCatalogItems] = useState<TickerDirectoryItem[]>([]);
+  const [catalogTotal, setCatalogTotal] = useState(0);
+  const [searchResults, setSearchResults] = useState<TickerDirectoryItem[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -243,20 +273,144 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
     ],
   );
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const controller = new AbortController();
+    if (trendingItems.length === 0) {
+      getTrendingTickers(15, controller.signal)
+        .then((res) => setTrendingItems(res.items || []))
+        .catch(() => {});
+    }
+    if (catalogItems.length === 0) {
+      searchTickers('', 30, 0, controller.signal)
+        .then((res) => {
+          setCatalogItems(res.items || []);
+          setCatalogTotal(res.total || 0);
+        })
+        .catch(() => {});
+    }
+    return () => controller.abort();
+  }, [isOpen, trendingItems.length, catalogItems.length]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setSearchLoading(true);
+    const timer = window.setTimeout(() => {
+      searchTickers(trimmed, 20, 0, controller.signal)
+        .then((res) => {
+          setSearchResults(res.items || []);
+          setSearchLoading(false);
+        })
+        .catch((err) => {
+          if (err?.name !== 'CanceledError' && err?.name !== 'AbortError') {
+            setSearchLoading(false);
+          }
+        });
+    }, 160);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOpen, query]);
+
+  const handleLoadMoreCatalog = useCallback(async () => {
+    if (loadingMore || catalogItems.length >= catalogTotal) return;
+    setLoadingMore(true);
+    try {
+      const res = await searchTickers('', 40, catalogItems.length);
+      setCatalogItems((prev) => {
+        const seen = new Set(prev.map((item) => item.symbol));
+        const next = (res.items || []).filter((item) => !seen.has(item.symbol));
+        return [...prev, ...next];
+      });
+      setCatalogTotal(res.total || catalogTotal);
+    } catch {
+      // ignore transient error
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [catalogItems.length, catalogTotal, loadingMore]);
+
+  const buildTickerAction = useCallback(
+    (item: TickerDirectoryItem, group: PaletteGroup, idPrefix: string): CommandAction => {
+      const displayTitle = item.name_zh ? `${item.symbol} · ${item.name_zh}` : item.symbol;
+      const hintParts = [item.name !== item.symbol ? item.name : null, item.exchange].filter(Boolean);
+      return {
+        id: `${idPrefix}-${item.symbol}`,
+        label: displayTitle,
+        hint: hintParts.join(' · '),
+        group,
+        tickerSymbol: item.symbol,
+        tickerName: item.name_zh || item.name,
+        badge: item.hot_rank ? `#${item.hot_rank}` : item.market,
+        onAskAi: () => {
+          handoffToChat({
+            draft: `分析一下 ${item.symbol} 的最新基本面、技术面、核心催化剂与主要风险`,
+            activeSymbol: item.symbol,
+            sourceView: 'command_palette',
+          });
+          onClose();
+        },
+        execute: () => {
+          navigate(`/dashboard/${encodeURIComponent(item.symbol)}`);
+          onClose();
+        },
+      };
+    },
+    [handoffToChat, navigate, onClose],
+  );
+
   const filteredActions = useMemo(() => {
     const raw = query.trim();
     const upper = raw.toUpperCase();
     const normalized = raw.toLowerCase();
+
+    if (!normalized) {
+      if (view === 'trending') {
+        return trendingItems.map((item) => buildTickerAction(item, '最近热门标的', 'hot-tab'));
+      }
+      if (view === 'all') {
+        return catalogItems.map((item) => buildTickerAction(item, '全部标的', 'all-tab'));
+      }
+      const watchlistActions: CommandAction[] = watchlist.slice(0, 4).map((item) => ({
+        id: `watch-${item.symbol}`,
+        label: `${item.symbol}${item.name && item.name !== item.symbol ? ` · ${item.name}` : ''}`,
+        hint: '打开自选看板',
+        group: '标的速达',
+        tickerSymbol: item.symbol,
+        tickerName: item.name,
+        badge: '自选',
+        execute: () => {
+          navigate(`/dashboard/${encodeURIComponent(item.symbol)}`);
+          onClose();
+        },
+      }));
+      const hotPreview = trendingItems
+        .slice(0, 6)
+        .map((item) => buildTickerAction(item, '最近热门标的', 'hot-rec'));
+      return [...watchlistActions, ...hotPreview, ...actions];
+    }
+
     const dynamic: CommandAction[] = [];
+    const seenSymbols = new Set<string>();
 
     if (upper && TICKER_QUERY_RE.test(upper)) {
+      seenSymbols.add(upper);
       dynamic.push(
         {
           id: `ticker-dashboard-${upper}`,
           label: `查看 ${upper} 个股看板`,
           hint: '行情走势、财报指标、技术面与新闻',
           group: '标的速达',
-          icon: TrendingUp,
+          tickerSymbol: upper,
+          tickerName: upper,
           execute: () => {
             navigate(`/dashboard/${encodeURIComponent(upper)}`);
             onClose();
@@ -280,22 +434,36 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
       );
     }
 
+    const remoteTickerActions = searchResults
+      .filter((item) => !seenSymbols.has(item.symbol))
+      .map((item) => {
+        seenSymbols.add(item.symbol);
+        return buildTickerAction(item, '搜索结果', 'search');
+      });
+
     const watchlistActions: CommandAction[] = watchlist
-      .filter((item) => !normalized || item.symbol.toLowerCase().includes(normalized) || (item.name || '').toLowerCase().includes(normalized))
-      .slice(0, normalized ? 4 : 3)
+      .filter(
+        (item) =>
+          !seenSymbols.has(item.symbol.toUpperCase()) &&
+          (item.symbol.toLowerCase().includes(normalized) ||
+            (item.name || '').toLowerCase().includes(normalized)),
+      )
+      .slice(0, 4)
       .map((item) => ({
         id: `watch-${item.symbol}`,
         label: `${item.symbol}${item.name && item.name !== item.symbol ? ` · ${item.name}` : ''}`,
         hint: '打开自选看板',
         group: '标的速达' as const,
-        icon: Star,
+        tickerSymbol: item.symbol,
+        tickerName: item.name,
+        badge: '自选',
         execute: () => {
           navigate(`/dashboard/${encodeURIComponent(item.symbol)}`);
           onClose();
         },
       }));
 
-    const matchedBase = !normalized ? actions : actions.filter((action) => {
+    const matchedBase = actions.filter((action) => {
       const inLabel = action.label.toLowerCase().includes(normalized);
       const inHint = action.hint?.toLowerCase().includes(normalized);
       const inKeywords = action.keywords?.some((keyword) =>
@@ -304,8 +472,20 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
       return inLabel || Boolean(inHint) || Boolean(inKeywords);
     });
 
-    return [...dynamic, ...watchlistActions, ...matchedBase];
-  }, [actions, handoffToChat, navigate, onClose, query, watchlist]);
+    return [...dynamic, ...remoteTickerActions, ...watchlistActions, ...matchedBase];
+  }, [
+    actions,
+    buildTickerAction,
+    catalogItems,
+    handoffToChat,
+    navigate,
+    onClose,
+    query,
+    searchResults,
+    trendingItems,
+    view,
+    watchlist,
+  ]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -314,6 +494,7 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
   useEffect(() => {
     if (isOpen) {
       setQuery('');
+      setView('recommended');
       setActiveIndex(0);
       requestAnimationFrame(() => {
         inputRef.current?.focus();
@@ -381,16 +562,63 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="输入股票代码（如 AAPL / 0700.HK）或搜索命令…"
+          placeholder="模糊搜索全球标的（代码 / 中英文名，如 NVDA、英伟达、0700）或命令…"
           aria-label="搜索标的或命令"
           className="flex-1 bg-transparent text-fin-text text-sm placeholder:text-fin-muted outline-none border-none"
         />
+        {searchLoading && <Loader2 size={14} className="animate-spin text-fin-muted shrink-0" />}
         <kbd className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-fin-border text-[10px] text-fin-muted font-mono">
           ESC
         </kbd>
       </div>
 
-      <div ref={listRef} className="max-h-80 overflow-y-auto p-2" role="listbox">
+      {!query.trim() && (
+        <div className="flex items-center gap-1.5 px-3 py-2 border-b border-fin-border/70 bg-fin-bg-secondary/35 text-xs">
+          <button
+            type="button"
+            onClick={() => setView('recommended')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+              view === 'recommended'
+                ? 'bg-fin-primary/14 text-fin-primary'
+                : 'text-fin-muted hover:text-fin-text hover:bg-fin-hover'
+            }`}
+          >
+            <TrendingUp size={13} />
+            推荐
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('trending')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+              view === 'trending'
+                ? 'bg-fin-primary/14 text-fin-primary'
+                : 'text-fin-muted hover:text-fin-text hover:bg-fin-hover'
+            }`}
+          >
+            <Flame size={13} />
+            最近热门
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('all')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+              view === 'all'
+                ? 'bg-fin-primary/14 text-fin-primary'
+                : 'text-fin-muted hover:text-fin-text hover:bg-fin-hover'
+            }`}
+          >
+            <Globe size={13} />
+            全部标的
+            {catalogTotal > 0 && (
+              <span className="text-[10px] opacity-75 font-mono">
+                {catalogTotal.toLocaleString()}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+
+      <div ref={listRef} className="max-h-96 overflow-y-auto p-2" role="listbox">
         {filteredActions.length === 0 ? (
           <div className="px-4 py-6 text-center text-sm text-fin-muted">没有匹配的标的或命令</div>
         ) : (
@@ -405,30 +633,69 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
                     {action.group}
                   </div>
                 )}
-                <button
-                  data-command-index={index}
-                  role="option"
-                  aria-selected={isActive}
-                  onClick={() => executeAction(action)}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  className={`w-full flex items-center gap-3 px-3 py-2 text-sm transition-colors rounded-lg cursor-pointer ${
+                <div
+                  className={`w-full flex items-center gap-2 px-2 py-1 rounded-lg transition-colors ${
                     isActive ? 'bg-fin-primary/12 text-fin-primary' : 'text-fin-text hover:bg-fin-hover'
                   }`}
+                  onMouseEnter={() => setActiveIndex(index)}
                 >
-                  <Icon size={15} className="shrink-0" />
-                  <span className="min-w-0 flex-1 text-left">
-                    <span className="block truncate font-medium">{action.label}</span>
-                    {action.hint && <span className="block truncate text-[11px] text-fin-muted">{action.hint}</span>}
-                  </span>
-                  {action.shortcut && (
-                    <kbd className="text-[10px] text-fin-muted font-mono border border-fin-border px-1.5 py-0.5 rounded">
-                      {action.shortcut}
-                    </kbd>
+                  <button
+                    type="button"
+                    data-command-index={index}
+                    role="option"
+                    aria-selected={isActive}
+                    onClick={() => executeAction(action)}
+                    className="flex min-w-0 flex-1 items-center gap-3 px-1 py-1 text-sm text-left cursor-pointer"
+                  >
+                    {action.tickerSymbol ? (
+                      <TickerLogo symbol={action.tickerSymbol} name={action.tickerName} size={24} />
+                    ) : Icon ? (
+                      <Icon size={15} className="shrink-0" />
+                    ) : null}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium">{action.label}</span>
+                      {action.hint && <span className="block truncate text-[11px] text-fin-muted">{action.hint}</span>}
+                    </span>
+                    {action.badge && (
+                      <span className="shrink-0 rounded border border-fin-border/80 px-1.5 py-0.5 text-[10px] font-mono text-fin-muted">
+                        {action.badge}
+                      </span>
+                    )}
+                    {action.shortcut && (
+                      <kbd className="text-[10px] text-fin-muted font-mono border border-fin-border px-1.5 py-0.5 rounded">
+                        {action.shortcut}
+                      </kbd>
+                    )}
+                  </button>
+                  {action.onAskAi && (
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        action.onAskAi?.();
+                      }}
+                      className="shrink-0 rounded-md border border-fin-border px-2 py-1 text-[11px] text-fin-muted hover:border-fin-primary hover:text-fin-primary transition-colors cursor-pointer"
+                    >
+                      问 AI
+                    </button>
                   )}
-                </button>
+                </div>
               </div>
             );
           })
+        )}
+        {!query.trim() && view === 'all' && catalogItems.length < catalogTotal && (
+          <div className="pt-2 pb-1 text-center">
+            <button
+              type="button"
+              onClick={handleLoadMoreCatalog}
+              disabled={loadingMore}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-fin-border px-3 py-1.5 text-xs text-fin-muted hover:text-fin-text hover:bg-fin-hover transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {loadingMore && <Loader2 size={12} className="animate-spin" />}
+              加载更多（已显示 {catalogItems.length} / {catalogTotal.toLocaleString()}）
+            </button>
+          </div>
         )}
       </div>
 

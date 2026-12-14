@@ -14,6 +14,7 @@ import { MarketChartDialog } from './MarketChartDialog';
 import { CHART_RANGES, selectChartRange, type ChartRange } from './chartRange';
 import { buildKlineSmartChartData } from '../SmartChart';
 import { buildContextChart, movingAverage20 } from './contextChart';
+import { TickerLogo } from '../common/TickerLogo';
 import styles from './RightPanelDesign.module.css';
 
 const number = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) ? value : undefined;
@@ -126,7 +127,7 @@ export function RightPanelMarket({ symbol, priceLevels = [] }: { symbol: string;
   return <>
     <div>
       <div className={styles.companyRow}>
-        <div className={styles.company}>{company && <span className={styles.name}>{company}</span>}
+        <div className={styles.company}><TickerLogo symbol={symbol} name={company || symbol} size={22} />{company && <span className={styles.name}>{company}</span>}
           <span className={`num ${company ? styles.ticker : styles.name}`}>{symbol}{exchange ? ` · ${exchange}` : ''}</span></div>
         <div className={styles.quickActions}>
           <button

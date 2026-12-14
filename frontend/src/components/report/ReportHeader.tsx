@@ -6,6 +6,7 @@ import type { ReportIR, Sentiment, CoreViewpoint } from '../../types/index';
 import { TrendingUp, ChevronDown, ChevronUp } from 'lucide-react';
 import type { BadgeInfo, ReportHints } from './ReportUtils';
 import { SourceTrustBadge } from '../source/SourceTrustBadge';
+import { TickerLogo } from '../common/TickerLogo';
 import { getReportPresentation } from './ReportPresentation';
 import { QualityBadge } from './QualityBadge';
 
@@ -230,7 +231,7 @@ export const ReportHeader: React.FC<ReportHeaderProps> = ({
           <span className="px-2 py-0.5 rounded-full bg-t-accent/15 text-t-accent font-semibold tracking-wide">
             深度研究
           </span>
-          <span className="font-mono bg-t-bg2 text-t-text px-2 py-0.5 rounded text-[11px]">{report.ticker}</span>
+          <span className="inline-flex items-center gap-1.5 font-mono bg-t-bg2 text-t-text px-2 py-0.5 rounded text-[11px]"><TickerLogo symbol={report.ticker} size={16} />{report.ticker}</span>
           <span>{formattedDate}</span>
         </div>
         <h1 className="text-2xl font-bold text-t-text mb-2">{report.title}</h1>
@@ -266,7 +267,7 @@ export const ReportHeader: React.FC<ReportHeaderProps> = ({
         <span className="px-2 py-0.5 rounded-full bg-t-accent/15 text-t-accent font-semibold tracking-wide">
           深度研究
         </span>
-        <span className="font-mono bg-t-bg2 text-t-text px-2 py-0.5 rounded text-[11px]">{report.ticker}</span>
+        <span className="inline-flex items-center gap-1.5 font-mono bg-t-bg2 text-t-text px-2 py-0.5 rounded text-[11px]"><TickerLogo symbol={report.ticker} size={16} />{report.ticker}</span>
         <span className="text-t-text3">·</span>
         <span>{formattedDate}</span>
       </div>

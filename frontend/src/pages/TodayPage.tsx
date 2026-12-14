@@ -17,6 +17,7 @@ import type { PredictionHistoryItem } from '../api/domains/predictions';
 import { usePredictionHistory } from '../hooks/usePredictionHistory';
 import { researchFailureMessage } from '../utils/researchFailure';
 import { useStore } from '../store/useStore';
+import { TickerLogo } from '../components/common/TickerLogo';
 import { useWatchlist } from '../hooks/useWatchlist';
 import type { WatchItem } from '../types/dashboard';
 import { getEffectivePredictionStatus, getPredictionDirectionPresentation } from '../utils/predictionPresentation';
@@ -151,7 +152,7 @@ function QuoteCard({
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="font-mono text-sm font-semibold text-t-text">{item.symbol}</div>
+          <div className="flex items-center gap-2"><TickerLogo symbol={item.symbol} name={item.name} size={22} /><span className="font-mono text-sm font-semibold text-t-text">{item.symbol}</span></div>
           <div className="mt-1 truncate text-xs text-t-text3">{item.name || item.symbol}</div>
         </div>
         <ArrowRight size={15} className="shrink-0 text-t-text3 transition-transform group-hover:translate-x-0.5 group-hover:text-t-accent" />

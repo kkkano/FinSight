@@ -126,6 +126,8 @@ def _is_allowlisted_path(path: str) -> bool:
 def _is_public_read_path(path: str) -> bool:
     if path.startswith("/api/stock/company/"):
         return True
+    if path.startswith("/api/market/logo/") or path in {"/api/market/search", "/api/market/trending"}:
+        return True
     if path in {"/api/models", "/api/models/capabilities", "/api/capabilities", "/api/predictions/track-record",
                 "/api/benchmarks/us20-v1/track-record", "/api/client-recovery", "/api/auth/providers"}:
         return True

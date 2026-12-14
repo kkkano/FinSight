@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 
 from backend.api.schemas import KlineResponse, StockDataResponse
 
@@ -35,6 +35,30 @@ def create_market_router(deps: MarketRouterDeps) -> APIRouter:
     async def get_company_profile(ticker: str):
         from backend.services.company_profile import company_profile
         return await company_profile(_validate_ticker_or_400(ticker))
+
+    @router.get("/api/market/search")
+    async def search_market_tickers(q: str = "", limit: int = 20, offset: int = 0):
+        from backend.services.ticker_directory import search_tickers
+        return await search_tickers(q, limit=limit, offset=offset)
+
+    @router.get("/api/market/trending")
+    async def get_market_trending(limit: int = 12):
+        from backend.services.ticker_directory import get_trending_tickers
+        return await get_trending_tickers(limit=limit)
+
+    @router.get("/api/market/logo/{ticker}")
+    async def get_market_logo(ticker: str):
+        from backend.services.ticker_directory import get_ticker_logo
+        normalized = _validate_ticker_or_400(ticker)
+        result = await get_ticker_logo(normalized)
+        if result is None:
+            return Response(status_code=204, headers={"Cache-Control": "public, max-age=3600"})
+        content, media_type = result
+        return Response(
+            content=content,
+            media_type=media_type,
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     @router.get("/api/stock/price/{ticker}", response_model=StockDataResponse)
     def get_price(ticker: str):
