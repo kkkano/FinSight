@@ -119,11 +119,8 @@ async def test_explicit_search_followup_performs_new_search(monkeypatch):
         return {"title": "Intel results", "url": "https://www.intc.com/news-events/press-releases/detail/1", "content": "Intel reported earnings."}
     events, model = await run(monkeypatch, "你去搜啊", {"search": tool("search", search)},
         history=[{"role": "user", "content": "INTC最新新闻"}], resume="old",
-        turns=[call("search", {"query": "INTC latest news"}), finish("已查询最新报道。"),
-               review_pass("重新搜索INTC新闻")])
+        turns=[call("search", {"query": "INTC latest news"}), finish("已查询最新报道。")])
     assert invoked == [{"query": "INTC latest news"}]
     assert events[-1]["answer_status"] == "answered" and events[-1]["metrics"]["tool_calls"] == 1
-    review = next(event["payload"] for event in events if event["type"] == "review.finished")
-    assert review["status"] == "completed" and review["verdict"] == "pass"
-    assert review["coverage"] == [{"requirement": "重新搜索INTC新闻", "met": True}]
-    assert len(model.inputs) == 3 and model.turns == []
+    assert not any(event["type"].startswith("review.") for event in events)
+    assert len(model.inputs) == 2 and model.turns == []

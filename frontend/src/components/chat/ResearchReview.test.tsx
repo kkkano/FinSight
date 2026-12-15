@@ -30,6 +30,11 @@ const original: Message = { id: 'original-answer', runId: 'original-run', role: 
   blocks: [{ id: 'answer', kind: 'text', content: answer, revision: 0 }, { id: review.review_id, kind: 'review', review, revision: 1 }],
   evidence_pool: [{ source_id: '1', title: '报价', url: 'https://fixture.invalid/quote' }] };
 
+const reportMessage: Message = {
+  ...original,
+  requestSnapshot: { query: '请核对价格并画图', outputMode: 'investment_report', history: [] },
+};
+
 function renderMessage(message: Message) {
   useStore.setState({ messages: [{ id: 'question', role: 'user', content: '请核对价格并画图', timestamp: 1 }, message] });
   return renderToStaticMarkup(<MemoryRouter><ToastProvider><ChatList /></ToastProvider></MemoryRouter>);
@@ -54,23 +59,38 @@ describe('只读核查显示与修订请求', () => {
     vi.unstubAllGlobals();
   });
 
-  it('highlights only literal quote spans while preserving Markdown, citations, ticker links and stored text', () => {
+  it('hides review cards and never renders blue mark highlights on ordinary chat messages', () => {
     const markup = renderMessage(original);
-    expect(markup).toContain('<mark');
-    expect(markup).toContain('10.25 美元</mark>');
+    expect(markup).not.toContain('<mark');
+    expect(markup).not.toContain('data-review-id');
+    expect(markup).not.toContain('按核查意见修订');
     expect(markup).toContain('href="#research-source-1"');
     expect(markup).toContain('/dashboard/AAPL');
     expect(markup).toContain('第二个数为 10.250。');
-    expect(markup).toContain('按核查意见修订');
-    expect(markup).toContain('尚未交付');
-    expect(markup).toContain(`data-quote-offset="${answer.indexOf(review.findings![0].quote)}"`);
     expect(useStore.getState().messages.at(-1)?.content).toBe(answer);
     expect(useStore.getState().messages.at(-1)?.blocks).toEqual(original.blocks);
   });
 
-  it('does not highlight a paraphrase or normalize whitespace to guess a location', () => {
+  it('renders a single-line collapsed review disclosure without body marks for formal reports', () => {
+    const markup = renderMessage(reportMessage);
+    expect(markup).not.toContain('<mark');
+    expect(markup).toContain('data-review-id="review-1"');
+    expect(markup).toContain('<details');
+    expect(markup).not.toContain('<details open');
+    expect(markup).toContain('按核查意见修订');
+    expect(markup).toContain('尚未交付');
+    expect(markup).toContain(`data-quote-offset="${answer.indexOf(review.findings![0].quote)}"`);
+    expect(markup).toContain('href="#research-source-1"');
+    expect(markup).toContain('/dashboard/AAPL');
+    expect(useStore.getState().messages.at(-1)?.content).toBe(answer);
+  });
+
+  it('keeps quote offset -1 for paraphrased findings without adding any body highlights', () => {
     const changed = { ...review, findings: [{ ...review.findings![0], quote: '**10.25美元**[1]' }] };
-    const markup = renderMessage({ ...original, blocks: [original.blocks![0], { id: changed.review_id, kind: 'review', review: changed, revision: 1 }] });
+    const markup = renderMessage({
+      ...reportMessage,
+      blocks: [original.blocks![0], { id: changed.review_id, kind: 'review', review: changed, revision: 1 }],
+    });
     expect(markup).not.toContain('<mark');
     expect(markup).toContain('data-quote-offset="-1"');
     expect(useStore.getState().messages.at(-1)?.content).toBe(answer);

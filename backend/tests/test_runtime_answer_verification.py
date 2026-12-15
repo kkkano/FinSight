@@ -111,16 +111,13 @@ def test_computation_inherits_all_declared_inputs_without_borrowing_unrelated_so
 async def test_wrong_progress_does_not_poison_correct_final_answer(monkeypatch):
     tools = {"get_stock_price": tool("get_stock_price", lambda _: {"price": 42, "currency": "USD"})}
     turns = [finish("先确认，AAPL股价999美元。") + call("get_stock_price", {"ticker": "AAPL"}),
-             finish("AAPL股价42美元。"), review_pass("核实AAPL当前价格")]
+             finish("AAPL股价42美元。")]
     events, model = await run(monkeypatch, "查AAPL价格", tools, turns=turns)
     done = events[-1]
     assert done["response"] == "AAPL股价42美元。" and done["answer_status"] == "answered"
-    assert len(model.inputs) == 3 and model.turns == [] and done["metrics"]["tool_calls"] == 1
+    assert len(model.inputs) == 2 and model.turns == [] and done["metrics"]["tool_calls"] == 1
     assert any(event.get("content") == "先确认，AAPL股价999美元。" for event in events)
-    review = next(event["payload"] for event in events if event["type"] == "review.finished")
-    assert review["status"] == "completed" and review["verdict"] == "pass"
-    review_inputs = [json.loads(message["content"]) for message in model.inputs[-1] if message["role"] == "user"]
-    assert [item["answer"] for item in review_inputs if "answer" in item] == [done["response"]]
+    assert not any(event["type"].startswith("review.") for event in events)
 
 
 @pytest.mark.asyncio
@@ -130,15 +127,14 @@ async def test_failed_optional_tool_preserves_original_answer_and_reports_struct
              "get_stock_price": tool("get_stock_price", lambda _: {"price": 42, "currency": "USD"})}
     answer = "AAPL股价42美元。新闻来源本次超时，消息面仍待核实。"
     events, model = await run(monkeypatch, "查AAPL", tools, turns=[call("get_company_news", {"ticker": "AAPL"}),
-        call("get_stock_price", {"ticker": "AAPL"}), finish(answer), review_pass("说明价格并披露新闻来源超时")])
+        call("get_stock_price", {"ticker": "AAPL"}), finish(answer)])
     done = events[-1]
     assert done["response"] == answer and done["quality"]["state"] == "warn"
     assert done["answer_status"] == "partial"
     assert {reason["code"] for reason in done["quality"]["reasons"]} == {"partial_tool_failure"}
     assert done["metrics"]["tool_calls"] == 2
-    review = next(event["payload"] for event in events if event["type"] == "review.finished")
-    assert review["status"] == "completed" and review["verdict"] == "pass"
-    assert len(model.inputs) == 4 and model.turns == []
+    assert not any(event["type"].startswith("review.") for event in events)
+    assert len(model.inputs) == 3 and model.turns == []
 
 
 @pytest.mark.asyncio

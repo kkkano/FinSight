@@ -23,7 +23,7 @@ async def make_pipeline(monkeypatch, runtime_environment):
     monkeypatch.setattr(loop, "financial_tools", lambda: {})
     monkeypatch.setattr(service, "_ACTIVE", {})
 
-    def create(turns, *, persist=None, after_chunk=None, output_mode=None, initial_seq=0, index_report=None, tools=None):
+    def create(turns, *, persist=None, after_chunk=None, output_mode=None, initial_seq=0, index_report=None, tools=None, ui_context=None):
         monkeypatch.setattr(loop, "financial_tools", lambda: tools or {})
         model = ScriptedModel(turns, after_chunk=after_chunk)
         monkeypatch.setattr(service, "resolve_model", lambda: model.config)
@@ -45,7 +45,7 @@ async def make_pipeline(monkeypatch, runtime_environment):
             schedule_report_index=index_report or (lambda **_kwargs: True))
         stream = service.run_agent_pipeline(deps=deps, query="协议请求", thread_id="event-session",
             run_id=context.run_id, run_context=context, initial_seq=initial_seq, message_id="server-message",
-            output_mode=output_mode)
+            output_mode=output_mode, ui_context=ui_context)
         opened.append(stream)
         return SimpleNamespace(stream=stream, context=context, model=model, saved=saved, attempted=attempted,
                                updates=updates, order=order)

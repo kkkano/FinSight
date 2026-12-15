@@ -1,4 +1,4 @@
-"""核查默认交付、一次追加与报告版本的真实服务合同。"""
+"""正式报告核查、显式修订、一次追加与普通对话跳过核查的真实服务合同。"""
 from copy import deepcopy
 import hashlib
 
@@ -14,6 +14,16 @@ from backend.tests.test_runtime_loop_contract import runtime_environment, text_t
 PASS = {"verdict": "pass", "findings": [], "coverage": [{"requirement": "说明价格", "met": True}]}
 ANSWER = "合成报价为 42 美元。[1]"
 FINDING = {"quote": ANSWER, "issue": "待确认的合成问题", "evidence": "来源 [1]", "suggestion": "核对原值"}
+REVISION_CTX = {
+    "review_revision": {
+        "source_message_id": "msg-prev",
+        "source_run_id": "run-prev",
+        "review_id": "review-prev",
+        "answer": "旧答案",
+        "findings": [],
+        "coverage": [],
+    }
+}
 
 
 def quote_tool():
@@ -27,9 +37,39 @@ def initial_turns():
 
 
 @pytest.mark.asyncio
-async def test_data_answer_is_visible_before_review_and_review_is_persisted_by_default(make_pipeline):
+async def test_ordinary_data_chat_skips_post_answer_review_by_default(make_pipeline):
+    run = make_pipeline(initial_turns(), tools={"get_stock_price": quote_tool()})
+    events = [event async for event in run.stream]
+    assert len(run.model.inputs) == 2
+    assert not any(event["type"].startswith("review.") for event in events)
+    assert not any(event.get("runtime_type", event["type"]) == "answer.completed" for event in events)
+    final = events[-1]
+    assert final["response"] == ANSWER and final["answer_status"] == "answered"
+    assert final["reviews"] == []
+    assert [block for block in final["blocks"] if block["kind"] == "review"] == []
+
+
+@pytest.mark.asyncio
+async def test_ordinary_chat_processes_pending_instruction_without_review(make_pipeline):
+    async def inject_instruction(turn, chunk):
+        if turn == 1 and chunk == 0:
+            from backend.agent_runtime import service
+            runtime = next(iter(service._ACTIVE.values()))
+            runtime.instruct("补充说明币种", "inst-1")
+
+    run = make_pipeline([*initial_turns(), text_turn("币种为美元。")],
+                        tools={"get_stock_price": quote_tool()}, after_chunk=inject_instruction)
+    events = [event async for event in run.stream]
+    final = events[-1]
+    assert final["response"] == ANSWER + "\n\n币种为美元。"
+    assert not any(event["type"].startswith("review.") for event in events)
+    assert final["reviews"] == []
+
+
+@pytest.mark.asyncio
+async def test_formal_report_answer_is_visible_before_review_and_review_is_persisted(make_pipeline):
     run = make_pipeline([*initial_turns(), tool_turn(("submit", "submit_review", PASS))],
-                        tools={"get_stock_price": quote_tool()})
+                        tools={"get_stock_price": quote_tool()}, output_mode="investment_report")
     events = [event async for event in run.stream]
     kinds = [event.get("runtime_type", event["type"]) for event in events]
     assert kinds.index("content.delta") < kinds.index("answer.completed") < kinds.index("review.started")
@@ -53,10 +93,10 @@ async def test_concept_answer_without_data_has_no_review_call(make_pipeline):
 
 
 @pytest.mark.asyncio
-async def test_chat_findings_only_annotate_and_never_replace_text(make_pipeline):
+async def test_explicit_revision_findings_only_annotate_and_never_replace_text(make_pipeline):
     review = {**PASS, "verdict": "revise", "findings": [FINDING]}
     run = make_pipeline([*initial_turns(), tool_turn(("submit", "submit_review", review))],
-                        tools={"get_stock_price": quote_tool()})
+                        tools={"get_stock_price": quote_tool()}, ui_context=REVISION_CTX)
     events = [event async for event in run.stream]
     assert events[-1]["response"] == ANSWER and len(run.model.inputs) == 3
     assert events[-1]["quality"]["state"] == "warn"
@@ -68,7 +108,7 @@ async def test_unmet_coverage_appends_once_preserving_transcript_and_then_rechec
     missing = {"verdict": "insufficient", "findings": [], "coverage": [{"requirement": "交付计算", "met": False}]}
     run = make_pipeline([*initial_turns(), tool_turn(("submit-1", "submit_review", missing)),
         text_turn("补充交付内容。"), tool_turn(("submit-2", "submit_review", missing))],
-        tools={"get_stock_price": quote_tool()})
+        tools={"get_stock_price": quote_tool()}, output_mode="investment_report")
     events = [event async for event in run.stream]
     final = events[-1]
     assert final["response"] == ANSWER + "\n\n补充交付内容。"
@@ -98,7 +138,9 @@ async def test_followup_token_limit_delivers_original_answer_and_review_as_parti
     review = {"verdict": "revise" if report else "insufficient", "findings": [FINDING] if report else [],
               "coverage": [{"requirement": "尚未交付的计算", "met": False}]}
     run = make_pipeline([*initial_turns(), tool_turn(("submit", "submit_review", review))],
-                        tools={"get_stock_price": quote_tool()}, output_mode="report" if report else "chat")
+                        tools={"get_stock_price": quote_tool()},
+                        output_mode="report" if report else "chat",
+                        ui_context=None if report else REVISION_CTX)
     events = [event async for event in run.stream]
     final = events[-1]
     assert final["type"] == "done" and final["answer_status"] == "partial"
@@ -153,7 +195,7 @@ async def test_main_phase_timeout_keeps_streamed_prefix_in_answer_and_continuati
     run = make_pipeline([tool_turn(("quote", "get_stock_price", {"ticker": "TEST"})),
         text_turn("原文价格为"), tool_turn(("review-1", "submit_review", missing)),
         text_turn("42 美元。"), tool_turn(("review-2", "submit_review", PASS))],
-        tools={"get_stock_price": quote_tool()}, after_chunk=expire_main)
+        tools={"get_stock_price": quote_tool()}, output_mode="investment_report", after_chunk=expire_main)
     events = [event async for event in run.stream]
     assert events[-1]["response"] == "原文价格为42 美元。"
     assert any(message.get("content") == "原文价格为" for message in run.model.inputs[3]["messages"])

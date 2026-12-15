@@ -17,7 +17,6 @@ import { ActionConfirmationCard } from './chat/ActionConfirmationCard';
 import { answerForReview, researchFailureMessage, researchText } from '../store/researchStream';
 import { ReasoningBlock } from './chat/ReasoningBlock';
 import { ResearchReviewBlock } from "./chat/ResearchReview";
-import { createReviewHighlightPlugin } from "./chat/ResearchReview.utils";
 import { buildMessageTimeline } from './chat/messageTimeline';
 import styles from './chat/ChatDesign.module.css';
 import { useCitationNavigation } from '../store/citationNavigation';
@@ -73,11 +72,17 @@ function MessageBlocks({ msg, onRetry, onRevise }: { msg: MessagePayload; onRetr
   const blocks = (msg.blocks ?? []).filter((block) => block.kind !== 'reasoning' || block.reasoning_kind !== 'provider_raw' || showProviderReasoning);
   const reviews = blocks.filter((block) => block.kind === 'review');
   const supersededReviews = new Set(reviews.map((block) => block.review.supersedes_review_id).filter(Boolean));
-  const currentQuotes = reviews.filter((block) => block.review.status === 'completed' && !supersededReviews.has(block.review.review_id))
-    .flatMap((block) => block.review.findings?.map((finding) => finding.quote) ?? []);
   const revisions = blocks.filter((block): block is Extract<ResearchBlock, { kind: 'text' }> => block.kind === 'text' && Boolean(block.revision_of?.length));
   const supersededText = new Set(revisions.flatMap((block) => block.revision_of ?? []));
   const revisionRequest = msg.reviewRevision ?? msg.requestSnapshot?.reviewRevision;
+  // 仅正式深度研报、显式修订及运行中的核查展示折叠核查条；普通对话（含历史记录）保持清爽正文。
+  const showReviewBlocks = Boolean(
+    msg.report
+    || msg.requestSnapshot?.outputMode === 'investment_report'
+    || revisionRequest
+    || revisions.length > 0
+    || reviews.some((block) => block.review.status === 'running'),
+  );
   const textMatches = researchText(blocks) === msg.content;
   const [expanded, setExpanded] = useState(Boolean(msg.isLoading));
   useEffect(() => { setExpanded(Boolean(msg.isLoading)); }, [msg.isLoading]);
@@ -104,13 +109,11 @@ function MessageBlocks({ msg, onRetry, onRevise }: { msg: MessagePayload; onRetr
           </ReactMarkdown>
         </div> : null;
       if (supersededText.has(block.id)) {
-        const reviewIds = new Set(revisions.filter((revision) => revision.revision_of?.includes(block.id)).map((revision) => revision.review_id));
-        const quotes = reviews.filter((review) => reviewIds.has(review.review.review_id)).flatMap((review) => review.review.findings?.map((finding) => finding.quote) ?? []);
         return <details key={block.id} data-block-id={block.id} className={styles.referenceDetails}>
-          <summary>{zh.chat.review.previousAnswer}</summary><MessageBody content={block.content} reviewQuotes={quotes} />
+          <summary>{zh.chat.review.previousAnswer}</summary><MessageBody content={block.content} />
         </details>;
       }
-      return textMatches && !msg.report ? <div key={block.id} data-block-id={block.id}><MessageBody content={block.content} reviewQuotes={currentQuotes} /></div> : null;
+      return textMatches && !msg.report ? <div key={block.id} data-block-id={block.id}><MessageBody content={block.content} /></div> : null;
     }
     if (block.kind === 'artifact') return <ResearchArtifactView key={block.id} artifact={block.artifact} sources={msg.evidence_pool} />;
     if (block.kind === 'action') return <ActionConfirmationCard key={block.id} action={block.action} runId={msg.runId} />;
@@ -127,9 +130,9 @@ function MessageBlocks({ msg, onRetry, onRevise }: { msg: MessagePayload; onRetr
       : group.map(renderItem))}
     {msg.report ? <><ReportView report={msg.report} /><ReportArchiveLink reportId={msg.report.report_id} /></>
       : !textMatches && msg.content && msg.content !== msg.error ? Array.isArray(msg.blocks)
-        ? <MessageBody content={msg.content} reviewQuotes={currentQuotes} />
+        ? <MessageBody content={msg.content} />
         : <LegacyMessageWithChart content={msg.content} isStreaming={Boolean(msg.isLoading)} onRetry={onRetry} /> : null}
-    {reviews.map((block) => {
+    {showReviewBlocks && reviews.map((block) => {
       const superseded = supersededReviews.has(block.review.review_id);
       const review = <ResearchReviewBlock review={block.review} answer={answerForReview(blocks, block.review.review_id, msg.content)}
         onRevise={!superseded && msg.runId ? () => onRevise(block.review.review_id) : undefined} disabled={isChatLoading || Boolean(msg.isLoading)} />;
@@ -260,18 +263,15 @@ export const ChatList: React.FC = () => {
 // ── 正文与历史图表兼容 ──
 
 /** 研究块正文只渲染文字与引用；图表由所属 artifact 块单独交付。 */
-const MessageBody: React.FC<{ content: string; reviewQuotes?: string[] }> = ({ content, reviewQuotes }) =>
-  <div className="fs-prose"><MessageMarkdown content={content} reviewQuotes={reviewQuotes} /></div>;
+const MessageBody: React.FC<{ content: string }> = ({ content }) =>
+  <div className="fs-prose"><MessageMarkdown content={content} /></div>;
 
-const MessageMarkdown: React.FC<{ content: string; tickerCandidates?: string[]; reviewQuotes?: string[] }> = ({ content, tickerCandidates, reviewQuotes }) => {
+const MessageMarkdown: React.FC<{ content: string; tickerCandidates?: string[] }> = ({ content, tickerCandidates }) => {
   const evidence = React.useContext(MessageEvidenceContext);
   const tickers = useMemo(() => tickerCandidates ?? extractTickers(content), [content, tickerCandidates]);
   const tickerLinkPlugin = useMemo(() => createTickerLinkPlugin(tickers), [tickers]);
   const renderedContent = bindResearchCitations(content, evidence.sources);
-  const highlightPlugin = useMemo(() => createReviewHighlightPlugin(renderedContent,
-    (reviewQuotes ?? []).filter((quote) => content.includes(quote)).map((quote) => bindResearchCitations(quote, evidence.sources))),
-  [content, renderedContent, reviewQuotes, evidence.sources]);
-  return <ReactMarkdown remarkPlugins={[remarkGfm, highlightPlugin, tickerLinkPlugin]} components={{
+  return <ReactMarkdown remarkPlugins={[remarkGfm, tickerLinkPlugin]} components={{
     a: ({ href, children }) => {
       const ticker = tickerFromDashboardHref(href);
       return ticker ? <TickerLink ticker={ticker}>{children}</TickerLink> : <SourceLink href={href || ''} label={children} />;

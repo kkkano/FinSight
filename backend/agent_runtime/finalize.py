@@ -14,7 +14,7 @@ from .citations import references
 from .context import dumps
 from .loop import AgentSpec, run
 from .limits import CapacityExceeded
-from .verifier import REVIEW_TIMEOUT_SECONDS, review_answer, should_review
+from .verifier import REVIEW_TIMEOUT_SECONDS, review_answer
 
 logger = logging.getLogger(__name__)
 
@@ -94,10 +94,39 @@ async def _review(runtime, answer, seconds):
 
 
 async def review_delivery(runtime, result, sink):
-    """默认核查数据回答；一次模型追加/报告修订，代码不修改答案内容。"""
-    if not runtime.report_title and not runtime.ui_context.get("review_revision") and not should_review(runtime):
+    """仅正式报告和显式修订运行事后核查；普通对话默认跳过核查，仅消化中途追加要求。"""
+    needs_review = bool(runtime.report_title or runtime.ui_context.get("review_revision"))
+    if not needs_review:
+        pending = runtime.drain("root") if hasattr(runtime, "drain") else []
+        if not pending:
+            runtime.accepting_instructions = False
+            return result
+        task = dumps({
+            "instruction": "只追加交付新增要求，不重复、不改写之前已交付的文字。需要的资料与产物由你调用工具取得。",
+            "existing_answer": runtime.root_content,
+            "additional_user_messages": pending,
+        })
+        try:
+            continuation = await _within_budget(
+                runtime,
+                min(120, runtime.context.remaining_seconds * .65),
+                lambda: run(
+                    runtime,
+                    AgentSpec(agent_id="root", max_turns=4, tools=runtime.registry.available("root", "research_lead")),
+                    task,
+                    transcript=runtime.transcripts.get("root"),
+                ),
+            )
+        except TimeoutError:
+            runtime.accepting_instructions = False
+            return {**result, "stopped": "continuation_deadline"}
+        except CapacityExceeded as exc:
+            if str(exc) != "run_token_budget_exhausted":
+                raise
+            runtime.accepting_instructions = False
+            return {**result, "stopped": "continuation_token_budget"}
         runtime.accepting_instructions = False
-        return result
+        return continuation
     await runtime.emit("answer.completed", {"status": "completed", "review_pending": True})
     review = await _review(runtime, runtime.root_content, min(REVIEW_TIMEOUT_SECONDS, runtime.context.remaining_seconds))
     pending = runtime.drain("root")
