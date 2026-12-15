@@ -1,10 +1,10 @@
 # FinSight 贡献指南
 
-更新：2026-11-13。当前研究实现是 `backend/agent_runtime/`。本文适用于当前源码，实际生产版本和验收状态见[运行手册](docs/11_PRODUCTION_RUNBOOK.md)。
+更新：2026-12-14。当前研究实现是 `backend/agent_runtime/`。本文适用于当前源码，实际生产版本和验收状态见[运行手册](docs/11_PRODUCTION_RUNBOOK.md)。
 
 ## 环境与启动
 
-使用 Python 3.11+、Node.js 20.19+ 或 22.12+、npm，以及 PostgreSQL 16/pgvector。Node 范围取自当前锁定的 Vite 包；前端以 `frontend/package-lock.json` 和 `npm ci` 为准。
+使用 Python 3.11+、Node.js 26（CI 与镜像构建使用 26，本地已验证 24.14.1）、npm，以及 PostgreSQL 16/pgvector。Node 版本同时满足当前 Vite、Vitest 与 Supabase SDK 的要求；前端以 `frontend/package-lock.json` 和 `npm ci` 为准。
 
 ```bash
 python -m venv .venv
@@ -32,7 +32,8 @@ Alembic 使用根目录 `alembic.ini` 与 `migrations/`。应用启动验证 sch
 |---|---|
 | `backend/api/` | 认证、参数、owner、额度、受理与 SSE 订阅 |
 | `agent_runtime/loop.py` | 主研究员与专业角色共用原生模型流和工具事务 |
-| `registry.py`、`envelope.py`、`adapters/` | 实际 schema、角色权限、统一结果与资料登记 |
+| `tool_spec.py`、`financial_tools.py`、`registry.py` | 参数合同、金融装配与执行权限，供应商通过 `set_provider` 替换 |
+| `envelope.py`、`adapters/`、`skills.py` | 统一结果、数据源与运行期技能快照 |
 | `verifier.py`、`finalize.py` | 只读核查、交付覆盖、有界追加及保留旧版本的修订 |
 | `data.py`、`citations.py`、`compactor.py` | 原始资料、整数引用、回读和上下文压缩 |
 | `backend/analysis_worker/` | 独立 Docker 作业和 finsight 计算库 |

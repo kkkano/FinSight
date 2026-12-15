@@ -4,11 +4,11 @@
 
 FinSight 用真实行情、财报、新闻和可回读来源支持提问、追问、股票比较、研究报告和预测复盘。主工作区为 Today、Dashboard、Chat、History，公开战绩和只读分享保持独立。组合管理、筛选、回测与自动交易不属于当前产品。
 
-更新：2026-12-13。本文与当前源码一致；研究模型默认配置为 APIKL `gpt-6.1-terra`，已完成研究交付原子化重构（单事务 4 表原子交付、`expire_lease` 终态租约防失活、核查预算预留 `review_reserve`、分类型 TTL 追问资料自动恢复、SQL 轻投影会话摘要）与全站终端级 UI/UX 打磨并发布上线（`delivery-refactor-20261213-9013762cf9`），完整发布身份与线上验收结果以[生产运行手册](docs/11_PRODUCTION_RUNBOOK.md)为准。
+更新：2026-12-14。当前源码将工具参数协议、金融工具装配、数据源替换和运行期技能快照分别封装；图表解析与 15 种构建器拆为专用模块。研究循环、交付追加和 SSE 重连共用明确的状态与退出合同。前端构建和质量工具升级，冻结预测依赖按 manifest 保持一致。实际发布身份与线上验收以[生产运行手册](docs/11_PRODUCTION_RUNBOOK.md)为准。
 
 ## 开发与部署入口
 
-Python 3.11+、Node.js 20.19+ 或 22.12+；先创建并激活项目虚拟环境，使用当前 npm 锁文件。数据库、认证及模型配置的准备步骤见[贡献指南](CONTRIBUTING.md)，真实配置放入被忽略的环境文件。
+Python 3.11+、Node.js 26（CI 与镜像构建使用 26，本地已验证 24.14.1）；先创建并激活项目虚拟环境，使用当前 npm 锁文件。数据库、认证及模型配置的准备步骤见[贡献指南](CONTRIBUTING.md)，真实配置放入被忽略的环境文件。
 
 ```bash
 python -m pip install -r requirements.txt
@@ -39,10 +39,10 @@ npm run dev --prefix frontend
 | 范围 | 当前实现 |
 |---|---|
 | 自主研究 | 唯一原生工具调用循环；主研究员与专业角色共用模型协议、资料和预算，工具能力不支持时明确拒绝 |
-| 工具与技能 | `ToolResult` 统一信封；Markdown 技能目录供用户选择及模型 `load_skill`，技能不增加权限 |
+| 工具与技能 | `ToolResult` 统一信封；数据源 `set_provider` 与 Markdown 技能在新研究中生效，运行中的研究固定版本 |
 | 资料与来源 | 原始记录按 owner/session/run 隔离，来源采用整数编号；`read_data` 分页回读，`run_python` 在隔离计算服务重算 |
 | 图表与表格 | `render_chart`、`render_table` 从真实句柄生成产物；数值直接来自保存的数据，不依赖模型重抄 |
-| 只读核查 | 数据回答默认核查，报告必须核查；核查员只提交 findings/coverage，最多 4 轮、90 秒，不改已显示正文 |
+| 只读核查 | 普通聊天直接交付；正式报告和用户显式修订必须核查；核查员只提交 findings/coverage，最多 4 轮、90 秒，不改已显示正文 |
 | 修订与补交 | 聊天问题标注后由用户点“按核查意见修订”；缺少交付事项可自动追加一次，报告可在发布前修订一次并保留旧版本 |
 | 过程与交付 | 正文、工具、产物和核查按真实事件展示；正文完成先可读，核查与持久化结束后交付唯一终态 |
 | 预测战绩 | 用户 Prediction/Outcome 与固定 US20 公开账本分别采样、存储和评分；冻结预测协议不随研究重构改变 |
@@ -62,7 +62,9 @@ flowchart LR
     TOOLS -. 可选 compute .-> JOB[隔离 Python 与 finsight 计算库]
     TOOLS --> RAG[按作用域检索知识]
     LOOP --> ANSWER[已流出的正文]
-    ANSWER --> REVIEW[只读核查 / 独占预算池]
+    ANSWER --> MODE{正式报告或显式修订}
+    MODE -->|是| REVIEW[只读核查]
+    MODE -->|普通聊天| FOLLOW
     REVIEW --> NOTE[结构化标注与交付覆盖]
     NOTE --> FOLLOW[有界追加或保留版本的修订]
     FOLLOW --> ATOMIC[单事务 4 表原子交付 + expire_lease]

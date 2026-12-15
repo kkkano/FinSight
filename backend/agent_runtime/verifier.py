@@ -49,14 +49,8 @@ class Review(BaseModel):
 
 
 def should_review(runtime: AgentRuntime) -> bool:
-    """仅根据本轮实际数据工具调用判断；报告由交付入口强制核查。"""
-    for attempt in runtime.registry.attempts:
-        name = attempt["name"]
-        tool = runtime.base_tools.get(name)
-        if (attempt.get("data_refs") or name in {"read_data", "run_python", "search_memory"}
-                or tool is not None and tool.financial):
-            return True
-    return False
+    """仅正式报告与显式修订进入事后核查。"""
+    return bool(runtime.report_title or runtime.ui_context.get("review_revision"))
 
 
 async def review_answer(runtime: AgentRuntime, answer: str, model=None, max_seconds: float = REVIEW_TIMEOUT_SECONDS) -> dict:

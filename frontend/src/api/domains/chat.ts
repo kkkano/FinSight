@@ -1,10 +1,22 @@
-import { api } from '../http';
 import { buildApiUrl } from '../../config/runtime';
-import { buildAuthHeaders, ensureStreamResponseOk } from '../http';
-import { parseSSEStream, withStreamGuards } from '../sse';
+import { api, buildAuthHeaders, ensureStreamResponseOk } from '../http';
+import { parseSSEStream, StreamReadError, withStreamGuards } from '../sse';
 import type { StreamOpts } from '../sse';
 import type * as Contracts from '../contracts';
 import type { ResearchSkill } from '../../types/runtime';
+
+function waitForReconnect(delayMs: number, signal?: AbortSignal): Promise<void> {
+  if (delayMs <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delayMs);
+    signal?.addEventListener('abort', finish, { once: true });
+  });
+}
 
 export const chatApi = {
   async getResearchSkills(signal?: AbortSignal): Promise<ResearchSkill[]> {
@@ -115,80 +127,54 @@ async deleteConversation(sessionId: string): Promise<{
     const reconnectDelays = opts.reconnectDelaysMs ?? [1000, 4000];
     let runId = response.headers.get('X-Run-Id');
     let lastSeq = 0;
-    let attempt = 0;
 
-    opts.signal?.addEventListener('abort', () => {
-      if (opts.shouldCancelRunOnAbort?.() === false) return;
-      const activeRunId = runId;
-      if (!activeRunId) return;
-      void buildAuthHeaders().then((headers) => fetch(
-        buildApiUrl(`/api/execute/runs/${encodeURIComponent(activeRunId)}/cancel`),
-        { method: 'POST', headers },
-      )).catch(() => undefined);
-    }, { once: true });
-
-    const waitForReconnect = async (delayMs: number): Promise<void> => {
-      if (delayMs <= 0) return;
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(resolve, delayMs);
-        const abort = () => {
-          clearTimeout(timer);
-          reject(new DOMException('Aborted', 'AbortError'));
-        };
-        if (opts.signal?.aborted) abort();
-        else opts.signal?.addEventListener('abort', abort, { once: true });
-      });
+    const cancelRun = () => {
+      if (!runId || guarded.terminalState() || opts.shouldCancelRunOnAbort?.() === false) return;
+      const url = buildApiUrl(`/api/execute/runs/${encodeURIComponent(runId)}/cancel`);
+      void buildAuthHeaders().then((headers) => fetch(url, { method: 'POST', headers })).catch(() => undefined);
+    };
+    const rememberCursor = (data: Record<string, unknown>) => {
+      if (typeof data.run_id === 'string' && data.run_id) runId = data.run_id;
+      if (typeof data.seq === 'number' && Number.isFinite(data.seq)) lastSeq = Math.max(lastSeq, data.seq);
     };
 
-    while (!opts.signal?.aborted && !guarded.terminalState()) {
-      try {
-        await parseSSEStream(response, guarded, {
-          ...opts,
-          disconnectMode: 'throw',
-          onEnvelope: (data) => {
-            if (typeof data.run_id === 'string' && data.run_id) runId = data.run_id;
-            if (typeof data.seq === 'number' && Number.isFinite(data.seq)) {
-              lastSeq = Math.max(lastSeq, data.seq);
-            }
-          },
-        });
-        if (guarded.terminalState() || opts.signal?.aborted) break;
-        throw new Error('stream ended before done');
-      } catch {
-        if (opts.signal?.aborted || guarded.terminalState()) break;
-        if (!runId || attempt >= reconnectDelays.length) {
-          opts.onConnectionState?.('lost', attempt);
-          guarded.finish('连接中断，内容可能不完整，请重试');
-          break;
-        }
-
-        attempt += 1;
-        opts.onConnectionState?.('reconnecting', attempt);
-        try {
-          await waitForReconnect(reconnectDelays[attempt - 1]);
-          response = await fetch(
-            buildApiUrl(`/api/execute/runs/${encodeURIComponent(runId)}/events?after_seq=${lastSeq}`),
-            {
-              method: 'GET',
-              headers: await buildAuthHeaders(),
-              signal: opts.signal,
-            },
-          );
-          await ensureStreamResponseOk(response);
-          opts.onConnectionState?.('connected', attempt);
-        } catch (resumeError) {
-          if (opts.signal?.aborted) break;
-          if (attempt >= reconnectDelays.length) {
-            opts.onConnectionState?.('lost', attempt);
-            guarded.finish(
-              response.status === 410
-                ? '连接已过期，内容可能不完整，请重试'
-                : `连接中断，内容可能不完整，请重试：${String(resumeError)}`,
-            );
-            break;
+    opts.signal?.addEventListener('abort', cancelRun, { once: true });
+    try {
+      if (opts.signal?.aborted) return cancelRun();
+      let attempt = 0;
+      for (const delay of [0, ...reconnectDelays]) {
+        if (attempt > 0 && runId) {
+          opts.onConnectionState?.('reconnecting', attempt);
+          await waitForReconnect(delay, opts.signal);
+          if (opts.signal?.aborted) return;
+          try {
+            response = await fetch(buildApiUrl(`/api/execute/runs/${encodeURIComponent(runId)}/events?after_seq=${lastSeq}`), {
+              method: 'GET', headers: await buildAuthHeaders(), signal: opts.signal,
+            });
+            await ensureStreamResponseOk(response);
+          } catch {
+            if (opts.signal?.aborted) return;
+            if (attempt === reconnectDelays.length) break;
+            attempt += 1;
+            continue;
           }
+          opts.onConnectionState?.('connected', attempt);
         }
+        try {
+          await parseSSEStream(response, guarded, { ...opts, disconnectMode: 'throw', onEnvelope: rememberCursor });
+        } catch (error) {
+          if (!(error instanceof StreamReadError)) throw error;
+        }
+        if (opts.signal?.aborted || guarded.terminalState()) return;
+        if (!runId || attempt === reconnectDelays.length) break;
+        attempt += 1;
       }
+      opts.onConnectionState?.('lost', attempt);
+      guarded.finish(response.status === 410
+        ? '连接已过期，内容可能不完整，请重试'
+        : '连接中断，内容可能不完整，请重试');
+    } finally {
+      opts.signal?.removeEventListener('abort', cancelRun);
     }
   },
 

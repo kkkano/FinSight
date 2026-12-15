@@ -35,7 +35,7 @@ test.describe('命令面板', () => {
 
     const dialog = page.locator('div[role="dialog"][aria-label="命令面板"]');
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator('input[aria-label="搜索命令"]')).toBeFocused();
+    await expect(dialog.locator('input[aria-label="搜索标的或命令"]')).toBeFocused();
 
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
@@ -47,7 +47,7 @@ test.describe('命令面板', () => {
     await page.keyboard.press('Control+k');
 
     const dialog = page.locator('div[role="dialog"][aria-label="命令面板"]');
-    const input = dialog.locator('input[aria-label="搜索命令"]');
+    const input = dialog.locator('input[aria-label="搜索标的或命令"]');
     await input.fill('明暗主题');
 
     const options = dialog.locator('button[role="option"]');

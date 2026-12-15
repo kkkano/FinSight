@@ -1,6 +1,6 @@
 # 研究执行事件合同
 
-文档校准：2026-12-13。本文描述当前源码的原生研究事件、核查、单事务原子交付与回放合同；旧事件只保留历史展示兼容。模型质量与实际发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准：2026-12-14。本文描述当前源码的原生研究事件、核查、单事务原子交付与回放合同；旧事件只保留历史展示兼容。模型质量与实际发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 身份、顺序与终态
 
@@ -19,11 +19,13 @@ sequenceDiagram
     API->>DB: 保存问题和运行占位
     API->>RT: 使用当前用户模型启动
     RT-->>UI: content.delta / tool / artifact
-    RT-->>UI: answer.completed
-    RT->>RV: 原问题、原答案与精简制品元数据
-    RV-->>UI: review.started
-    RV-->>UI: review.finished
-    Note over RT,RV: 必要时一次追加或保留版本的报告修订，再核查
+    opt 正式报告或显式修订
+        RT-->>UI: answer.completed
+        RT->>RV: 原问题、原答案与精简制品元数据
+        RV-->>UI: review.started
+        RV-->>UI: review.finished
+        Note over RT,RV: 必要时一次追加或保留版本的报告修订，再核查
+    end
     RT->>DB: 单事务原子写 runs / messages / reports / citations
     alt 提交成功
         DB-->>API: persistence_status=saved + report_index 回执
@@ -216,3 +218,9 @@ stateDiagram-v2
 后端生产者为 `events.py/loop.py/registry.py/verifier.py/finalize.py/service.py`，持久接线为执行 Router 和 research_run_store。前端消费为 `researchStream.ts/useChatStream.ts/ChatList.tsx/ResearchReview.tsx`。类型、事件回放、重复核查、保留原文、按钮真实请求和云恢复需同步验证。
 
 旧图的 pipeline_stage/plan_ready 等仅供历史消息兼容，历史契约见[LangGraph 历史定位](archive/2026-11-13_documentation_refresh/LANGGRAPH_FLOW.md)。当前核查检出率/误报率、真实浏览器和 48 项最终验收仍需独立证据，不以 protocol fixture 或构建成功代替。
+
+## 缓存淘汰与读取失败
+
+内存回放发现首条事件序号大于请求游标加一时，视为前缀已经淘汰。有权威存储时读取 checkpoint 或最终结果并发送 `snapshot.reset`；没有持久化记录时返回 `replay_gap`，提示重新生成以取得完整回答。终态只进入回放缓冲区一次。
+
+客户端每次重连都用最后收到的序号请求新响应。响应体只消费一次。读取失败和读取超时归入 `StreamReadError` 并允许重连，业务回调异常保留原错误交给调用方。禁用读超时时仍响应主动取消，最后一帧没有换行时也能交付终态。

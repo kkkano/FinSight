@@ -4,7 +4,6 @@ import {
   Check,
   Code2,
   FileText,
-  Github,
   Mail,
   Moon,
   Search,
@@ -471,7 +470,6 @@ export function WelcomePage() {
                       onClick={() => void signInWithGithub()}
                       disabled={githubPending}
                     >
-                      <Github size={18} />
                       {githubPending ? '正在前往 GitHub…' : '使用 GitHub 登录'}
                     </button>
                     {providers.email && <div className="email-divider">或用邮箱</div>}

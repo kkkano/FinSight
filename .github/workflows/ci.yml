@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "26"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install frontend dependencies
@@ -135,7 +135,7 @@ jobs:
               connection.execute("CREATE DATABASE finsight_test_platform")
           PY
           python -m alembic upgrade head
-          pytest -q backend/tests/test_rag_postgres_isolation.py backend/tests/test_research_run_postgres.py backend/tests/test_prediction_service_postgres.py backend/tests/test_report_directory_postgres.py
+          pytest -q backend/tests/test_rag_postgres_isolation.py backend/tests/test_research_run_postgres.py backend/tests/test_prediction_service_postgres.py backend/tests/test_report_directory_postgres.py backend/tests/test_runtime_checkpoint_postgres.py
       # 重型推理依赖只装在显式语义检索 gate，不进入 API/常规测试环境。
       - name: Verify retrieval dependency versions
         run: |
@@ -206,7 +206,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "26"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install frontend dependencies
@@ -224,7 +224,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "26"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install frontend dependencies
@@ -256,7 +256,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "26"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install frontend dependencies

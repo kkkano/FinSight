@@ -1,7 +1,10 @@
 """注册工具的唯一信封入口；保留完整数据并显式表示失败。"""
 from __future__ import annotations
 
+from collections.abc import Callable
 from functools import partial
+from inspect import iscoroutinefunction
+from threading import Lock
 
 from .catalog import TOOL_KINDS
 from .normalize import adapt_result, error_result
@@ -10,28 +13,68 @@ from .normalize import adapt_result, error_result
 ADAPTERS = {name: partial(adapt_result, name) for name in TOOL_KINDS}
 
 
-def invoke_adapter(name, arguments, fallback):
-    """报价直接消费结构化网关，其余工具使用原调用并转换协议。"""
-    if name not in ADAPTERS:
+def _quote(arguments):
+    from backend.services.market_data_gateway import get_market_data_gateway
+    return get_market_data_gateway().get_quote(arguments["ticker"])
+
+
+def _performance(arguments):
+    from backend.tools.price import get_performance_comparison_data
+    return get_performance_comparison_data(arguments["tickers"])
+
+
+def _profile(arguments):
+    from .sources import company_profile
+    return company_profile(arguments)
+
+
+def _search(arguments):
+    from .sources import web_search
+    return web_search(arguments)
+
+
+_DEFAULT_PROVIDERS = {
+    "get_stock_price": _quote, "get_quote": _quote,
+    "get_performance_comparison": _performance,
+    "get_company_info": _profile, "get_company_profile": _profile,
+    "search": _search, "web_search": _search,
+}
+_overrides: dict[str, Callable] = {}
+_lock = Lock()
+
+
+def set_provider(name: str, provider: Callable | None) -> None:
+    """替换已注册工具的同步数据源。传入 None 恢复默认，下一次研究生效。"""
+    from ..financial_tools import provider_names
+    if name not in provider_names():
         raise ValueError("tool_adapter_not_registered")
-    try:
-        if name in {"get_stock_price", "get_quote"}:
-            from backend.services.market_data_gateway import get_market_data_gateway
-            raw = get_market_data_gateway().get_quote(arguments["ticker"])
-        elif name == "get_performance_comparison":
-            from backend.tools.price import get_performance_comparison_data
-            raw = get_performance_comparison_data(arguments["tickers"])
-        elif name in {"get_company_info", "get_company_profile"}:
-            from .sources import company_profile
-            raw = company_profile(arguments)
-        elif name in {"search", "web_search"}:
-            from .sources import web_search
-            raw = web_search(arguments)
+    if provider is not None and (not callable(provider) or iscoroutinefunction(provider)
+                                 or iscoroutinefunction(provider.__call__)):
+        raise TypeError("synchronous_provider_required")
+    with _lock:
+        if provider is None:
+            _overrides.pop(name, None)
         else:
-            raw = fallback(arguments)
-        return adapt_result(name, raw, arguments)
+            _overrides[name] = provider
+
+
+def provider_snapshot() -> dict[str, Callable]:
+    with _lock:
+        return {**_DEFAULT_PROVIDERS, **_overrides}
+
+
+def invoke_adapter(name, arguments, fallback, *, providers=None):
+    """数据源只返回原始数据，所有结果统一进入适配器。"""
+    adapter = ADAPTERS.get(name)
+    if adapter is None:
+        raise ValueError("tool_adapter_not_registered")
+    if providers is None:
+        providers = provider_snapshot()
+    provider = providers.get(name, fallback)
+    try:
+        return adapter(provider(arguments), arguments)
     except Exception as exc:
-        return adapt_result(name, exc, arguments)
+        return adapter(exc, arguments)
 
 
-__all__ = ["ADAPTERS", "TOOL_KINDS", "adapt_result", "error_result", "invoke_adapter"]
+__all__ = ["ADAPTERS", "TOOL_KINDS", "adapt_result", "error_result", "invoke_adapter", "set_provider", "provider_snapshot"]

@@ -288,6 +288,9 @@ def test_public_run_omits_internal_identity_and_request_fields():
 
 
 class FixtureRuntime:
+    def drain(self, agent_id):
+        return []
+
     """模型/工具替身，交付仍经过真实服务、事件和持久化适配。"""
 
     def __init__(self, *, context, session_id, query, model, emit, **_kwargs):

@@ -1,6 +1,6 @@
 # FinSight 当前架构
 
-文档校准：2026-12-13。本文描述当前源码的唯一原生研究架构（含 2026-12-13 研究交付原子化、预算防饿死、追问自动恢复、只读性能优化及全站终端级交互打磨）。完整质量对照、候选及实际部署状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。文档更新日期不代表上线日期。
+文档校准：2026-12-14。本文描述当前源码的唯一原生研究架构（含 2026-12-13 研究交付原子化、预算防饿死、追问自动恢复、只读性能优化及全站终端级交互打磨）。完整质量对照、候选及实际部署状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。文档更新日期不代表上线日期。
 
 ## 1. 产品与入口
 
@@ -22,7 +22,9 @@ flowchart LR
     REG --> ART[句柄图表和数据表]
     REG --> SNAP[RunData 串行脏盘快照 / 分类型 TTL]
     REG -. compute profile .-> PY[隔离 Python 与 finsight]
-    LOOP -->|预留 review_reserve 预算| REVIEW[只读核查 / 剥离大数组]
+    LOOP --> MODE{正式报告或显式修订}
+    MODE -->|是| REVIEW[只读核查 / 剥离大数组]
+    MODE -->|普通聊天| DELIVERY
     REVIEW --> DELIVERY[结构质量与有界追加或版本修订]
     DELIVERY --> TX[单事务原子提交 4 表<br/>runs / messages / reports / citations]
     TX -->|成功| CTX[update_session_context 异常隔离]
@@ -71,7 +73,10 @@ sequenceDiagram
     API->>RT: 原问题 上下文 图片 技能 预算
     Note over API,RT: 后台心跳监测租约失效即立即 run_context.cancel()
     RT-->>UI: 原文增量 工具状态 数据产物
-    RT->>RT: 预留预算执行只读核查及有界收尾
+    opt 正式报告或显式修订
+        RT->>RT: 只读核查与有界修订
+    end
+    RT->>RT: 处理已受理的追加要求并关闭入口
     RT->>STORE: 单事务原子写 runs / messages / reports / citations
     alt 提交成功
         STORE-->>API: persistence_status=saved + report_index 回执
@@ -103,7 +108,7 @@ ticker、Dashboard 上下文和 history 是研究输入，不能覆盖资源归�
 | 模型传输 | `model.py`：原生正文流、工具片段和 usage；能力探针与真实运行分别记录 |
 | 模型选择 | `config.py/model_options.py`：请求选择、研究专属配置、系统默认；公开 metadata 不含凭据 |
 | 研究方法 | `skills.py` 与 Markdown 技能：方法可读取，schema、权限与预算由代码控制 |
-| 工具执行 | `registry.py`：模型参数进入实际 schema；结构错误返回工具错误，不猜自然语言意图 |
+| 工具执行 | `tool_spec.py` 定义参数合同；`financial_tools.py` 装配真实数据源；`registry.py` 执行权限、并发和资料登记 |
 | 数值与出处 | `data.py/analysis.py`：原始句柄、衍生关系、真实图表与表格 |
 | 运行资源 | `limits.py`、RunContext：活动 run、供应商账号配额和整轮预算；换角色不重置额度 |
 | 交付 | `events.py/finalize.py`：正文、核查、版本、质量及保存状态各自独立 |
@@ -112,7 +117,7 @@ ticker、Dashboard 上下文和 history 是研究输入，不能覆盖资源归�
 
 `verifier.py` 在同一循环上创建只读核查运行：输入原问题、原答案、实际数据索引/来源/产物，只允许 read_data、run_python、submit_review，最多 4 轮和 90 秒。默认父模型，显式换模型仍共享 owner、数据、预算、取消与用量。Review/Finding/Coverage 禁止额外字段，quote 必须逐字存在；坏提交/超时返回 unavailable，核查推理不公开。
 
-`finalize.py` 对数据回答默认核查、对报告必核查；root 循环在工具轮次计算剩余预算时预留 `review_reserve = min(12000, max(4000, int(max * 0.12)))`，并对 `CapacityExceeded("run_token_budget_exhausted")` 与 `TimeoutError` 对称收尾，保留已流式生成的正文。`verifier.py` 传给核查员的 `artifacts` 剥离原始大 `data` 数组（仅保留元数据与引用句柄），并显式区分 `review_budget_exhausted` 与 `review_context_exceeded`。
+`finalize.py` 通过 `should_review` 统一判定正式报告和显式修订的事后核查；root 循环在工具轮次计算剩余预算时预留 `review_reserve = min(12000, max(4000, int(max * 0.12)))`，并对 `CapacityExceeded("run_token_budget_exhausted")` 与 `TimeoutError` 对称收尾，保留已流式生成的正文。`verifier.py` 传给核查员的 `artifacts` 剥离原始大 `data` 数组（仅保留元数据与引用句柄），并显式区分 `review_budget_exhausted` 与 `review_context_exceeded`。
 
 质量来自引用解析、工具错误、核查及循环是否完整结束。报告需同时满足非空正文、零未知引用、至少 1 条有效引用、核查 `completed + pass`、零 findings、非空 `coverage` 且全部 `met=true`、`stopped=completed` 才可发布；`report_id` 采用跨租户安全的确定性 `rpt_<sha256(owner:run_id)[:24]>`。发布时在 `_finish_locked` 同一 PostgreSQL 事务内原子写入 `research_runs`、`conversation_messages`、`reports` 与 `report_citations`，回滚后立即调用 `expire_lease` 收敛租约，避免 90 秒假 `running`。会话删除同样在单事务内先锁线程、再清报告及引用、最后删线程，彻底消除孤儿报告竞态。完整字段见[事件合同](execution-event-contract.md)。
 

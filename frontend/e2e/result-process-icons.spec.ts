@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { E2E_SESSION_ID, E2E_USER_ID, installAuthenticatedSession } from './helpers/auth';
 import type { ResearchArtifact } from '../src/types/runtime';
 
-const output = fileURLToPath(new URL('../../docs/reports/2026-11-13_ci_e2e/', import.meta.url));
+const output = fileURLToPath(new URL('../test-results/design-alignment/', import.meta.url));
 mkdirSync(output, { recursive: true });
 const progress = '先看价格，再计算这段时间的变化。';
 const finalLead = '这是界面验收示例的最终回答。';

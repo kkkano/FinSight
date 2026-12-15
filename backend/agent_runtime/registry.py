@@ -3,227 +3,52 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
-from dataclasses import dataclass, replace
 import hashlib
 import inspect
 import json
-import math
 import re
 import time
 import uuid
-from typing import Callable
+
+from backend.services.run_context import RunCancelledError, RunDeadlineExceeded
 
 from .actions import ActionStore
-from .adapters import ADAPTERS, adapt_result, invoke_adapter
+from .adapters import adapt_result
 from .adapters.catalog import TOOL_KINDS
 from .analysis import render_chart, run_analysis_code
 from .context import dumps, tokens
 from .data import DatasetRowsError, _parent_refs
 from .diagnostics import error_info, safe_preview
 from .envelope import ToolError, ToolResult, to_model, to_ui
+from .financial_tools import financial_tools as financial_tools, history_with_returns as history_with_returns
 from .profiles import AGENT_PROFILES
-from .skills import skill_catalog, skill_guidance, validate_skill_ids
+from .tool_spec import ToolSpec, parse_arguments, schema
+from .skills import SkillCatalog
 
 
-@dataclass
-class ToolSpec:
-    name: str
-    description: str
-    parameters: dict
-    invoke: Callable
-    financial: bool = False
-    enveloped: bool = False
-
-    def openai(self) -> dict:
-        return {"type": "function", "function": {"name": self.name, "description": self.description[:1500],
-                                                "parameters": self.parameters}}
-
-    def validate(self, args: dict) -> dict:
-        if not isinstance(args, dict):
-            raise ValueError("tool_arguments_must_be_object")
-        required = self.parameters.get("required", [])
-        properties = self.parameters.get("properties", {})
-        if any(key not in args for key in required) or any(key not in properties for key in args):
-            raise ValueError("invalid_tool_arguments")
-        if len(dumps(args)) > 24000:
-            raise ValueError("tool_arguments_too_large")
-        return args
-
-
-def schema(properties: dict, required: list[str]) -> dict:
-    return {"type": "object", "properties": properties, "required": required, "additionalProperties": False}
-
-
-def history_with_returns(output):
-    """给相邻真实收盘观测附明确百分比，避免把模型手算当作行情证据。"""
-    if not isinstance(output, dict):
-        return output
-    result = dict(output)
-    for key in ("data", "kline_data", "rows", "bars"):
-        points = output.get(key)
-        if not isinstance(points, list) or not all(isinstance(row, dict) for row in points):
-            continue
-        rows, previous = [], None
-        for point in points:
-            close = point.get("close")
-            valid = type(close) in {int, float} and math.isfinite(close)
-            change = (close / previous - 1) * 100 if valid and previous is not None and previous > 0 else None
-            rows.append({**point, "period_return_pct": change})
-            previous = close if valid else None
-        result[key] = rows
-    result["derived_fields"] = {"period_return_pct": {"formula": "(close/previous_returned_close-1)*100", "unit": "percent",
-        "basis": "相邻返回观测；首行或前收盘缺失时为空，不跨缺失值补算。"}}
-    return result
-
-
-def financial_tools() -> dict[str, ToolSpec]:
-    from backend.langchain_tools import FINANCIAL_TOOLS
-    from langchain_core.utils.function_calling import convert_to_openai_tool
-    tools = {}
-    for tool in FINANCIAL_TOOLS:
-        # 只读能力显式分类；原固定计算由运行时数据接口调用，不把外部资源路径传入。
-        if not tool.name.startswith(("get_", "search", "fetch_", "analyze_", "score_")):
-            continue
-        entry = convert_to_openai_tool(tool)["function"]
-        def invoke(args, _tool=tool):
-            result = _tool.invoke(args)
-            if isinstance(result, str) and result.lstrip().startswith(("{", "[")):
-                try:
-                    return json.loads(result)
-                except ValueError:
-                    pass
-            return result
-        tools[tool.name] = ToolSpec(tool.name, entry.get("description", tool.name),
-                                    entry.get("parameters", schema({}, [])), invoke, financial=True)
-    def historical(args):
-        from backend.tools.price import get_stock_historical_data
-        period, interval = args.get("period", "1y"), args.get("interval", "1d")
-        if period not in {"1mo", "3mo", "6mo", "ytd", "1y", "2y", "5y", "10y", "max"} or interval not in {"1d", "1wk", "1mo"}:
-            raise ValueError("unsupported_history_window")
-        if period == "ytd" and interval != "1d":
-            raise ValueError("ytd_requires_daily_baseline")
-        output = get_stock_historical_data(args["ticker"], period="1y" if period == "ytd" else period, interval=interval)
-        from backend.services.market_history_view import clip_history_period
-        output = clip_history_period(output, "1y" if period == "ytd" else period)
-        if period == "ytd" and isinstance(output, dict) and not output.get("error_code"):
-            from datetime import datetime
-            from zoneinfo import ZoneInfo
-            start = str(datetime.now(ZoneInfo("America/New_York")).year) + "-01-01"
-            points = output.get("kline_data") or output.get("data") or []
-            date_key = lambda row: str(row.get("time") or row.get("date") or "")[:10]
-            prior = [row for row in points if date_key(row) < start]
-            current = [row for row in points if date_key(row) >= start]
-            selected = prior[-1:] + current
-            if not current or not prior:
-                return {"status": "unavailable", "error": "ytd_baseline_unavailable", "summary": "缺少年初前最后一个交易日收盘价，无法准确计算年初至今涨跌幅。"}
-            output = {**output, "period": "ytd", "data": selected, "kline_data": selected,
-                      "baseline_date": date_key(prior[-1]), "baseline_method": "previous_year_last_available_close"}
-        return history_with_returns(output)
-    tools["get_stock_historical_data"] = ToolSpec("get_stock_historical_data", "读取统一行情网关的真实历史OHLC，支持max历史和日/周/月周期；原始来源/时间/缺失必须保留。",
-        schema({"ticker": {"type": "string"}, "period": {"type": "string", "enum": ["1mo", "3mo", "6mo", "ytd", "1y", "2y", "5y", "10y", "max"]},
-                "interval": {"type": "string", "enum": ["1d", "1wk", "1mo"]}}, ["ticker"]), historical, financial=True)
-    from backend.tools.extended_market import get_us_extended_hours, get_finra_otc_activity
-    tools["get_us_extended_hours"] = ToolSpec("get_us_extended_hours",
-        "读取美股04:00–20:00纽约时间盘前/常规/盘后OHLCV，非24小时；延迟未知，不保证实时，volume不是资金净流入。rows可直接render_chart。",
-        schema({"ticker": {"type": "string"}, "period": {"type": "string", "enum": ["1d", "5d", "1mo"]},
-                "interval": {"type": "string", "enum": ["1m", "5m", "15m", "30m"]},
-                "session": {"type": "string", "enum": ["all", "pre_market", "regular", "after_hours"]}}, ["ticker"]),
-        lambda args: get_us_extended_hours(**args), financial=True)
-    tools["get_finra_otc_activity"] = ToolSpec("get_finra_otc_activity",
-        "读取FINRA公布的美股ATS/非ATS场外周成交股数与笔数，官方延迟2或4周；并非暗盘即时报价或资金净流入。rows的ats_share_volume/non_ats_share_volume可直接画周柱状图。",
-        schema({"ticker": {"type": "string"}, "weeks": {"type": "integer", "minimum": 1, "maximum": 26}}, ["ticker"]),
-        lambda args: get_finra_otc_activity(**args), financial=True)
-    missing = set(tools) - ADAPTERS.keys()
-    if missing:
-        raise ValueError("tool_adapter_not_registered:" + ",".join(sorted(missing)))
-    def wrap(spec):
-        def invoke(args):
-            result = invoke_adapter(spec.name, args, spec.invoke)
-            # 金融空值必须是标准JSON中的null，不把NumPy/NaN伪装为数值。
-            return json.loads(dumps(result.model_dump(mode="python")), parse_constant=lambda _: None)
-        return replace(spec, invoke=invoke, enveloped=True)
-    return {name: wrap(spec) for name, spec in tools.items()}
-
-
-
-def _validate(value, contract, root=None):
-    """只验证有限的 JSON Schema 协议，不推断任何文本意图。"""
-    root = contract if root is None else root
-    if "$ref" in contract:
-        target = root
-        if not contract["$ref"].startswith("#/"):
-            raise ValueError("invalid_tool_schema")
-        for part in contract["$ref"][2:].split("/"):
-            target = target[part.replace("~1", "/").replace("~0", "~")]
-        _validate(value, target, root)
-    for alternatives in (contract.get("anyOf"), contract.get("oneOf")):
-        if alternatives:
-            matches = 0
-            for branch in alternatives:
-                try:
-                    _validate(value, branch, root)
-                    matches += 1
-                except ValueError:
-                    pass
-            if matches == 0 or (alternatives is contract.get("oneOf") and matches != 1):
-                raise ValueError("invalid_tool_arguments")
-    for branch in contract.get("allOf", []):
-        _validate(value, branch, root)
-    types = {"object": isinstance(value, dict), "array": isinstance(value, list),
-             "string": isinstance(value, str), "boolean": type(value) is bool,
-             "integer": type(value) is int, "number": type(value) in {int, float}, "null": value is None}
-    expected = contract.get("type")
-    if expected and not any(types.get(kind, False) for kind in ([expected] if isinstance(expected, str) else expected)):
-        raise ValueError("invalid_tool_arguments")
-    if "enum" in contract and value not in contract["enum"] or "const" in contract and value != contract["const"]:
-        raise ValueError("invalid_tool_arguments")
-    if isinstance(value, dict):
-        properties = contract.get("properties", {})
-        if any(key not in value for key in contract.get("required", [])):
-            raise ValueError("invalid_tool_arguments")
-        for key, item in value.items():
-            child = properties.get(key, contract.get("additionalProperties", {}))
-            if child is False:
-                raise ValueError("invalid_tool_arguments")
-            if isinstance(child, dict):
-                _validate(item, child, root)
-    if isinstance(value, (list, str)):
-        suffix = "Items" if isinstance(value, list) else "Length"
-        if len(value) < contract.get("min" + suffix, 0) or len(value) > contract.get("max" + suffix, math.inf):
-            raise ValueError("invalid_tool_arguments")
-        if isinstance(value, list):
-            for item in value:
-                _validate(item, contract.get("items", {}), root)
-        elif contract.get("pattern") and re.search(contract["pattern"], value) is None:
-            raise ValueError("invalid_tool_arguments")
-    if type(value) in {int, float}:
-        if not math.isfinite(value) or value < contract.get("minimum", -math.inf) or value > contract.get("maximum", math.inf):
-            raise ValueError("invalid_tool_arguments")
-
-
-def _error(code, kind="control", *, retryable=False, message=None, data=None):
+def _tool_failure(exc: Exception, kind: str, spec: ToolSpec | None) -> ToolResult:
+    code = "tool_provider_error"
+    if isinstance(exc, TimeoutError):
+        code = "tool_timeout"
+    elif isinstance(exc, json.JSONDecodeError):
+        code = "invalid_tool_arguments"
+    elif isinstance(exc, ValueError) and re.fullmatch(r"[a-z][a-z0-9_]{0,79}", str(exc)):
+        code = str(exc)
+    message = data = None
+    if isinstance(exc, DatasetRowsError):
+        message, data = exc.summary, exc.details
+    elif code == "invalid_tool_arguments" and spec is not None:
+        data = {"argument_schema": deepcopy(spec.parameters)}
     info = error_info(code)
     return ToolResult(status="error", kind=kind, data=data,
-                      error=ToolError(code=code, user_message=message or info["reason"], retryable=retryable,
+                      error=ToolError(code=code, user_message=message or info["reason"], retryable=isinstance(exc, TimeoutError),
                                       suggestion=info["recovery_action"]))
-
-
-def _json_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("invalid_tool_arguments")
-        result[key] = value
-    return result
-
-
-def _invalid_json_constant(_value):
-    raise ValueError("invalid_tool_arguments")
 
 
 class ToolRegistry:
     def __init__(self, runtime):
         self.runtime = runtime
+        self.skills = SkillCatalog.load()
         self._inflight = {}
         self._started = set()
         self._cache = {}
@@ -293,20 +118,18 @@ class ToolRegistry:
             if sid in data.sources
         }
         source_urls.discard("")
-        if source_urls and source_urls.intersection(allowed_urls):
-            return True
-        return False
+        return bool(source_urls & allowed_urls)
 
     def _enforce_handle_selection(self, ref: str) -> None:
         if self.runtime.ui_context.get("strict_selection") and not self._handle_in_selection_scope(ref):
             raise ValueError("selection_scope_violation")
 
     def skills_index(self):
-        return "\n".join(f"- {item['id']}（{item['name']}）: {item['description']}" for item in skill_catalog())
+        return "\n".join(f"- {item['id']}（{item['name']}）: {item['description']}" for item in self.skills.catalog())
 
     def selected_skill_context(self):
         """显式选择的完整方法进入用户上下文，不模拟模型工具调用。"""
-        return [skill_guidance(skill_id) for skill_id in validate_skill_ids(self.runtime.ui_context.get("skill_ids"))]
+        return [self.skills.guidance(skill_id) for skill_id in self.skills.validate(self.runtime.ui_context.get("skill_ids"))]
 
     def available(self, agent_id, role, depth=0) -> dict[str, ToolSpec]:
         root = agent_id == "root" and depth == 0
@@ -340,8 +163,8 @@ class ToolRegistry:
         add("render_table", "从句柄生成数据表产物，保留原始数值和来源；columns 必须是已有列。",
             {"handle": string, "columns": {**strings, "minItems": 1}, "title": string, "table": table_selector},
             ["handle", "columns", "title"], lambda args: self._artifact(args, agent_id, table=True))
-        add("load_skill", "按技能目录中的 ID 读取研究方法全文。", {"name": {"type": "string", "enum": [item["id"] for item in skill_catalog()]}},
-            ["name"], lambda args: ToolResult(status="ok", kind="control", data=skill_guidance(args["name"])["content"]))
+        add("load_skill", "按技能目录中的 ID 读取研究方法全文。", {"name": {"type": "string", "enum": [item["id"] for item in self.skills.catalog()]}},
+            ["name"], lambda args: ToolResult(status="ok", kind="control", data=self.skills.guidance(args["name"])["content"]))
         if root:
             from backend.config.settings import limits_settings
             roles = list(AGENT_PROFILES) + [key.removesuffix("_agent") for key in AGENT_PROFILES]
@@ -402,35 +225,79 @@ class ToolRegistry:
                 for ref in (data.records if handles is None else handles)
                 if ref in data.records and (not strict or self._handle_in_selection_scope(ref))]
 
+    def _guard_active(self):
+        self.runtime.context.guard()
+        if self.runtime._closed:
+            raise asyncio.CancelledError()
+
+    async def _fetch_financial(self, key, spec, args):
+        context = self.runtime.context
+        async with self.runtime.limiter.slot("financial", context.owner, 8, timeout=context.timeout(15)):
+            self._guard_active()
+            self._started.add(key)
+            if inspect.iscoroutinefunction(spec.invoke):
+                raw = await spec.invoke(args)
+            else:
+                raw = await asyncio.to_thread(spec.invoke, args)
+            result = adapt_result(spec.name, raw, args)
+            self._guard_active()
+        if result.status == "ok":
+            self._cache[key] = result
+        return result
+
     async def _financial(self, spec, args):
         key = hashlib.sha256(json.dumps([spec.name, args], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         if key in self._cache:
             return self._cache[key].model_copy(deep=True)
-        if key not in self._inflight:
-            async def fetch():
-                async with self.runtime.limiter.slot("financial", self.runtime.context.owner, 8, timeout=self.runtime.context.timeout(15)):
-                    self.runtime.context.guard()
-                    if self.runtime._closed:
-                        raise asyncio.CancelledError()
-                    self._started.add(key)
-                    raw = await spec.invoke(args) if inspect.iscoroutinefunction(spec.invoke) else await asyncio.to_thread(spec.invoke, args)
-                    result = adapt_result(spec.name, raw, args)
-                    self.runtime.context.guard()
-                    if self.runtime._closed:
-                        raise asyncio.CancelledError()
-                if result.status == "ok":
-                    self._cache[key] = result
-                return result
-            task = asyncio.create_task(fetch())
+
+        def finished(done):
+            self._inflight.pop(key, None)
+            self._started.discard(key)
+            if not done.cancelled():
+                done.exception()
+
+        task = self._inflight.get(key)
+        if task is None:
+            task = asyncio.create_task(self._fetch_financial(key, spec, args))
             self._inflight[key] = task
-            def finished(done):
-                self._inflight.pop(key, None)
-                self._started.discard(key)
-                if not done.cancelled():
-                    done.exception()
             task.add_done_callback(finished)
-        result = await asyncio.wait_for(asyncio.shield(self._inflight[key]), timeout=self.runtime.context.timeout(30))
+        result = await asyncio.wait_for(asyncio.shield(task), timeout=self.runtime.context.timeout(30))
         return result.model_copy(deep=True)
+
+    async def _invoke(self, spec: ToolSpec, args: dict) -> ToolResult:
+        if spec.financial:
+            ticker = args.get("ticker")
+            if (isinstance(ticker, str) and re.fullmatch(r"[A-Za-z0-9^][A-Za-z0-9.^=-]{0,19}", ticker)
+                    and ticker.upper() not in self.runtime.observed_tickers):
+                self.runtime.observed_tickers.append(ticker.upper())
+            return await self._financial(spec, args)
+        result = spec.invoke(args)
+        if inspect.isawaitable(result):
+            result = await result
+        return ToolResult.model_validate(result)
+
+    def _record_handles(self, spec: ToolSpec, args: dict, result: ToolResult) -> list[str]:
+        name = spec.name
+        if spec.financial and result.kind != "control":
+            recorded = json.loads(json.dumps(args, ensure_ascii=False, sort_keys=True))
+            handles = [self.runtime.data.record(name, recorded, result.data, envelope=result)]
+        elif name == "search_memory":
+            handles = [self._record_knowledge(name, args, result)]
+        elif name == "read_data" and args["handle"].startswith("knowledge:"):
+            handles = [self._record_knowledge("read_document", self._document_args(args), result)]
+        elif name in {"read_data", "render_chart", "render_table"}:
+            # 读取或展示既有句柄并不会使它获得本轮新建资料的权限。
+            return [args["handle"]]
+        elif name in {"run_python", "spawn_agents"} and isinstance(result.data, dict):
+            handles = result.data.get("data_refs", [])
+        else:
+            return []
+        self._current_run_handles.update(handles)
+        return handles
+
+    @staticmethod
+    def _document_args(args):
+        return {"document_id": args["handle"], "offset": args.get("offset", 0), "max_chars": args.get("limit", 6000)}
 
     async def execute(self, call: dict, agent_id: str, role: str, depth=0, *, permitted=None) -> ToolResult:
         self.runtime.context.guard()
@@ -445,13 +312,12 @@ class ToolRegistry:
             if not isinstance(function, dict) or not isinstance(function.get("name"), str):
                 raise ValueError("invalid_tool_call")
             name, raw = function["name"], function.get("arguments")
-            args = json.loads(raw, parse_constant=_invalid_json_constant, object_pairs_hook=_json_object) if isinstance(raw, str) else raw
+            args = parse_arguments(raw)
             spec = (permitted if permitted is not None else self.available(agent_id, role, depth)).get(name)
             if spec is None:
                 raise ValueError("tool_not_allowed")
             kind = TOOL_KINDS.get(name, "control")
             args = spec.validate(args)
-            _validate(args, spec.parameters)
             if name == "fetch_url_content" and self.runtime.ui_context.get("strict_selection"):
                 allowed_urls, _ = self._selection_scope()
                 if self._normalize_selection_url(args["url"]) not in allowed_urls:
@@ -459,57 +325,20 @@ class ToolRegistry:
             display = to_ui(ToolResult(status="empty", kind=kind), name, args)
             await self.runtime.emit("tool.started", {"tool_call_id": call_id, "name": name,
                 "title": display["title"], "inputs": safe_preview(args), "display": display}, agent_id=agent_id)
-            if spec.financial:
-                ticker = args.get("ticker")
-                if isinstance(ticker, str) and re.fullmatch(r"[A-Za-z0-9^][A-Za-z0-9.^=-]{0,19}", ticker):
-                    if ticker.upper() not in self.runtime.observed_tickers:
-                        self.runtime.observed_tickers.append(ticker.upper())
-                result = await self._financial(spec, args)
-            else:
-                result = spec.invoke(args)
-                if inspect.isawaitable(result):
-                    result = await result
-                result = ToolResult.model_validate(result)
+            result = await self._invoke(spec, args)
             self.runtime.context.guard()
             if self.runtime._closed:
                 raise asyncio.CancelledError()
-            if spec.financial and result.kind != "control":
-                recorded_args = json.loads(json.dumps(args, ensure_ascii=False, sort_keys=True))
-                handles = [self.runtime.data.record(name, recorded_args, result.data, envelope=result)]
-                self._current_run_handles.update(handles)
-            elif name == "search_memory":
-                handles = [self._record_knowledge(name, args, result)]
-                self._current_run_handles.update(handles)
-            elif name == "read_data" and args["handle"].startswith("knowledge:"):
-                handles = [self._record_knowledge("read_document", {"document_id": args["handle"],
-                    "offset": args.get("offset", 0), "max_chars": args.get("limit", 6000)}, result)]
-                self._current_run_handles.update(handles)
-            elif name in {"read_data", "render_chart", "render_table"}:
-                handles = [args["handle"]]
-            elif name == "run_python" and isinstance(result.data, dict):
-                handles = result.data.get("data_refs", [])
-                self._current_run_handles.update(handles)
-            elif name == "spawn_agents" and isinstance(result.data, dict):
-                handles = result.data.get("data_refs", [])
-                self._current_run_handles.update(handles)
+            handles = self._record_handles(spec, args, result)
             if handles and self.runtime.data.needs_save:
                 try:
                     await asyncio.to_thread(self.runtime.data.save)
                 except OSError:
                     result = result.model_copy(update={"notes": [*result.notes, "本轮数据尚未保存为可续研资料，当前结果仍可使用。"]})
-        except asyncio.CancelledError:
+        except (RunCancelledError, RunDeadlineExceeded):
             raise
         except Exception as exc:
-            from backend.services.run_context import RunCancelledError, RunDeadlineExceeded
-            if isinstance(exc, (RunCancelledError, RunDeadlineExceeded)):
-                raise
-            code = "tool_timeout" if isinstance(exc, TimeoutError) else "invalid_tool_arguments" if isinstance(exc, json.JSONDecodeError) else str(exc) if isinstance(exc, ValueError) else "tool_provider_error"
-            if not re.fullmatch(r"[a-z][a-z0-9_]{0,79}", code):
-                code = "tool_provider_error"
-            result = _error(code, kind, retryable=isinstance(exc, TimeoutError),
-                            message=exc.summary if isinstance(exc, DatasetRowsError) else None,
-                            data=exc.details if isinstance(exc, DatasetRowsError) else
-                            {"argument_schema": deepcopy(spec.parameters)} if code == "invalid_tool_arguments" and spec is not None else None)
+            result = _tool_failure(exc, kind, spec)
         self._remember(result, handles, agent_id)
         self.attempts.append({"name": name, "inputs": args, "status": result.status,
                               "tool_call_id": call_id, "agent_id": agent_id, "data_refs": list(handles)})
@@ -580,8 +409,7 @@ class ToolRegistry:
             self._check_knowledge_selection(handle)
             if args.get("columns") or args.get("table"):
                 raise ValueError("dataset_has_no_rows")
-            raw = await self._knowledge_call("read_document", {"document_id": handle,
-                "offset": args.get("offset", 0), "max_chars": args.get("limit", 6000)})
+            raw = await self._knowledge_call("read_document", self._document_args(args))
             result = adapt_result("read_document", raw)
             if result.status == "ok" and isinstance(result.data, dict) and isinstance(result.data.get("document"), dict):
                 result = result.model_copy(update={"sources": adapt_result("read_document", result.data["document"]).sources})

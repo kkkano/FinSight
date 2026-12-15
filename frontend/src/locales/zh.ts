@@ -152,7 +152,6 @@ export const zh = {
     send: '发送',
     sendMessage: '发送消息',
     sendReport: '发送并生成报告',
-    clarification: '请告诉我具体要分析哪只股票或公司，例如：\n• 输入股票代码：`AAPL`、`TSLA`、`600036`\n• 输入公司名：`苹果`、`特斯拉`、`招商银行`\n• 或直接说：“分析苹果最近的股价走势”',
     recoveredTitle: '已恢复报告',
     recoveredMessage: '连接中断后，报告已找回。',
     reconnecting: '已断线，正在重连…',

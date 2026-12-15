@@ -134,7 +134,7 @@ export function usePredictionGeneration(
   }, [rememberRun]);
 
   const resume = useCallback(async () => {
-    let runId: string | null = null;
+    let runId: string | null;
     try { runId = localStorage.getItem(storageKey); } catch { return null; }
     if (!runId || !userId) return null;
     controllerRef.current?.abort();

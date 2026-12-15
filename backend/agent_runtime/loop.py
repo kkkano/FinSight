@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import os
 from pathlib import Path
-import time
 import uuid
 
 from .context import dumps, tokens
@@ -14,7 +13,7 @@ from .data import RunData
 from .limits import LeaseLimiter, TokenReservations
 from .model import BudgetedModel, ModelProtocolError
 from .profiles import AGENT_PROFILES
-from .registry import financial_tools
+from .financial_tools import financial_tools
 from .compactor import Compactor
 from .registry import ToolRegistry
 
@@ -23,7 +22,11 @@ FINAL_INSTRUCTION = "这是本次运行最后一轮，不再提供工具。请�
 _UI_CONTEXT_KEYS = ("view", "active_symbol", "source_view", "source_tab", "tickers", "tickers_override",
     "selection", "selections", "strict_selection", "selected_metric", "time_range", "data_refs",
     "output_mode", "skill_ids", "selected_skills", "selected_agents", "review_revision")
-_has_ui_value = lambda value: value is not None and (not isinstance(value, (str, list, tuple, set, dict)) or len(value) > 0)
+
+
+def _has_ui_value(value):
+    return value is not None and (not isinstance(value, (str, list, tuple, set, dict)) or bool(value))
+
 
 @dataclass(frozen=True)
 class AgentSpec:
@@ -37,8 +40,6 @@ class AgentSpec:
     terminal_tools: tuple = ()
     include_history: bool = True
     emit_reasoning: bool = True
-
-
 
 
 class AgentRuntime:
@@ -109,13 +110,7 @@ class AgentRuntime:
         await self.registry.close()
 
 
-async def run(rt, spec, task, handles=None, transcript=None):
-    model = BudgetedModel(rt, spec)
-    compactor = rt.compactors.get(spec.agent_id) if transcript is not None else None
-    if compactor is None:
-        compactor = Compactor(rt.data, model, rt.context)
-    compactor.model, compactor.context = model, rt.context
-    rt.compactors[spec.agent_id] = compactor
+def _initial_messages(rt, spec, task, handles):
     system = spec.system_prompt or (Path(__file__).resolve().parent / "prompts/system.md").read_text(encoding="utf-8")
     system = system.replace("{skills_index}", rt.registry.skills_index())
     profile = AGENT_PROFILES.get(spec.role)
@@ -126,12 +121,70 @@ async def run(rt, spec, task, handles=None, transcript=None):
     if spec.agent_id == "root" and rt.ui_context.get("images"):
         content = [{"type": "text", "text": task}] + [{"type": "image_url", "image_url": {"url": item["data_url"]}}
                                                        for item in rt.ui_context["images"]]
-    messages = [{"role": "system", "content": system}, *(rt.history if spec.include_history else []),
+    return [{"role": "system", "content": system}, *(rt.history if spec.include_history else []),
         {"role": "user", "content": dumps({"current_date": datetime.now(timezone.utc).isoformat(),
             "ui_context": ui, "available_data": rt.registry.context_index(handles),
             "selected_skill_guidance": rt.registry.selected_skill_context()})},
-        {"role": "user", "content": content}, *rt.drain(spec.agent_id)]
-    if transcript is not None:
+        {"role": "user", "content": content}]
+
+
+async def _stream_reply(rt, spec, model, messages, fitted, schemas, max_output):
+    calls, text, reasoning, finish = {}, "", "", None
+    block = spec.agent_id + "_text_" + uuid.uuid4().hex
+    rt.stages[spec.agent_id] = "model_response"
+    async for chunk in model.stream(fitted, schemas, max_tokens=max_output):
+        if chunk.get("runtime_retry"):
+            await rt.emit("activity.updated", {"activity_id": spec.agent_id + "_model", **chunk["runtime_retry"]}, spec.agent_id)
+        for choice in chunk.get("choices", []):
+            delta = choice.get("delta") or {}
+            finish = choice.get("finish_reason") or finish
+            piece = delta.get("content") or ""
+            if not isinstance(piece, str):
+                raise ModelProtocolError("model_invalid_content")
+            text += piece
+            if spec.agent_id == "root" and piece:
+                rt._stream_text = text
+                await rt.emit("content.delta", {"block_id": block, "delta": piece})
+            raw = delta.get("reasoning_content") or ""
+            reasoning += raw
+            visible = raw[:max(0, 20000 - rt.reasoning_chars)]
+            if visible and spec.emit_reasoning:
+                rt.reasoning_chars += len(visible)
+                await rt.emit("reasoning.delta", {"block_id": block + "_reasoning", "delta": visible,
+                    "kind": "provider_raw", "provider": model.config.endpoint_name}, spec.agent_id)
+            for call in delta.get("tool_calls") or []:
+                item = calls.setdefault(call.get("index", 0), {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                if call.get("id"):
+                    item["id"] = call["id"]
+                for field in ("name", "arguments"):
+                    item["function"][field] += (call.get("function") or {}).get(field) or ""
+    if calls and not schemas:
+        raise ModelProtocolError("model_unrequested_tool_call")
+    reply = {"role": "assistant", "content": text}
+    if reasoning:
+        reply["reasoning_content"] = reasoning
+    if calls:
+        reply["tool_calls"] = list(calls.values())
+    messages.append(reply)
+    if spec.agent_id == "root":
+        if not calls:
+            rt._answer_parts.append((text, finish))
+        rt._stream_text = ""
+        await rt.emit("content.block_finished", {"block_id": block, "content_phase": "progress" if calls else "answer",
+            "finish_reason": finish, "completion_status": "partial" if finish == "length" else "complete"})
+    return reply, calls, finish
+
+
+async def run(rt, spec, task, handles=None, transcript=None):
+    model = BudgetedModel(rt, spec)
+    compactor = rt.compactors.get(spec.agent_id) if transcript is not None else None
+    if compactor is None:
+        compactor = Compactor(rt.data, model, rt.context)
+    compactor.model, compactor.context = model, rt.context
+    rt.compactors[spec.agent_id] = compactor
+    if transcript is None:
+        messages = _initial_messages(rt, spec, task, handles)
+    else:
         messages = transcript
         messages.append({"role": "user", "content": task})
     rt.transcripts[spec.agent_id] = messages
@@ -139,6 +192,7 @@ async def run(rt, spec, task, handles=None, transcript=None):
     tools = spec.tools if spec.tools is not None else rt.registry.available(spec.agent_id, spec.role, spec.depth)
     for turn in range(spec.max_turns):
         rt.context.guard()
+        messages.extend(rt.drain(spec.agent_id))
         response_margin = max(20, min(90, 2 * rt.model_duration_seconds.get(spec.agent_id, 0)))
         last = turn == spec.max_turns - 1 or rt.context.remaining_seconds < response_margin
         schemas = [tool.openai() for name, tool in tools.items() if not last or name in spec.terminal_tools]
@@ -160,60 +214,18 @@ async def run(rt, spec, task, handles=None, transcript=None):
         if last or not schemas:
             fitted, max_output = compactor.fit_final(fitted, schemas, model.config.context_window, max_output,
                                                       rt.budget.remaining, rt.registry.model_text)
-        calls, text, reasoning, finish = {}, "", "", None
-        block = spec.agent_id + "_text_" + uuid.uuid4().hex
-        rt.stages[spec.agent_id] = "model_response"
-        async for chunk in model.stream(fitted, schemas, max_tokens=max_output):
-            if chunk.get("runtime_retry"):
-                await rt.emit("activity.updated", {"activity_id": spec.agent_id + "_model", **chunk["runtime_retry"]}, spec.agent_id)
-            for choice in chunk.get("choices", []):
-                delta = choice.get("delta") or {}
-                finish = choice.get("finish_reason") or finish
-                piece = delta.get("content") or ""
-                if not isinstance(piece, str):
-                    raise ModelProtocolError("model_invalid_content")
-                text += piece
-                if spec.agent_id == "root" and piece:
-                    rt._stream_text = text
-                    await rt.emit("content.delta", {"block_id": block, "delta": piece})
-                raw = delta.get("reasoning_content") or ""
-                reasoning += raw
-                visible = raw[:max(0, 20000 - rt.reasoning_chars)]
-                if visible and spec.emit_reasoning:
-                    rt.reasoning_chars += len(visible)
-                    await rt.emit("reasoning.delta", {"block_id": block + "_reasoning", "delta": visible,
-                        "kind": "provider_raw", "provider": model.config.endpoint_name}, spec.agent_id)
-                for call in delta.get("tool_calls") or []:
-                    item = calls.setdefault(call.get("index", 0), {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                    if call.get("id"):
-                        item["id"] = call["id"]
-                    for field in ("name", "arguments"):
-                        item["function"][field] += (call.get("function") or {}).get(field) or ""
-        if calls and not schemas:
-            raise ModelProtocolError("model_unrequested_tool_call")
-        reply = {"role": "assistant", "content": text}
-        if reasoning:
-            reply["reasoning_content"] = reasoning
-        if calls:
-            reply["tool_calls"] = list(calls.values())
-        messages.append(reply)
-        if spec.agent_id == "root":
-            if not calls:
-                rt._answer_parts.append((text, finish))
-            rt._stream_text = ""
-            await rt.emit("content.block_finished", {"block_id": block, "content_phase": "progress" if calls else "answer",
-                "finish_reason": finish, "completion_status": "partial" if finish == "length" else "complete"})
+        reply, calls, finish = await _stream_reply(rt, spec, model, messages, fitted, schemas, max_output)
+        text = reply["content"]
         if finish == "length" and not calls:
             answer.append(text)
             messages.append({"role": "user", "content": "上一段输出被长度限制截断，请从断点继续，不要重复已写内容。"})
-            messages.extend(rt.drain(spec.agent_id))
             continue
         if not calls:
             if spec.terminal_tools:
                 messages.append({"role": "user", "content": dumps({"required_submission_tools": spec.terminal_tools,
                     "instruction": "此子运行必须通过提供的提交工具返回结构化结论，正文不会视为有效提交。"})})
                 continue
-            pending = rt.drain(spec.agent_id)
+            pending = rt.drain(spec.agent_id) if turn + 1 < spec.max_turns else []
             if pending:
                 messages.extend(pending)
                 answer.append(text)
@@ -230,7 +242,6 @@ async def run(rt, spec, task, handles=None, transcript=None):
         if any(call["function"]["name"] in spec.terminal_tools and result.status == "ok" for call, result in zip(calls.values(), results)):
             return {"agent_id": spec.agent_id, "role": spec.role, "summary": text,
                     "data_refs": [ref for ref in rt.data.records if ref not in initial_handles], "stopped": "completed"}
-        messages.extend(rt.drain(spec.agent_id))
         if turn >= spec.max_turns - 3 or rt.context.remaining_seconds < 30:
             messages.append({"role": "user", "content": f"还剩 {spec.max_turns - turn - 1} 轮 / 约 {int(rt.context.remaining_seconds)} 秒，请开始收尾。"})
     return {"agent_id": spec.agent_id, "role": spec.role, "summary": "".join(answer),

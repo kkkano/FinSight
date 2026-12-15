@@ -324,10 +324,12 @@ async def _stream_replay(
     last_keep_alive = time.monotonic()
     while True:
         batch = replay_buffer.replay_from(key, cursor)
-        if batch is None:
+        if batch is None or (batch and batch[0][0] > cursor + 1):
             if store is not None:
                 async for event in _durable_replay(store, run_id, user_id, after_seq=cursor):
                     yield event
+            elif batch:
+                yield f"data: {_serialize_sse_item({'type': 'error', 'code': 'replay_gap', 'run_id': run_id, 'message': '回放缓存已过期，请重新生成以获取完整回答。'})}\n\n"
             return
         if batch:
             for seq, payload in batch:
@@ -382,6 +384,8 @@ def _buffered_sse_response(
 
         async def append(event: dict[str, Any]) -> None:
             nonlocal terminal_seen
+            if terminal_seen:
+                return
             payload = _sanitize_json_payload(jsonable_encoder(event))
             payload.setdefault("run_id", run_id)
             payload.setdefault("session_id", thread_id)

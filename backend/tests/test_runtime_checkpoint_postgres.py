@@ -203,7 +203,7 @@ def test_previous_run_id_only_selects_allowed_terminal_statuses_without_recoveri
     _begin_followup_run(runs, "current")
     before = runs.get("candidate", user_id="alice", recover_expired=False)
 
-    expected = "candidate" if candidate_status in {"completed", "failed", "interrupted"} else "older"
+    expected = "candidate" if candidate_status in {"completed", "failed", "interrupted", "cancelled"} else "older"
     assert runs.previous_run_id("public:alice:thread", "current", user_id="alice") == expected
     assert runs.get("candidate", user_id="alice", recover_expired=False) == before
     assert runs.get("current", user_id="alice", recover_expired=False)["status"] == "running"

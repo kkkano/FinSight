@@ -88,7 +88,7 @@ async def test_model(request: Request):
             transport = ModelTransport(ModelConfig(selected.model, selected.base_url, selected.api_key,
                                                    selected.endpoint_name, effort=selected.effort))
             async with LeaseLimiter().slot("model", str(user["user_id"]), 2, timeout=10, ttl=80):
-                verified = await verify_tool_capability(transport, timeout=65)
+                await verify_tool_capability(transport, timeout=65)
             return {"success": True, "model": selected.model, "native_tool_calls": True,
                     "streaming_tool_calls": True, "capability_status": "supported",
                     "latency_ms": round((time.monotonic() - started) * 1000),

@@ -1,0 +1,113 @@
+"""金融工具装配与历史行情派生字段。供应商只在工具实际使用时加载。"""
+from __future__ import annotations
+
+from dataclasses import replace
+import json
+import math
+
+from .adapters import ADAPTERS, invoke_adapter, provider_snapshot
+from .context import dumps
+from .tool_spec import ToolSpec, schema
+
+HISTORY_PERIODS = ("1mo", "3mo", "6mo", "ytd", "1y", "2y", "5y", "10y", "max")
+HISTORY_INTERVALS = ("1d", "1wk", "1mo")
+
+
+def history_with_returns(output):
+    """给相邻真实收盘观测附明确百分比，避免把模型手算当作行情证据。"""
+    if not isinstance(output, dict):
+        return output
+    result = dict(output)
+    for key in ("data", "kline_data", "rows", "bars"):
+        points = output.get(key)
+        if not isinstance(points, list) or not all(isinstance(row, dict) for row in points):
+            continue
+        rows, previous = [], None
+        for point in points:
+            close = point.get("close")
+            valid = type(close) in {int, float} and math.isfinite(close)
+            change = (close / previous - 1) * 100 if valid and previous is not None and previous > 0 else None
+            rows.append({**point, "period_return_pct": change})
+            previous = close if valid else None
+        result[key] = rows
+    result["derived_fields"] = {"period_return_pct": {"formula": "(close/previous_returned_close-1)*100", "unit": "percent",
+        "basis": "相邻返回观测；首行或前收盘缺失时为空，不跨缺失值补算。"}}
+    return result
+
+
+def _historical(args):
+    from backend.tools.price import get_stock_historical_data
+    from backend.services.market_history_view import clip_history_period
+    period, interval = args.get("period", "1y"), args.get("interval", "1d")
+    if period not in HISTORY_PERIODS or interval not in HISTORY_INTERVALS:
+        raise ValueError("unsupported_history_window")
+    if period == "ytd" and interval != "1d":
+        raise ValueError("ytd_requires_daily_baseline")
+    window = "1y" if period == "ytd" else period
+    output = clip_history_period(get_stock_historical_data(args["ticker"], period=window, interval=interval), window)
+    if period == "ytd" and isinstance(output, dict) and not output.get("error_code"):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        start = str(datetime.now(ZoneInfo("America/New_York")).year) + "-01-01"
+        points = output.get("kline_data") or output.get("data") or []
+        def date_key(row):
+            return str(row.get("time") or row.get("date") or "")[:10]
+        prior = [row for row in points if date_key(row) < start]
+        current = [row for row in points if date_key(row) >= start]
+        selected = prior[-1:] + current
+        if not current or not prior:
+            return {"status": "unavailable", "error": "ytd_baseline_unavailable", "summary": "缺少年初前最后一个交易日收盘价，无法准确计算年初至今涨跌幅。"}
+        output = {**output, "period": "ytd", "data": selected, "kline_data": selected,
+                  "baseline_date": date_key(prior[-1]), "baseline_method": "previous_year_last_available_close"}
+    return history_with_returns(output)
+
+
+def _bind_provider(spec, providers):
+    def invoke(args):
+        result = invoke_adapter(spec.name, args, spec.invoke, providers=providers)
+        # 将供应商的非有限值投影为标准 JSON 空值。
+        return json.loads(dumps(result.model_dump(mode="python")), parse_constant=lambda _: None)
+
+    return replace(spec, invoke=invoke, enveloped=True)
+
+
+def _registered_tools():
+    from backend.langchain_tools import FINANCIAL_TOOLS
+    return [tool for tool in FINANCIAL_TOOLS
+            if tool.name.startswith(("get_", "search", "fetch_", "analyze_", "score_"))]
+
+
+def provider_names() -> set[str]:
+    from .adapters import TOOL_KINDS
+    names = {tool.name for tool in _registered_tools()}
+    names.update({"get_stock_historical_data", "get_us_extended_hours", "get_finra_otc_activity"})
+    return {name for name in names if name in TOOL_KINDS and TOOL_KINDS[name] != "control"}
+
+
+def financial_tools() -> dict[str, ToolSpec]:
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    tools = {}
+    for tool in _registered_tools():
+        entry = convert_to_openai_tool(tool)["function"]
+        tools[tool.name] = ToolSpec(tool.name, entry.get("description", tool.name),
+                                    entry.get("parameters", schema({}, [])), tool.invoke, financial=True)
+    tools["get_stock_historical_data"] = ToolSpec("get_stock_historical_data", "读取统一行情网关的真实历史OHLC，支持max历史和日/周/月周期；原始来源/时间/缺失必须保留。",
+        schema({"ticker": {"type": "string"}, "period": {"type": "string", "enum": list(HISTORY_PERIODS)},
+                "interval": {"type": "string", "enum": list(HISTORY_INTERVALS)}}, ["ticker"]), _historical, financial=True)
+    from backend.tools.extended_market import get_us_extended_hours, get_finra_otc_activity
+    tools["get_us_extended_hours"] = ToolSpec("get_us_extended_hours",
+        "读取美股04:00–20:00纽约时间盘前/常规/盘后OHLCV，非24小时；延迟未知，不保证实时，volume不是资金净流入。rows可直接render_chart。",
+        schema({"ticker": {"type": "string"}, "period": {"type": "string", "enum": ["1d", "5d", "1mo"]},
+                "interval": {"type": "string", "enum": ["1m", "5m", "15m", "30m"]},
+                "session": {"type": "string", "enum": ["all", "pre_market", "regular", "after_hours"]}}, ["ticker"]),
+        lambda args: get_us_extended_hours(**args), financial=True)
+    tools["get_finra_otc_activity"] = ToolSpec("get_finra_otc_activity",
+        "读取FINRA公布的美股ATS/非ATS场外周成交股数与笔数，官方延迟2或4周；并非暗盘即时报价或资金净流入。rows的ats_share_volume/non_ats_share_volume可直接画周柱状图。",
+        schema({"ticker": {"type": "string"}, "weeks": {"type": "integer", "minimum": 1, "maximum": 26}}, ["ticker"]),
+        lambda args: get_finra_otc_activity(**args), financial=True)
+    missing = set(tools) - ADAPTERS.keys()
+    if missing:
+        raise ValueError("tool_adapter_not_registered:" + ",".join(sorted(missing)))
+    providers = provider_snapshot()
+    return {name: _bind_provider(spec, providers) for name, spec in tools.items()}

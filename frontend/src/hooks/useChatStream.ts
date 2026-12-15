@@ -93,16 +93,6 @@ const mapStageToSource = (stage: string): AgentLogSource => {
   return mapping[stage] || 'system';
 };
 
-const isFuzzyAnalyzeRequest = (text: string): boolean => {
-  const compact = text.replace(/\s+/g, '');
-  return [
-    /^帮我分析(一下)?(股票|股价|公司|这个|这只|个股)?[？?！!。.]?$/,
-    /^分析(一下)?(股票|股价|公司|这个|这只|个股)$/,
-    /^(看看|分析下|帮看下)$/,
-    /^分析影响[？?！!。.]?$/,
-  ].some((pattern) => pattern.test(compact));
-};
-
 export const findRetryQuery = (messages: Message[], messageId: string): string | null => {
   const index = messages.findIndex((message) => message.id === messageId);
   if (index < 0) return null;
@@ -111,6 +101,40 @@ export const findRetryQuery = (messages: Message[], messageId: string): string |
   const lastUser = [...messages].reverse().find((message) => message.role === 'user');
   return lastUser?.content?.trim() || null;
 };
+
+function requestHistory(messages: Message[], retryIndex: number, retryMessage?: Message) {
+  const originalUser = retryMessage
+    ? messages.slice(0, retryIndex).reverse().find((message) => message.role === 'user'
+      && (!retryMessage.replyTo || message.id === retryMessage.replyTo))
+    : undefined;
+  const end = originalUser ? messages.indexOf(originalUser) : retryIndex;
+  const historySource = end >= 0 ? messages.slice(0, end) : messages;
+  const history = retryMessage?.requestSnapshot?.history ?? historySource
+    .filter((message) => message.role === 'user' || message.role === 'assistant')
+    .slice(-DEFAULT_HISTORY_LIMIT)
+    .map((message) => ({ role: message.role, content: message.content }));
+  return { originalUser, history };
+}
+
+function dashboardContext(requestSessionId: string) {
+  const pendingHandoff = useStore.getState().takePendingChatHandoffContext(requestSessionId);
+  const context: ChatContext = {};
+  const dashboard = useDashboardStore.getState();
+  if (dashboard.activeAsset?.symbol) {
+    context.active_symbol = dashboard.activeAsset.symbol;
+    context.view = 'chat';
+  }
+  if (pendingHandoff?.sessionId === requestSessionId) {
+    context.source_view = pendingHandoff.sourceView;
+    if (pendingHandoff.sourceTab) context.source_tab = pendingHandoff.sourceTab;
+    if (pendingHandoff.selectedMetric) context.selected_metric = pendingHandoff.selectedMetric;
+    if (pendingHandoff.timeRange) context.time_range = pendingHandoff.timeRange;
+    if (pendingHandoff.dataRefs?.length) context.data_refs = pendingHandoff.dataRefs;
+  }
+  if (dashboard.activeSelections.length === 1) context.selection = dashboard.activeSelections[0];
+  if (dashboard.activeSelections.length > 1) context.selections = dashboard.activeSelections;
+  return Object.keys(context).length ? structuredClone(context) : undefined;
+}
 
 export function useChatStream(sessionId: string): UseChatStreamResult {
   const { toast } = useToast();
@@ -142,24 +166,8 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
     const reviewRevision = previousRequest?.reviewRevision ?? opts.reviewRevision;
     const guessedTicker = reviewRevision ? null : extractTicker(userMsgContent);
 
-    // 1. 模糊查询守卫：重试已有问题时不重复插入澄清消息。
-    if (!reviewRevision && !retryMessageId && !requestImages?.length && isFuzzyAnalyzeRequest(userMsgContent) && !guessedTicker && !initialState.currentTicker) {
-      initialState.addMessageToSession(requestSessionId, {
-        id: uuidv4(), role: 'user', content: userMsgContent, timestamp: Date.now(),
-      });
-      initialState.addMessageToSession(requestSessionId, {
-        id: uuidv4(),
-        role: 'assistant',
-        content: zh.chat.clarification,
-        timestamp: Date.now(),
-      });
-      initialState.setDraft('');
-      return;
-    }
-
     if (guessedTicker) initialState.setTicker(guessedTicker);
     if (!retryMessageId) initialState.setDraft('');
-    const pendingHandoff = retryMessageId || reviewRevision ? undefined : initialState.takePendingChatHandoffContext(requestSessionId);
     const resumeFromRunId = reviewRevision?.source_run_id ?? (retryMessageId && retryMessage?.runId && !retryMessage.isLoading
       && (retryMessage.error || ['failed', 'interrupted', 'persistence_failed', 'cancelled'].includes(retryMessage.runStatus || ''))
       ? retryMessage.runId : undefined);
@@ -174,46 +182,19 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
       });
     };
 
-    // 2. 历史与消息槽位：发送新增消息，重试原位复用 assistant 消息。
-    const originalUser = retryMessageId
-      ? [...initialState.messages.slice(0, retryIndex)].reverse().find((message) => message.role === 'user'
-        && (!retryMessage?.replyTo || message.id === retryMessage.replyTo))
-      : undefined;
-    const originalUserIndex = originalUser ? initialState.messages.indexOf(originalUser) : retryIndex;
-    const historySource = retryIndex >= 0 ? initialState.messages.slice(0, originalUserIndex) : initialState.messages;
-    const history = previousRequest?.history ?? historySource
-      .filter((message) => message.role === 'user' || message.role === 'assistant')
-      .slice(-DEFAULT_HISTORY_LIMIT)
-      .map((message) => ({ role: message.role, content: message.content }));
-
+    // 新消息追加到会话，重试复用原始提问和历史快照。
+    const { originalUser, history } = requestHistory(initialState.messages, retryIndex, retryMessage);
     const requestRunId = uuidv4();
     const userMessageId = originalUser?.id || uuidv4();
     const outputMode = previousRequest?.outputMode ?? opts.outputMode
       ?? (retryMessage?.report ? 'investment_report' : 'chat');
-    const context: ChatContext = {};
-    if (!retryMessageId && !reviewRevision) {
-      const dashboard = useDashboardStore.getState();
-      if (dashboard.activeAsset?.symbol) {
-        context.active_symbol = dashboard.activeAsset.symbol;
-        context.view = 'chat';
-      }
-      if (pendingHandoff?.sessionId === requestSessionId) {
-        context.source_view = pendingHandoff.sourceView;
-        if (pendingHandoff.sourceTab) context.source_tab = pendingHandoff.sourceTab;
-        if (pendingHandoff.selectedMetric) context.selected_metric = pendingHandoff.selectedMetric;
-        if (pendingHandoff.timeRange) context.time_range = pendingHandoff.timeRange;
-        if (pendingHandoff.dataRefs?.length) context.data_refs = pendingHandoff.dataRefs;
-      }
-      if (dashboard.activeSelections.length === 1) context.selection = dashboard.activeSelections[0];
-      if (dashboard.activeSelections.length > 1) context.selections = dashboard.activeSelections;
-    }
     // 选区只在首次发送时读取；快照随消息本地保存，重试不受看板切换影响。
     const requestSnapshot: ChatRequestSnapshot = previousRequest ? { ...previousRequest, resumeFromRunId } : {
       query: userMsgContent, outputMode, history, resumeFromRunId,
       ...(reviewRevision ? { reviewRevision: structuredClone(reviewRevision) } : {}),
       ...(opts.skillIds?.length ? { skillIds: [...new Set(opts.skillIds)].slice(0, MAX_SELECTED_SKILLS) } : {}),
       ...(requestImages?.length ? { hasTransientImages: true } : {}),
-      context: Object.keys(context).length ? structuredClone(context) : undefined,
+      context: retryMessageId || reviewRevision ? undefined : dashboardContext(requestSessionId),
     };
     if (!retryMessageId) {
       initialState.addMessageToSession(requestSessionId, {
@@ -299,7 +280,6 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
     };
 
     try {
-      // 4. 所有发送/重试共用同一个 SSE 管线。
       const requestContext = { ...requestSnapshot.context, show_provider_reasoning: initialState.showProviderReasoning === true };
       // 历史消息中的请求快照可能带有已停用的免确认偏好。
       if ('watchlist_auto_confirm' in requestContext) delete requestContext.watchlist_auto_confirm;
@@ -632,7 +612,6 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
       if (contentFlushTimer) clearTimeout(contentFlushTimer);
       terminalClaimed = true;
       recoveryController.abort();
-      // 7. 保留会话级 loading/AbortController 收尾。
       const current = useStore.getState();
       if (current.abortControllersBySession[requestSessionId] === streamController) {
         current.setSessionLoading(requestSessionId, false);

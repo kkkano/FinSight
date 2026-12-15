@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
@@ -244,3 +246,28 @@ def test_execute_model_preflight_follows_quota_check(monkeypatch):
 
     assert response.status_code == 429
     assert preflight_calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("durable", [True, False])
+async def test_evicted_replay_prefix_recovers_snapshot_or_reports_gap(monkeypatch, durable):
+    from backend.api.stream_replay import ReplayBuffer
+    from types import SimpleNamespace
+    buffer = ReplayBuffer(max_events=2)
+    key = execution_router._run_key("gap", "alice")
+    buffer.start_run(key)
+    for text in ["A", "B", "C"]:
+        buffer.append(key, {"type": "token", "content": text})
+    buffer.mark_complete(key)
+    monkeypatch.setattr(execution_router, "replay_buffer", buffer)
+    row = {"run_id": "gap", "session_id": "session", "user_message_id": "user",
+           "assistant_message_id": "assistant", "status": "completed",
+           "final_payload": {"type": "done", "response": "ABC", "blocks": [{"id": "text", "kind": "text", "content": "ABC"}]}}
+    store = SimpleNamespace(get=lambda run_id, user_id: row) if durable else None
+    frames = [frame async for frame in execution_router._stream_replay("gap", user_id="alice", store=store)]
+    events = [json.loads(frame.split("data: ", 1)[1]) for frame in frames]
+    if durable:
+        assert [event["type"] for event in events] == ["snapshot.reset", "done"]
+        assert events[-1]["response"] == "ABC"
+    else:
+        assert len(events) == 1 and events[0]["code"] == "replay_gap"

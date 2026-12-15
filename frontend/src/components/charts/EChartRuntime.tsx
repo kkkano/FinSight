@@ -1,12 +1,10 @@
-import { useLayoutEffect, useRef, type ComponentProps } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import * as echarts from 'echarts';
-import type ReactECharts from 'echarts-for-react';
-
-type Props = ComponentProps<typeof ReactECharts>;
+import type { ChartProps } from './EChart';
 
 /** 同步管理实例和 ResizeObserver，避免切页时异步初始化在卸载后重新绑定传感器。 */
 export default function EChart({ option, style, className, opts, theme, notMerge, lazyUpdate,
-  replaceMerge, showLoading, loadingOption, onChartReady, onEvents, autoResize = true }: Props) {
+  replaceMerge, showLoading, loadingOption, onChartReady, onEvents, autoResize = true }: ChartProps) {
   const element = useRef<HTMLDivElement>(null);
   const instance = useRef<echarts.ECharts | null>(null);
   const readyCallback = useRef(onChartReady);

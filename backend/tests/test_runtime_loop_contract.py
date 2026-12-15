@@ -397,3 +397,22 @@ def test_loop_stays_small_and_does_not_import_retired_answer_patches():
         names = [node.module or ""] if isinstance(node, ast.ImportFrom) else (
             [alias.name for alias in node.names] if isinstance(node, ast.Import) else [])
         assert all(not forbidden.intersection(name.split(".")) for name in names)
+
+
+@pytest.mark.asyncio
+async def test_resumed_transcript_receives_queued_instruction_once(make_runtime):
+    runtime, model, _events = make_runtime([text_turn("补充答复")])
+    transcript = [{"role": "system", "content": "原始系统"}, {"role": "assistant", "content": "已交付正文"}]
+    runtime.instruct("新要求保留原文", "queued")
+    await loop.run(runtime, loop.AgentSpec(), "继续交付", transcript=transcript)
+    assert model.inputs[0]["messages"].count({"role": "user", "content": "新要求保留原文"}) == 1
+    assert runtime.applied_instructions == {"queued"}
+
+
+@pytest.mark.asyncio
+async def test_last_turn_keeps_instruction_for_delivery_continuation(make_runtime):
+    async def after_chunk(turn, chunk):
+        runtime.instruct("最后一轮到达的要求", "late")
+    runtime, _model, _events = make_runtime([text_turn("原答复")], after_chunk=after_chunk)
+    await runtime.run_agent(max_turns=1)
+    assert runtime.drain("root") == [{"role": "user", "content": "最后一轮到达的要求"}]

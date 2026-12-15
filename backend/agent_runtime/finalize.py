@@ -14,7 +14,7 @@ from .citations import references
 from .context import dumps
 from .loop import AgentSpec, run
 from .limits import CapacityExceeded
-from .verifier import REVIEW_TIMEOUT_SECONDS, review_answer
+from .verifier import REVIEW_TIMEOUT_SECONDS, review_answer, should_review
 
 logger = logging.getLogger(__name__)
 
@@ -87,76 +87,55 @@ async def initial_answer(runtime):
         return {"stopped": stopped, "summary": runtime.root_content}
 
 
-async def _review(runtime, answer, seconds):
-    review = await review_answer(runtime, answer, model=runtime.role_models.get("reviewer"), max_seconds=seconds)
+async def _review(runtime, answer):
+    review = await review_answer(runtime, answer, model=runtime.role_models.get("reviewer"),
+                                 max_seconds=min(REVIEW_TIMEOUT_SECONDS, runtime.context.remaining_seconds))
     runtime.reviews.append(review)
     return review
 
 
-async def review_delivery(runtime, result, sink):
-    """仅正式报告和显式修订运行事后核查；普通对话默认跳过核查，仅消化中途追加要求。"""
-    needs_review = bool(runtime.report_title or runtime.ui_context.get("review_revision"))
-    if not needs_review:
-        pending = runtime.drain("root") if hasattr(runtime, "drain") else []
-        if not pending:
-            runtime.accepting_instructions = False
-            return result
-        task = dumps({
-            "instruction": "只追加交付新增要求，不重复、不改写之前已交付的文字。需要的资料与产物由你调用工具取得。",
-            "existing_answer": runtime.root_content,
-            "additional_user_messages": pending,
-        })
-        try:
-            continuation = await _within_budget(
-                runtime,
-                min(120, runtime.context.remaining_seconds * .65),
-                lambda: run(
-                    runtime,
-                    AgentSpec(agent_id="root", max_turns=4, tools=runtime.registry.available("root", "research_lead")),
-                    task,
-                    transcript=runtime.transcripts.get("root"),
-                ),
-            )
-        except TimeoutError:
-            runtime.accepting_instructions = False
-            return {**result, "stopped": "continuation_deadline"}
-        except CapacityExceeded as exc:
-            if str(exc) != "run_token_budget_exhausted":
-                raise
-            runtime.accepting_instructions = False
-            return {**result, "stopped": "continuation_token_budget"}
-        runtime.accepting_instructions = False
-        return continuation
-    await runtime.emit("answer.completed", {"status": "completed", "review_pending": True})
-    review = await _review(runtime, runtime.root_content, min(REVIEW_TIMEOUT_SECONDS, runtime.context.remaining_seconds))
-    pending = runtime.drain("root")
-    complete = review["status"] == "completed"
-    missing = [item for item in review.get("coverage", []) if not item["met"]]
-    revise = bool(runtime.report_title and complete and review.get("findings"))
-    if not (pending or complete and (missing or revise)):
-        runtime.accepting_instructions = False
-        return result
-    task = dumps({"instruction": (
-        "根据核查意见修订报告，保留有依据的内容；可以继续调用工具，输出完整修订稿。" if revise else
-        "只追加交付尚未完成的事项和新增要求，不重复、不改写之前已交付的文字。需要的资料与产物由你调用工具取得。"),
-        "review": review, "existing_answer": runtime.root_content, "additional_user_messages": pending})
+async def _continue_answer(runtime, review, pending, revise):
     agent_id = "report_revision" if revise else "root"
-    transcript = deepcopy(runtime.transcripts["root"]) if revise else runtime.transcripts["root"]
+    transcript = runtime.transcripts["root"]
+    instruction = "只追加交付新增要求，不重复、不改写之前已交付的文字。需要的资料与产物由你调用工具取得。"
     if revise:
+        instruction = "根据核查意见修订报告，保留有依据的内容；可以继续调用工具，输出完整修订稿。"
+        transcript = deepcopy(transcript)
         runtime.compactors[agent_id] = runtime.compactors["root"]
+    elif review:
+        instruction = "只追加交付尚未完成的事项和新增要求，不重复、不改写之前已交付的文字。需要的资料与产物由你调用工具取得。"
+    task = {"instruction": instruction, "existing_answer": runtime.root_content, "additional_user_messages": pending}
+    if review:
+        task["review"] = review
+    spec = AgentSpec(agent_id=agent_id, max_turns=4, tools=runtime.registry.available("root", "research_lead"))
+    return await _within_budget(runtime, min(120, runtime.context.remaining_seconds * .65),
+                                lambda: run(runtime, spec, dumps(task), transcript=transcript))
+
+
+async def review_delivery(runtime, result, sink):
+    """核查与追加共享一次交付机会，最后一次取走追加要求后关闭入口。"""
+    review = None
+    if should_review(runtime):
+        await runtime.emit("answer.completed", {"status": "completed", "review_pending": True})
+        review = await _review(runtime, runtime.root_content)
+    runtime.accepting_instructions = False
+    pending = runtime.drain("root")
+    complete = review is not None and review["status"] == "completed"
+    missing = complete and any(not item["met"] for item in review.get("coverage", []))
+    revise = bool(complete and runtime.report_title and review.get("findings"))
+    if not (pending or missing or revise):
+        return result
+    phase = "revision" if revise else "continuation"
     try:
-        continuation = await _within_budget(runtime, min(120, runtime.context.remaining_seconds * .65),
-            lambda: run(runtime, AgentSpec(agent_id=agent_id, max_turns=4,
-                tools=runtime.registry.available("root", "research_lead")), task, transcript=transcript))
+        continuation = await _continue_answer(runtime, review, pending, revise)
     except TimeoutError:
-        runtime.accepting_instructions = False
-        return {**result, "stopped": "revision_deadline" if revise else "continuation_deadline"}
+        return {**result, "stopped": f"{phase}_deadline"}
     except CapacityExceeded as exc:
         if str(exc) != "run_token_budget_exhausted":
             raise
-        runtime.accepting_instructions = False
-        return {**result, "stopped": "revision_token_budget" if revise else "continuation_token_budget"}
-    runtime.accepting_instructions = False
+        return {**result, "stopped": f"{phase}_token_budget"}
+    if review is None:
+        return continuation
     if revise and continuation["stopped"] == "completed":
         original = runtime.root_content
         runtime.report_revision = {"content": continuation["summary"], "original": original, "review_id": review["review_id"]}
@@ -165,7 +144,7 @@ async def review_delivery(runtime, result, sink):
             "revision_of": [key for key, block in sink.blocks.items()
                             if block["kind"] == "text" and block.get("content_phase") == "answer"]})
     answer = runtime.report_revision["content"] if runtime.report_revision else runtime.root_content
-    await _review(runtime, answer, min(REVIEW_TIMEOUT_SECONDS, runtime.context.remaining_seconds))
+    await _review(runtime, answer)
     return continuation
 
 

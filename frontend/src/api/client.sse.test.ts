@@ -22,6 +22,40 @@ function sseResponseWithHeaders(
 }
 
 describe('parseSSEStream', () => {
+  it('业务回调失败时保留原始错误，避免对同一事件重新发起网络请求', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(sseResponse([{ type: 'token', run_id: 'r1', seq: 1, content: 'A' }]));
+    vi.stubGlobal('fetch', fetchMock);
+    const error = new Error('consumer_failure');
+    await expect(apiClient.sendMessageStream({ query: '数据' }, { onToken() { throw error; } }, {
+      reconnectDelaysMs: [0, 0],
+    })).rejects.toBe(error);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('接收跨字节分片、无空格前缀和末尾无换行的终态', async () => {
+    const bytes = new TextEncoder().encode('data:{"type":"token","content":"价格"}\r\n\r\ndata: {"type":"done"}');
+    const stream = new ReadableStream({ start(controller) {
+      for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+      controller.close();
+    } });
+    const onToken = vi.fn();
+    const onDone = vi.fn();
+    await parseSSEStream(new Response(stream), { onToken, onDone });
+    expect(onToken).toHaveBeenCalledExactlyOnceWith('价格');
+    expect(onDone).toHaveBeenCalledOnce();
+  });
+
+  it('禁用读超时时，主动取消仍能结束挂起的读取', async () => {
+    const cancel = vi.fn();
+    const controller = new AbortController();
+    const pending = parseSSEStream(new Response(new ReadableStream({ cancel })), {}, {
+      signal: controller.signal, readTimeoutMs: 0,
+    });
+    controller.abort();
+    await pending;
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('finishes delivery on done without waiting for the server to close the connection', async () => {
     const cancelled = vi.fn();
     const stream = new ReadableStream({ start(controller) {
@@ -256,6 +290,19 @@ describe('withStreamGuards', () => {
 });
 
 describe('chat SSE auto resume', () => {
+  it('恢复请求失败后跳过旧响应体，从最后确认的序号继续', async () => {
+    const first = sseResponseWithHeaders([{ type: 'token', seq: 8, content: 'A' }], { 'X-Run-Id': 'r8' });
+    const acquire = vi.spyOn(first.body!, 'getReader');
+    const fetchMock = vi.fn().mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(sseResponse([{ type: 'done', seq: 9, response: 'A' }]));
+    vi.stubGlobal('fetch', fetchMock);
+    const onDone = vi.fn();
+    await apiClient.sendMessageStream({ query: '测试恢复' }, { onDone }, { reconnectDelaysMs: [0, 0] });
+    expect(acquire).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[2][0]).toContain('/r8/events?after_seq=8');
+    expect(onDone).toHaveBeenCalledOnce();
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
   });

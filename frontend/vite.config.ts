@@ -17,6 +17,7 @@ const applicationVersion: Plugin = {
 
 const versionedServiceWorkerRegistration = {
   name: 'versioned-service-worker-registration',
+  apply: 'build' as const,
   transformIndexHtml() {
     return [
       {
@@ -108,37 +109,17 @@ export default defineConfig({
     'import.meta.env.VITE_APP_BUILD_ID': JSON.stringify(serviceWorkerBuildId),
   },
   build: {
-    // ECharts is intentionally kept in its own vendor chunk; raise warning limit
-    // so build output reflects actionable warnings only.
+    // 图表按需加载，包名精确匹配可避免 react-markdown、图标等误入 React 核心包。
     chunkSizeWarningLimit: 1500,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return
-
-          if (id.includes('react-dom') || id.includes('react-router-dom') || id.includes('react')) {
-            return 'vendor-react'
-          }
-          if (id.includes('echarts')) {
-            return 'vendor-echarts'
-          }
-          if (
-            id.includes('react-markdown') ||
-            id.includes('remark-gfm') ||
-            id.includes('/remark-') ||
-            id.includes('/rehype-') ||
-            id.includes('/unified') ||
-            id.includes('/mdast-')
-          ) {
-            return 'vendor-markdown'
-          }
-          if (id.includes('framer-motion')) {
-            return 'vendor-motion'
-          }
-          if (id.includes('lucide-react')) {
-            return 'vendor-icons'
-          }
-          return 'vendor-misc'
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-echarts', test: /node_modules[\\/](echarts|zrender)[\\/]/ },
+            { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/ },
+            { name: 'vendor-markdown', test: /node_modules[\\/](react-markdown|remark-|rehype-|unified|mdast-)/ },
+            { name: 'vendor-icons', test: /node_modules[\\/]lucide-react[\\/]/ },
+          ],
         },
       },
     },

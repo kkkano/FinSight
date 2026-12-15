@@ -643,6 +643,7 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
                     type="button"
                     data-command-index={index}
                     role="option"
+                    aria-label={action.label}
                     aria-selected={isActive}
                     onClick={() => executeAction(action)}
                     className="flex min-w-0 flex-1 items-center gap-3 px-1 py-1 text-sm text-left cursor-pointer"

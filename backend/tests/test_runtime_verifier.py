@@ -372,11 +372,12 @@ async def test_model_failure_is_unavailable_without_exposing_exception_details(m
     assert runtime.reviewers[-1]._closed
 
 
-def test_should_review_uses_actual_data_calls_and_ignores_control_calls():
+def test_should_review_follows_delivery_mode():
     from types import SimpleNamespace
-    runtime = SimpleNamespace(registry=SimpleNamespace(attempts=[]), base_tools={})
+    runtime = SimpleNamespace(report_title=None, ui_context={})
     assert verifier.should_review(runtime) is False
-    runtime.registry.attempts.append({"name": "update_plan", "data_refs": []})
-    assert verifier.should_review(runtime) is False
-    runtime.registry.attempts.append({"name": "read_data", "data_refs": ["h_existing"]})
+    runtime.ui_context["review_revision"] = {"review_id": "review-1"}
+    assert verifier.should_review(runtime) is True
+    runtime.ui_context.clear()
+    runtime.report_title = "正式报告"
     assert verifier.should_review(runtime) is True

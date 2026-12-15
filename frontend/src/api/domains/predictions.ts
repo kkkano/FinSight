@@ -88,7 +88,7 @@ export function toPredictionFailure(error: unknown): PredictionFailure {
 }
 
 async function parseErrorResponse(response: Response): Promise<PredictionApiError> {
-  let payload: unknown = null;
+  let payload: unknown;
   try {
     payload = await response.json();
   } catch {

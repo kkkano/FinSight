@@ -631,13 +631,13 @@ test('D7 外观与推理偏好刷新后生效，历史免确认配置不会进�
   await expect(page.getByRole('checkbox', { name: '显示供应商原始推理' })).toBeChecked();
   await page.getByRole('button', { name: '深色', exact: true }).click();
   await expect(page.locator('html')).toHaveClass(/dark/);
-  await page.getByRole('radio', { name: '红涨绿跌', exact: true }).check();
+  await page.getByText('红涨绿跌（A股）', { exact: true }).click();
   await expect(page.getByRole('checkbox', { name: '自选增删免确认' })).toHaveCount(0);
   await page.getByRole('button', { name: '关闭设置', exact: true }).click();
   await page.reload();
   await expect(page.locator('html')).toHaveClass(/dark/);
   await page.getByTestId('sidebar-nav-settings').click();
-  await expect(page.getByRole('radio', { name: '红涨绿跌', exact: true })).toBeChecked();
+  await expect(page.getByRole('radio', { name: '红涨绿跌（A股）', exact: true })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: '自选增删免确认' })).toHaveCount(0);
   await page.getByRole('button', { name: '关闭设置', exact: true }).click();
   await send(page);

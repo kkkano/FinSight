@@ -1,6 +1,6 @@
 # FinSight 前端
 
-更新：2026-11-13。React 19、TypeScript、Vite、Tailwind 与 Zustand。当前布局和研究事件见[设计合同](../DESIGN.md)与[架构](../docs/01_ARCHITECTURE.md)；实际部署与登录验收见运行手册。
+更新：2026-12-14。React 19、TypeScript、Vite、Tailwind 与 Zustand。当前布局和研究事件见[设计合同](../DESIGN.md)与[架构](../docs/01_ARCHITECTURE.md)；实际部署与登录验收见运行手册。
 
 ## 页面与身份
 
@@ -50,7 +50,7 @@ flowchart LR
 
 ## 开发与验证
 
-Node.js 20.19+ 或 22.12+，使用当前 npm 锁文件。
+Node.js 26（CI 与镜像构建使用 26，本地已验证 24.14.1），使用当前 npm 锁文件。
 
 ```bash
 npm ci
@@ -72,3 +72,11 @@ VITE_API_BASE_URL 和 Supabase 公开项目 URL/publishable key 可进入前端�
 index.css 定义唯一主题变量和正文 fs-prose，按用途拆分的 CSS 管公共组件，ChatDesign.module.css 管对话布局。语义色与字体见[Token 说明](src/styles/tokens.md)，修改遵循现有设计合同，不另建主题。
 
 构建生成 app-version.json，发布与实际镜像绑定，构建成功不等于上线。HTTP/SSE/产物、恢复和发布门槛见[事件合同](../docs/execution-event-contract.md)、[图表规范](../docs/REPORT_CHART_SPEC.md)与[运行手册](../docs/11_PRODUCTION_RUNBOOK.md)。
+
+## 图表与流式执行维护
+
+`components/SmartChart.ts` 保留公共导入入口。`components/charts/smart/` 分别维护类型、解析、来源、基础图表、行情图、比较、估值和渲染，`options.ts` 的类型映射覆盖全部图表类型。ECharts 引擎按需加载。
+
+SSE 的原生事件投影、兼容分派和读取边界集中在 `api/sse.ts`，重连由 `api/domains/chat.ts` 按 run 和游标管理。`useChatStream.ts` 负责会话作用域、请求快照与权威交付恢复。浏览器测试截图写入 `frontend/test-results/` 或 `.omx/artifacts/`，历史文档证据保持原日期。
+
+构建使用 Vite 8 与原生 Rolldown，测试使用 Vitest 5，Lint 使用 ESLint 10。TypeScript 维持 OpenAPI 生成器支持的 5.9；Tailwind 保持现有 3.4 样式合同。依赖以 npm 锁文件为准。

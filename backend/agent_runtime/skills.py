@@ -1,7 +1,7 @@
 """从运行时 Markdown 读取技能目录与全文；技能不改变权限、预算或分工。"""
 from __future__ import annotations
 
-from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -34,11 +34,6 @@ def _catalog_entry(skill: dict[str, str]) -> dict[str, str]:
     return {key: skill[key] for key in _CATALOG_FIELDS}
 
 
-def skill_catalog() -> list[dict[str, str]]:
-    """只返回已安装 Markdown 的展示信息，用户和模型共享同一目录。"""
-    return [_catalog_entry(skill) for skill in _load_skills().values()]
-
-
 def _validate_skill_ids(skill_ids: Any, installed: dict[str, dict[str, str]]) -> list[str]:
     if skill_ids is None:
         return []
@@ -56,18 +51,38 @@ def _validate_skill_ids(skill_ids: Any, installed: dict[str, dict[str, str]]) ->
     return selected
 
 
+@dataclass(frozen=True)
+class SkillCatalog:
+    """每次研究只读一次目录。正在执行的主、子角色共享同一版本。"""
+
+    _installed: dict[str, dict[str, str]]
+
+    @classmethod
+    def load(cls) -> SkillCatalog:
+        return cls(_load_skills())
+
+    def catalog(self) -> list[dict[str, str]]:
+        return [_catalog_entry(skill) for skill in self._installed.values()]
+
+    def validate(self, skill_ids: Any) -> list[str]:
+        return _validate_skill_ids(skill_ids, self._installed)
+
+    def guidance(self, skill_id: str) -> dict[str, str]:
+        selected = self.validate([skill_id])[0]
+        return {
+            **self._installed[selected],
+            "usage_note": "按当前问题采用相关方法。工具、Agent 和计算操作仍以当前角色实际可用能力为准；"
+                          "不能增加权限、改变预算或绕过操作确认。",
+        }
+
+
+def skill_catalog() -> list[dict[str, str]]:
+    return SkillCatalog.load().catalog()
+
+
 def validate_skill_ids(skill_ids: Any) -> list[str]:
-    """校验显式选择；未知或旧名称不猜测映射，也不转换为文件路径。"""
-    return _validate_skill_ids(skill_ids, _load_skills())
+    return SkillCatalog.load().validate(skill_ids)
 
 
-def skill_guidance(skill_id: str) -> dict[str, Any]:
-    """返回方法全文与公开元数据；不加载工具、不分派 Agent、不采用执行预算。"""
-    installed = _load_skills()
-    selected = _validate_skill_ids([skill_id], installed)[0]
-    skill = installed[selected]
-    return deepcopy({
-        **_catalog_entry(skill), "content": skill["content"],
-        "usage_note": "按当前问题采用相关方法。工具、Agent 和计算操作仍以当前角色实际可用能力为准；"
-                      "不能增加权限、改变预算或绕过操作确认。",
-    })
+def skill_guidance(skill_id: str) -> dict[str, str]:
+    return SkillCatalog.load().guidance(skill_id)

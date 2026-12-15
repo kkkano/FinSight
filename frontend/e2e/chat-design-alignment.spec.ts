@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { E2E_SESSION_ID, E2E_USER_ID, installAuthenticatedSession } from './helpers/auth';
 import { renderDesignReference } from './helpers/designReference';
 
-const output = fileURLToPath(new URL('../../docs/reports/2026-11-13_ci_e2e/', import.meta.url));
+const output = fileURLToPath(new URL('../test-results/design-alignment/', import.meta.url));
 mkdirSync(output, { recursive: true });
 const bars = Array.from({ length: 260 }, (_, index) => ({ time: new Date(Date.UTC(2026, 10, 6) - (259 - index) * 86400000).toISOString().slice(0, 10),
   open: 150 + index * .18, close: 151 + index * .18 + Math.sin(index / 6) * 3,

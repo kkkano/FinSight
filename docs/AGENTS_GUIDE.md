@@ -1,6 +1,6 @@
 # FinSight Agent 指南
 
-文档校准：2026-12-13。本文描述当前源码的主研究员、专业角色、工具与交付合同（含 2026-12-13 核查预算预留、预算耗尽对称收尾、追问分类型 TTL 自动恢复、`RunData` 串行脏状态落盘与 `strict_selection` 句柄过滤）。完整质量、验收及实际部署状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)，不以实现或单个探针推定验收通过。
+文档校准：2026-12-14。本文描述当前源码的主研究员、专业角色、工具与交付合同（含 2026-12-13 核查预算预留、预算耗尽对称收尾、追问分类型 TTL 自动恢复、`RunData` 串行脏状态落盘与 `strict_selection` 句柄过滤）。完整质量、验收及实际部署状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)，不以实现或单个探针推定验收通过。
 
 ## 唯一研究循环
 
@@ -11,7 +11,10 @@
 | 模块 | 责任 |
 |---|---|
 | `loop.py` | 原生模型流、工具回传、连续 transcript、共享预算与取消 |
-| `registry.py` | 实际工具参数校验、角色与调用作用域、信封适配、资料登记 |
+| `tool_spec.py` | 工具 schema、JSON 参数解析与执行前校验 |
+| `financial_tools.py` | 金融工具装配、数据源快照及真实行情派生字段 |
+| `registry.py` | 角色与调用作用域、共享并发、信封适配、资料登记 |
+| `skills.py` | 每轮只读取一次的 `SkillCatalog`，主研究员与专业角色共享版本 |
 | `envelope.py`、`adapters/` | `ToolResult` 与按 kind 的模型/界面投影 |
 | `profiles.py` | Price、Technical、Fundamental、News、Macro、Risk、Deep Search 的声明性角色 |
 | `prompts/`、`skills/` | 系统提示词、核查提示词、可读取的 Markdown 研究方法 |
@@ -37,7 +40,9 @@ flowchart TD
     METHOD --> TRANSCRIPT
     TRANSCRIPT --> LEAD
     SELECT --> ANSWER[实际回答与数据产物]
-    ANSWER -->|预留 review_reserve| REVIEW[只读核查 / 元数据摘要]
+    ANSWER --> MODE{正式报告或显式修订}
+    MODE -->|是| REVIEW[只读核查 / 元数据摘要]
+    MODE -->|普通聊天| FINAL
     REVIEW --> FINAL[单事务原子落库 4 表]
 ```
 
@@ -84,9 +89,17 @@ flowchart TD
 
 扩展工具先接入实际 schema、信封、角色权限和资料登记，再增加对应研究方法与回归样本。扩展技能只写方法和现有工具的正确用法；不能把每种用户措辞写成工具召回规则，也不能让技能暗中授予写操作权限。
 
+## 扩展与运行期切换
+
+金融工具的结构合同集中在 `tool_spec.py`，装配集中在 `financial_tools.py`。通过 `adapters.set_provider(name, provider)` 替换已登记金融工具的同步数据源，传入 `None` 恢复默认。数据源返回原始数据，统一适配器负责信封、来源与失败语义。注册时拒绝内部控制工具和异步实现；现有供应商后台线程、调用合并、缓存、截止时间和取消行为由注册表管理。
+
+`financial_tools()` 在研究创建时固定 provider 快照。`SkillCatalog` 在同一时刻读取 Markdown 目录，主研究员和专业角色共用该快照。替换数据源或技能内容后，新研究读取新版本，已经开始的研究保持一致。
+
+完成、失败、中断和取消的同会话前序运行均可恢复已保存资料，不重新执行旧任务。续研复用 transcript；新要求在下一次模型调用前合入。最后一轮收到的要求留给交付追加，交付最终取出队列时关闭追加入口，防止出现已经受理但无法交付的要求。
+
 ## 只读核查与交付
 
-本轮调用过数据工具的回答默认核查，报告模式与用户显式修订请求必须核查。核查员接收原问题、已生成答案、实际数据索引、来源及产物清单。
+普通聊天默认跳过事后核查，仍处理已受理的追加要求；报告模式与用户显式修订请求必须核查。核查员接收原问题、已生成答案、实际数据索引、来源及产物清单。
 
 - 独立 Runtime/RunContext 使用父运行的 owner、资料、预算和用量；默认父模型，可显式传入其他核查模型。
 - 最多 4 轮、90 秒，只开放 `read_data/run_python/submit_review`。

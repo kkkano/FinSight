@@ -7,9 +7,31 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.agent_runtime.adapters import ADAPTERS, TOOL_KINDS, adapt_result, invoke_adapter
+from backend.agent_runtime.adapters import ADAPTERS, TOOL_KINDS, adapt_result, invoke_adapter, set_provider
 from backend.agent_runtime.context import tokens
 from backend.agent_runtime.envelope import to_model, to_ui
+
+
+def test_provider_changes_only_affect_new_tool_sets(monkeypatch):
+    from backend.agent_runtime.registry import financial_tools
+    from backend.services import market_data_gateway
+
+    gateway = SimpleNamespace(get_quote=lambda ticker: {"price": 3})
+    monkeypatch.setattr(market_data_gateway, "get_market_data_gateway", lambda: gateway)
+    name = "get_stock_price"
+    try:
+        set_provider(name, lambda args: {"price": 1})
+        first = financial_tools()[name]
+        set_provider(name, lambda args: {"price": 2})
+        second = financial_tools()[name]
+    finally:
+        set_provider(name, None)
+    default = financial_tools()[name]
+    assert first.openai() == second.openai() == default.openai()
+    assert [tool.invoke({"ticker": "AAPL"})["data"]["price"] for tool in (first, second, default)] == [1, 2, 3]
+    for internal in ("propose_action", "read_data", "run_python", "render_table"):
+        with pytest.raises(ValueError, match="tool_adapter_not_registered"):
+            set_provider(internal, lambda args: {})
 
 
 def test_catalog_covers_all_current_financial_and_runtime_tools():

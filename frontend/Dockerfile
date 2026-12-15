@@ -1,9 +1,9 @@
 # FinSight Frontend — Multi-stage Dockerfile
-# Stage 1: build  (node:20-alpine)
+# Stage 1: build  (node:26-alpine)
 # Stage 2: serve  (nginx:alpine)
 
 # ── Stage 1: Build ────────────────────────────────────────────────────────
-FROM node:20-alpine AS builder
+FROM node:26-alpine AS builder
 
 WORKDIR /app
 

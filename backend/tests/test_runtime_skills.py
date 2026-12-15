@@ -163,3 +163,15 @@ def test_guidance_and_catalog_return_detached_values_without_private_metadata(tm
 def test_guidance_rejects_unknown_skill_instead_of_loading_arbitrary_instructions():
     with pytest.raises(ValueError, match="^skill_not_found$"):
         skills.skill_guidance("../../unknown-skill")
+
+
+def test_running_agents_keep_their_skill_version_during_reload(tmp_path, monkeypatch):
+    monkeypatch.setattr(skills, "_SKILLS_DIR", tmp_path)
+    header = "---\nname: fixture\ntitle: 测试方法\nwhen: 测试\n---\n"
+    path = tmp_path / "fixture.md"
+    path.write_text(header + "原版", encoding="utf-8")
+    running = make_registry({"skill_ids": ["fixture"]})
+    path.write_text(header + "新版", encoding="utf-8")
+    assert running.selected_skill_context()[0]["content"] == "原版"
+    assert running.available("child", "news", 1)["load_skill"].invoke({"name": "fixture"}).data == "原版"
+    assert make_registry({"skill_ids": ["fixture"]}).selected_skill_context()[0]["content"] == "新版"

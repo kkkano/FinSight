@@ -104,9 +104,13 @@ async def test_dataset_projection_uses_declared_full_row_count(runtime, total):
     assert rt.data.records[ref]["output"] == {"rows": rows}
 
 
-def test_financial_serialization_keeps_non_finite_missing_values_as_null(monkeypatch):
-    from backend.agent_runtime import registry
-    from backend.agent_runtime.envelope import ToolResult
-    monkeypatch.setattr(registry, "invoke_adapter", lambda *args: ToolResult(status="ok", kind="quote", data={"price": float("nan")}))
-    result = registry.financial_tools()["get_stock_price"].invoke({"ticker": "AAPL"})
+def test_financial_serialization_keeps_non_finite_missing_values_as_null():
+    from backend.agent_runtime.adapters import set_provider
+    from backend.agent_runtime.registry import financial_tools
+
+    set_provider("get_stock_price", lambda args: {"price": float("nan")})
+    try:
+        result = financial_tools()["get_stock_price"].invoke({"ticker": "AAPL"})
+    finally:
+        set_provider("get_stock_price", None)
     assert result["data"]["price"] is None
