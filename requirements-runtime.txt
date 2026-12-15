@@ -82,7 +82,7 @@ langsmith>=0.1.0
 langfuse>=2.0.0,<4.0.0
 
 # FastAPI & Web Server
-fastapi==0.122.0
+fastapi==0.135.3
 uvicorn[standard]==0.38.0
 APScheduler==3.10.4
 
