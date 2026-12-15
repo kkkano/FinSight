@@ -1,18 +1,19 @@
 # FinSight 生产发布 Runbook
 
-更新：2026-12-14。本文区分当前源码、发布候选和实际生产观测；模型质量、验收、发布及观察的完成状态只维护在首表。
+更新：2026-12-15。本文区分当前源码、发布候选和实际生产观测；模型质量、验收、发布及观察的完成状态只维护在首表。
 
-## 当前发布状态（2026-12-14）
+## 当前发布状态（2026-12-15）
 
 | 范围 | 当前事实 |
 |---|---|
-| 线上基线 | `review-plan-a-20261214-ba866bea`，后端与前端均健康。当前软链接指向该发布目录 |
-| 本次候选 | 工具协议/数据源/技能快照拆分、图表模块化、续研及 SSE 回放修复。本地验证已通过，准备生产切换 |
-| 本地验证 | 最终源码后端 2425 passed / 50 skipped，覆盖率 79.72%；前端 570 passed；浏览器 123 passed；RAG 快测 31 passed，Lint、构建、OpenAPI 重生与生产依赖审计通过 |
-| 数据保护 | 27 个冻结预测依赖在本地和运行镜像的 SHA-256 全部匹配。数据库 schema 为 `20261003_0006` |
+| 线上已部署 | `modular-20261215-c111e710`（提交 `c111e710`，含重构提交 `4949a0fe` 与 `fastapi==0.135.3` 对齐）。后端镜像 `351eb6ebe74c`、前端镜像 `9cd2649a2332` 均健康，`/home/ubuntu/finsight-current` 已指向该目录。`finsight-postgres`、`finsight-prediction-watchdog-1` 与 `finsight-compute-dispatcher-1` 保持原状 |
+| 回滚基线 | `review-plan-a-20261214-ba866bea`（后端 `bdc56a171042`、前端 `54c1850f00b0`）已完整保留在 `/home/ubuntu/finsight-releases/`，可随时切换回滚 |
+| 自动与本地验证 | GitHub Actions [CI 49497298451](https://github.com/kkkano/FinSight/actions/runs/49497298451)（提交 `c111e710`）全部 8 个阶段通过。本地后端 2425 passed / 50 skipped（覆盖率 79.72%）、隔离 PostgreSQL 含非特权角色 RLS 全部通过、RAG 快测 31 passed、前端 570 passed、E2E 123 passed、ESLint 0 error、`npm audit --omit=dev --audit-level=high` 0 漏洞 |
+| 线上验收 | 容器探针 `/livez`、`/readyz`（含数据库、认证、行情、LLM 与 RAG `BAAI/bge-m3` 2304 文档 `pending=0`）与 `/health` 全绿；公网 `https://finsight-ai.chat/app-version.json` 命中 `modular-20261215-c111e710`，首页与 `https://api.finsight-ai.chat/readyz`、`/api/auth/providers`、`/api/stock/price/AAPL` 返回 200；匿名访问 `/api/skills`、`/api/conversations`、`/api/execute` 返回 401 |
+| 数据保护 | 27 个冻结预测依赖在本地、旧基线与新后端镜像中的 SHA-256 全部匹配，`tests/agent_eval/reference/` 未进入生产镜像，OpenAPI 快照精确一致。数据库 schema 为 `20261003_0006` |
 | 备份恢复 | UTC `2026-12-15T05:21:22Z` 完成新备份，581900387 字节；隔离无网络容器完整恢复，6 张业务表行数匹配，`verified.json` 和 SHA256SUMS 留在私有备份目录 |
-| 空间清理 | 删除 32 个过期上传包、较早的一份数据库转储和 13 个旧镜像标签。可用空间从约 4.6 GiB 增至约 9.1 GiB；保留近期回滚镜像和两份数据库备份 |
-| 实际缺口 | 隔离 PostgreSQL 35 项均已补验，包含非特权角色租户隔离。另有 Linux 计算与离线隔离 12 项、私有录制 3 项未覆盖。尚无可用的线上 QA 账号 |
+| 空间清理 | 删除 32 个过期上传包、较早的一份数据库转储、21 个过期镜像标签（含未上线候选 `modular-20261214-4949a0fea0`）及 11 月历史发布目录，仅保留线上版与回滚基线。部署新完整后端镜像后可用空间为 8.3 GiB（清理前约 4.6 GiB） |
+| 实际缺口 | 尚无可用的线上 QA 账号，未执行登录态端到端研究流验收；本地 Windows 未覆盖 Linux 计算与离线隔离 12 项及私有录制 3 项 |
 
 下列记录是其标注日期的历史事实。当前发布身份和验收状态以本表及最终回执为准。
 
