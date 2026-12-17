@@ -1,19 +1,17 @@
 # FinSight 生产发布 Runbook
 
-更新：2026-12-15。本文区分当前源码、发布候选和实际生产观测；模型质量、验收、发布及观察的完成状态只维护在首表。
+更新：2026-12-17。发布身份与本次验证范围以首表为准。
 
-## 当前发布状态（2026-12-15）
+## 当前发布状态（2026-12-17）
 
 | 范围 | 当前事实 |
 |---|---|
-| 线上已部署 | `modular-20261215-c111e710`（提交 `c111e710`，含重构提交 `4949a0fe` 与 `fastapi==0.135.3` 对齐）。后端镜像 `351eb6ebe74c`、前端镜像 `9cd2649a2332` 均健康，`/home/ubuntu/finsight-current` 已指向该目录。`finsight-postgres`、`finsight-prediction-watchdog-1` 与 `finsight-compute-dispatcher-1` 保持原状 |
-| 回滚基线 | `review-plan-a-20261214-ba866bea`（后端 `bdc56a171042`、前端 `54c1850f00b0`）已完整保留在 `/home/ubuntu/finsight-releases/`，可随时切换回滚 |
-| 自动与本地验证 | GitHub Actions [CI 49497298451](https://github.com/kkkano/FinSight/actions/runs/49497298451)（提交 `c111e710`）全部 8 个阶段通过。本地后端 2425 passed / 50 skipped（覆盖率 79.72%）、隔离 PostgreSQL 含非特权角色 RLS 全部通过、RAG 快测 31 passed、前端 570 passed、E2E 123 passed、ESLint 0 error、`npm audit --omit=dev --audit-level=high` 0 漏洞 |
-| 线上验收 | 容器探针 `/livez`、`/readyz`（含数据库、认证、行情、LLM 与 RAG `BAAI/bge-m3` 2304 文档 `pending=0`）与 `/health` 全绿；公网 `https://finsight-ai.chat/app-version.json` 命中 `modular-20261215-c111e710`，首页与 `https://api.finsight-ai.chat/readyz`、`/api/auth/providers`、`/api/stock/price/AAPL` 返回 200；匿名访问 `/api/skills`、`/api/conversations`、`/api/execute` 返回 401 |
-| 数据保护 | 27 个冻结预测依赖在本地、旧基线与新后端镜像中的 SHA-256 全部匹配，`tests/agent_eval/reference/` 未进入生产镜像，OpenAPI 快照精确一致。数据库 schema 为 `20261003_0006` |
-| 备份恢复 | UTC `2026-12-15T05:21:22Z` 完成新备份，581900387 字节；隔离无网络容器完整恢复，6 张业务表行数匹配，`verified.json` 和 SHA256SUMS 留在私有备份目录 |
-| 空间清理 | 删除 32 个过期上传包、较早的一份数据库转储、21 个过期镜像标签（含未上线候选 `modular-20261214-4949a0fea0`）及 11 月历史发布目录，仅保留线上版与回滚基线。部署新完整后端镜像后可用空间为 8.3 GiB（清理前约 4.6 GiB） |
-| 实际缺口 | 尚无可用的线上 QA 账号，未执行登录态端到端研究流验收；本地 Windows 未覆盖 Linux 计算与离线隔离 12 项及私有录制 3 项 |
+| 生产版本 | `runtime-20261217-d4091e5d`，应用提交 `d4091e5d`。后端 `bf6cfa4d1d34`、前端 `3d5505b7dede`。UTC 10:25:13 完成切换，`finsight-current` 与公网构建号一致。回执为 `finsight-shared/rollout-runtime-20261217-d4091e5d.json` |
+| 立即回滚 | 上一目录 `modular-20261215-c111e710`。其后端同名标签已偏离上次实际运行镜像。回滚时在上一目录为 Compose 命令显式指定 `BACKEND_IMAGE_TAG=rollback-20261217-351eb6ebe74c`，核对后端 `351eb6ebe74c`、前端 `9cd2649a2332`。已核对镜像与 Compose 解析结果，实际回滚尚未演练 |
+| 本地检查 | 后端与 Agent 评测 2428 通过、50 跳过、覆盖率 79.79%，搜索相关复测 111 通过。前端 81 个文件共 570 项通过，ESLint 和生产构建通过。远端检查见 [GitHub Actions 50030814797](https://github.com/kkkano/FinSight/actions/runs/50030814797) |
+| 发布核验 | 复用已核对的运行镜像依赖层，复制后端源码及本地构建的前端产物。独立容器导入成功，71 项文件 SHA-256 校验通过，含 27 个冻结预测依赖。镜像排除了 `tests/agent_eval/reference/`。数据库版本 `20261003_0006`，切换前有效研究租约为零。上次可核对的备份恢复回执为 2026-12-15 UTC 05:21:22 |
+| 线上验收 | 直连 `/livez`、`/readyz`、`/health` 和公网首页、`/readyz`、`/api/auth/providers`、`/api/stock/price/AAPL` 均返回 200。匿名访问 `/api/skills`、`/api/conversations`、`POST /api/execute` 均返回 401。复查时两个容器均 healthy，重启次数为零 |
+| 验收范围 | 本次记录覆盖切换后即时观测。线上登录态同一 run 的研究、落盘、回放及 24 小时观察仍待验证 |
 
 下列记录是其标注日期的历史事实。当前发布身份和验收状态以本表及最终回执为准。
 
@@ -248,11 +246,11 @@ Alembic 迁移先在隔离库验证旧 revision 到镜像 head、事务失败回
 
 ## 6. 镜像与顺序部署
 
-镜像在发布前构建/验证/导出哈希，服务器校验并导入精确 tag。后端、前端、可选 compute job/dispatcher 与 local-ml worker 分开镜像；API 不包含 Torch/Transformers/FlagEmbedding 等本地 ML 依赖。
+发布前核对镜像与源码哈希。完整镜像在构建机生成并按精确 tag 导入。仅源码变动时，可在核对运行镜像 ID、依赖清单及 Compose 一致后，使用固定基底和已构建产物在服务器离线组装复制层，并在隔离容器内检查最终文件。后端、前端、可选 compute job/dispatcher 与 local-ml worker 分开镜像；API 不包含 Torch/Transformers/FlagEmbedding 等本地 ML 依赖。
 
 1. 核对 release manifest、实际镜像 ID、安全配置、Compose 项目/卷和兼容回滚点；有活跃研究时先按合同排空，不直接切走运行。
 2. 如有迁移，停止会写入相关数据的本轮服务，执行经过验证的事务；失败回滚并恢复旧服务，不继续使用半迁移数据。
-3. 沿用第 4 节 Compose 前缀，以 `up -d --no-build --no-deps backend` 启动新后端。这是获授权发布时的操作形式，文档核对不执行启动，也不在小内存生产机重新构建镜像。
+3. 沿用第 4 节 Compose 前缀，以 `up -d --no-build --no-deps backend` 启动新后端。依赖安装和前端编译在构建机完成。
 4. 正常健康发布必须后端直连与同源代理 `/readyz` 均通过，再依次启动前端及已授权的独立 profile 服务。当前角色与预测开关不因发布自动改变。
 5. `compute` 只有明确配置/资源允许才作为可选服务启动；资源拒绝与真实成功作业各自记录，不沿用旧容量快照。默认不执行任何启动 `rag-inference` 的命令。
 6. 检查运行镜像 ID、前端 `app-version.json`、当前软链接与 release 对应；记录 probe、迁移和 canary 状态。
