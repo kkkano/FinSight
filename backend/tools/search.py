@@ -2,7 +2,6 @@ import logging
 import os
 import re
 import time
-from typing import List
 
 from .env import EXA_API_KEY, TAVILY_API_KEY
 from .utils import _normalize_published_date
@@ -322,7 +321,7 @@ def _merge_search_results(results: list, query: str) -> str:
         merged_parts.append("\n\n")
     
     merged_parts.append("=" * 60 + "\n")
-    merged_parts.append(f"💡 提示: 以上结果来自多个搜索源，请综合参考以获得最准确的信息。\n")
+    merged_parts.append("💡 提示: 以上结果来自多个搜索源，请综合参考以获得最准确的信息。\n")
     
     return "".join(merged_parts)
 
@@ -490,7 +489,7 @@ def _search_with_tavily(query: str) -> str:
 
         # 如果是 API key 相关错误，给出更明确的提示
         if "api" in error_msg.lower() or "key" in error_msg.lower() or "auth" in error_msg.lower():
-            logger.info(f"[Search] 提示: 请检查 TAVILY_API_KEY 是否正确配置")
+            logger.info("[Search] 提示: 请检查 TAVILY_API_KEY 是否正确配置")
 
         raise Exception(f"Tavily API 错误: {error_msg}")
 

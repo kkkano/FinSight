@@ -416,3 +416,22 @@ async def test_last_turn_keeps_instruction_for_delivery_continuation(make_runtim
     runtime, _model, _events = make_runtime([text_turn("原答复")], after_chunk=after_chunk)
     await runtime.run_agent(max_turns=1)
     assert runtime.drain("root") == [{"role": "user", "content": "最后一轮到达的要求"}]
+
+
+@pytest.mark.asyncio
+async def test_terminal_turn_only_executes_the_advertised_submission(make_runtime):
+    invoked = []
+
+    def handle(args):
+        invoked.append(args["value"])
+        return ToolResult(status="ok", kind="control", data=args)
+
+    tools = {name: control_tool(name, handle) for name in ("lookup", "submit_review")}
+    runtime, model, _ = make_runtime([tool_turn(
+        ("a", "lookup", {"value": "extra"}), ("b", "submit_review", {"value": "done"}),
+    )])
+    spec = loop.AgentSpec(max_turns=1, tools=tools, terminal_tools=("submit_review",))
+    outcome = await loop.run(runtime, spec, "核查")
+    assert [tool["function"]["name"] for tool in model.inputs[0]["tools"]] == ["submit_review"]
+    assert invoked == ["done"]
+    assert outcome["stopped"] == "completed"

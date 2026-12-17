@@ -1,6 +1,6 @@
 # FinSight Agent 指南
 
-文档校准：2026-12-14。本文描述当前源码的主研究员、专业角色、工具与交付合同（含 2026-12-13 核查预算预留、预算耗尽对称收尾、追问分类型 TTL 自动恢复、`RunData` 串行脏状态落盘与 `strict_selection` 句柄过滤）。完整质量、验收及实际部署状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)，不以实现或单个探针推定验收通过。
+文档校准：2026-12-17。本文描述主研究员、专业角色、工具和交付合同。线上版本与验收范围见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 唯一研究循环
 
@@ -13,8 +13,11 @@
 | `loop.py` | 原生模型流、工具回传、连续 transcript、共享预算与取消 |
 | `tool_spec.py` | 工具 schema、JSON 参数解析与执行前校验 |
 | `financial_tools.py` | 金融工具装配、数据源快照及真实行情派生字段 |
-| `registry.py` | 角色与调用作用域、共享并发、信封适配、资料登记 |
-| `skills.py` | 每轮只读取一次的 `SkillCatalog`，主研究员与专业角色共享版本 |
+| `tool_catalog.py` | 内置工具的 schema、处理函数、主研究员专属工具和选区白名单 |
+| `turn_budget.py` | 确定本轮可执行工具，为最终回答与核查预留预算 |
+| `selection.py` | 按 URL、文档 ID 和完整的计算输入链检查可见性 |
+| `registry.py` | 校验本轮授权与参数，合并并发查询，适配信封并登记资料 |
+| `skills.py` | 每次研究加载一次的 `SkillCatalog`，主研究员与专业角色共享版本 |
 | `envelope.py`、`adapters/` | `ToolResult` 与按 kind 的模型/界面投影 |
 | `profiles.py` | Price、Technical、Fundamental、News、Macro、Risk、Deep Search 的声明性角色 |
 | `prompts/`、`skills/` | 系统提示词、核查提示词、可读取的 Markdown 研究方法 |
@@ -93,7 +96,22 @@ flowchart TD
 
 金融工具的结构合同集中在 `tool_spec.py`，装配集中在 `financial_tools.py`。通过 `adapters.set_provider(name, provider)` 替换已登记金融工具的同步数据源，传入 `None` 恢复默认。数据源返回原始数据，统一适配器负责信封、来源与失败语义。注册时拒绝内部控制工具和异步实现；现有供应商后台线程、调用合并、缓存、截止时间和取消行为由注册表管理。
 
-`financial_tools()` 在研究创建时固定 provider 快照。`SkillCatalog` 在同一时刻读取 Markdown 目录，主研究员和专业角色共用该快照。替换数据源或技能内容后，新研究读取新版本，已经开始的研究保持一致。
+相关联的数据源可在同一个服务进程内调用 `adapters.set_providers` 一起切换。参数是工具名到同步函数的映射，每个函数接收一个参数字典。先校验整批工具名和函数，再持锁一次更新。任一项校验失败时整批拒绝。以下示例假设 `quote_provider` 和 `profile_provider` 已由应用提供。
+
+```python
+from backend.agent_runtime import adapters
+
+adapters.set_providers({
+    "get_stock_price": quote_provider,
+    "get_company_info": profile_provider,
+})
+```
+
+恢复默认时调用 `adapters.set_providers({"get_stock_price": None, "get_company_info": None})`。各工作进程分别维护覆盖配置，进程重启后由应用重新注册。`financial_tools()` 为新研究绑定当时的数据源，`SkillCatalog` 同期读取 Markdown 技能目录。执行中的主研究员和专业角色继续使用创建时的版本。
+
+新增内置工具时在 `tool_catalog.py` 绑定参数和处理函数，在 `adapters/catalog.py` 登记结果类型。按工具是否读写资料核对 `registry.py` 的句柄登记。只有在严格选区下能验证所有输入的工具才加入 `SELECTION_TOOLS`。`turn_budget.prepare_turn` 生成的本轮工具集合同时用于模型声明和实际调用，末轮核查只接受 `submit_review`。
+
+定向验证使用 `python -m pytest -q backend/tests/test_runtime_adapters.py backend/tests/test_runtime_registry.py backend/tests/test_runtime_loop_contract.py`，覆盖整批切换失败、旧快照、深层依赖、循环引用和末轮越权调用。
 
 完成、失败、中断和取消的同会话前序运行均可恢复已保存资料，不重新执行旧任务。续研复用 transcript；新要求在下一次模型调用前合入。最后一轮收到的要求留给交付追加，交付最终取出队列时关闭追加入口，防止出现已经受理但无法交付的要求。
 

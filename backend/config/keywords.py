@@ -6,7 +6,6 @@ Supports hot-reload via file modification time check
 
 from enum import Enum
 from typing import Dict, List
-import os
 import time
 import logging
 

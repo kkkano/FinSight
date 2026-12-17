@@ -435,17 +435,22 @@ class RunData:
             return []
         return find(self.records[ref]["output"])
 
-    def source_refs(self, data_ref: str, _seen: set[str] | None = None) -> list[str]:
-        data_ref = self.handle_aliases.get(data_ref, data_ref)
-        seen = set(_seen or ())
-        if data_ref in seen:
-            return []
-        seen.add(data_ref)
-        refs = list(self._source_links.get(data_ref, []))
-        inputs = self.records.get(data_ref, {}).get("inputs", {})
-        for parent in _parent_refs(inputs):
-            refs.extend(self.source_refs(parent, seen))
-        return list(dict.fromkeys(refs))
+    def source_refs(self, data_ref: str) -> list[str]:
+        """按首次访问顺序收集来源，共享祖先只展开一次。"""
+        pending = [data_ref]
+        visited = set()
+        sources = {}
+        while pending:
+            ref = pending.pop()
+            ref = self.handle_aliases.get(ref, ref)
+            if ref in visited:
+                continue
+            visited.add(ref)
+            for source_id in self._source_links.get(ref, ()):
+                sources[source_id] = None
+            inputs = self.records.get(ref, {}).get("inputs", {})
+            pending.extend(reversed(_parent_refs(inputs)))
+        return list(sources)
 
     @_locked
     def snapshot(self) -> dict:

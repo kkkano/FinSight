@@ -5,7 +5,7 @@ Report Validator - 研报结构校验器
 """
 
 import logging
-from typing import Dict, Any, List, Optional, Union
+from typing import Dict, Any, Union
 from datetime import datetime
 from backend.report.ir import ReportIR, ReportSection, ReportContent, Citation, ContentType, Sentiment
 from backend.report.evidence_policy import (

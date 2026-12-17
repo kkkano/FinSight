@@ -5,7 +5,7 @@ DataCache - 智能数据缓存模块
 """
 
 from typing import Any, Optional, Dict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 import threading
 import os

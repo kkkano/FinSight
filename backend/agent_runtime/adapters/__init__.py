@@ -1,7 +1,7 @@
 """注册工具的唯一信封入口；保留完整数据并显式表示失败。"""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import partial
 from inspect import iscoroutinefunction
 from threading import Lock
@@ -45,17 +45,27 @@ _lock = Lock()
 
 def set_provider(name: str, provider: Callable | None) -> None:
     """替换已注册工具的同步数据源。传入 None 恢复默认，下一次研究生效。"""
+    set_providers({name: provider})
+
+
+def set_providers(changes: Mapping[str, Callable | None]) -> None:
+    """一次发布同组数据源，任一项无效时整组拒绝。"""
     from ..financial_tools import provider_names
-    if name not in provider_names():
+
+    updates = dict(changes)
+    if updates.keys() - provider_names():
         raise ValueError("tool_adapter_not_registered")
-    if provider is not None and (not callable(provider) or iscoroutinefunction(provider)
-                                 or iscoroutinefunction(provider.__call__)):
-        raise TypeError("synchronous_provider_required")
-    with _lock:
+    for provider in updates.values():
         if provider is None:
-            _overrides.pop(name, None)
-        else:
-            _overrides[name] = provider
+            continue
+        if not callable(provider) or iscoroutinefunction(provider) or iscoroutinefunction(provider.__call__):
+            raise TypeError("synchronous_provider_required")
+    with _lock:
+        for name, provider in updates.items():
+            if provider is None:
+                _overrides.pop(name, None)
+            else:
+                _overrides[name] = provider
 
 
 def provider_snapshot() -> dict[str, Callable]:
@@ -77,4 +87,4 @@ def invoke_adapter(name, arguments, fallback, *, providers=None):
         return adapter(exc, arguments)
 
 
-__all__ = ["ADAPTERS", "TOOL_KINDS", "adapt_result", "error_result", "invoke_adapter", "set_provider", "provider_snapshot"]
+__all__ = ["ADAPTERS", "TOOL_KINDS", "adapt_result", "error_result", "invoke_adapter", "set_provider", "set_providers", "provider_snapshot"]

@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import uuid
 
-from .context import dumps, tokens
+from .context import dumps
 from .data import RunData
 from .limits import LeaseLimiter, TokenReservations
 from .model import BudgetedModel, ModelProtocolError
@@ -16,8 +16,7 @@ from .profiles import AGENT_PROFILES
 from .financial_tools import financial_tools
 from .compactor import Compactor
 from .registry import ToolRegistry
-
-FINAL_INSTRUCTION = "这是本次运行最后一轮，不再提供工具。请基于已有资料完成回答，说明尚未取得的资料。表格使用普通 Markdown，不要生成工具调用或在正文模拟工具调用。"
+from .turn_budget import FINAL_INSTRUCTION as FINAL_INSTRUCTION, prepare_turn
 
 _UI_CONTEXT_KEYS = ("view", "active_symbol", "source_view", "source_tab", "tickers", "tickers_override",
     "selection", "selections", "strict_selection", "selected_metric", "time_range", "data_refs",
@@ -175,6 +174,24 @@ async def _stream_reply(rt, spec, model, messages, fitted, schemas, max_output):
     return reply, calls, finish
 
 
+async def _execute_calls(rt, spec, compactor, messages, calls, permitted, window) -> bool:
+    rt.stages[spec.agent_id] = "tool_execution"
+    results = await asyncio.gather(*(
+        rt.registry.execute(call, spec.agent_id, spec.role, spec.depth, permitted=permitted)
+        for call in calls
+    ))
+    submitted = False
+    for call, result in zip(calls, results):
+        compactor.bind(call["id"], rt.registry.metadata(result)["handles"], result)
+        messages.append({
+            "role": "tool", "tool_call_id": call["id"],
+            "content": rt.registry.model_text(result, min(8000, int(window * .06))),
+        })
+        if call["function"]["name"] in spec.terminal_tools and result.status == "ok":
+            submitted = True
+    return submitted
+
+
 async def run(rt, spec, task, handles=None, transcript=None):
     model = BudgetedModel(rt, spec)
     compactor = rt.compactors.get(spec.agent_id) if transcript is not None else None
@@ -190,30 +207,19 @@ async def run(rt, spec, task, handles=None, transcript=None):
     rt.transcripts[spec.agent_id] = messages
     answer, initial_handles = [], set(rt.data.records)
     tools = spec.tools if spec.tools is not None else rt.registry.available(spec.agent_id, spec.role, spec.depth)
+
+    def outcome(summary, stopped):
+        return {
+            "agent_id": spec.agent_id, "role": spec.role, "summary": summary, "stopped": stopped,
+            "data_refs": [ref for ref in rt.data.records if ref not in initial_handles],
+        }
+
     for turn in range(spec.max_turns):
         rt.context.guard()
         messages.extend(rt.drain(spec.agent_id))
-        response_margin = max(20, min(90, 2 * rt.model_duration_seconds.get(spec.agent_id, 0)))
-        last = turn == spec.max_turns - 1 or rt.context.remaining_seconds < response_margin
-        schemas = [tool.openai() for name, tool in tools.items() if not last or name in spec.terminal_tools]
-        if last and not spec.terminal_tools:
-            messages.append({"role": "user", "content": FINAL_INSTRUCTION})
-        fitted = await compactor.fit(messages, schemas, model.config.context_window, model.config.max_output)
-        # 继续查资料还要再发一次已有上下文写答案，不能把这份预算也花在工具轮。
-        max_output = model.config.max_output
-        remaining = rt.budget.remaining
-        review_reserve = min(12000, max(4000, int(rt.budget.maximum * 0.12))) if spec.agent_id == "root" and remaining is not None and rt.budget.maximum > 0 else 0
-        effective_remaining = max(0, remaining - review_reserve) if remaining is not None else None
-        if not last and schemas and effective_remaining is not None and (model.reservation_tokens(fitted, schemas)
-                + tokens(fitted) + min(2048, max_output) > effective_remaining):
-            last = True
-            schemas = [tool.openai() for name, tool in tools.items() if name in spec.terminal_tools]
-            if not spec.terminal_tools:
-                messages.append({"role": "user", "content": FINAL_INSTRUCTION})
-            fitted = await compactor.fit(messages, schemas, model.config.context_window, model.config.max_output)
-        if last or not schemas:
-            fitted, max_output = compactor.fit_final(fitted, schemas, model.config.context_window, max_output,
-                                                      rt.budget.remaining, rt.registry.model_text)
+        fitted, schemas, max_output, permitted = await prepare_turn(
+            rt, spec, model, compactor, messages, tools, turn,
+        )
         reply, calls, finish = await _stream_reply(rt, spec, model, messages, fitted, schemas, max_output)
         text = reply["content"]
         if finish == "length" and not calls:
@@ -230,19 +236,9 @@ async def run(rt, spec, task, handles=None, transcript=None):
                 messages.extend(pending)
                 answer.append(text)
                 continue
-            return {"agent_id": spec.agent_id, "role": spec.role, "summary": "".join([*answer, text]),
-                    "data_refs": [ref for ref in rt.data.records if ref not in initial_handles], "stopped": "completed"}
-        rt.stages[spec.agent_id] = "tool_execution"
-        results = await asyncio.gather(*(rt.registry.execute(call, spec.agent_id, spec.role, spec.depth,
-                    permitted=tools) for call in calls.values()))
-        for call, result in zip(calls.values(), results):
-            compactor.bind(call["id"], rt.registry.metadata(result)["handles"], result)
-            messages.append({"role": "tool", "tool_call_id": call["id"],
-                "content": rt.registry.model_text(result, min(8000, int(model.config.context_window * .06)))})
-        if any(call["function"]["name"] in spec.terminal_tools and result.status == "ok" for call, result in zip(calls.values(), results)):
-            return {"agent_id": spec.agent_id, "role": spec.role, "summary": text,
-                    "data_refs": [ref for ref in rt.data.records if ref not in initial_handles], "stopped": "completed"}
+            return outcome("".join([*answer, text]), "completed")
+        if await _execute_calls(rt, spec, compactor, messages, calls.values(), permitted, model.config.context_window):
+            return outcome(text, "completed")
         if turn >= spec.max_turns - 3 or rt.context.remaining_seconds < 30:
             messages.append({"role": "user", "content": f"还剩 {spec.max_turns - turn - 1} 轮 / 约 {int(rt.context.remaining_seconds)} 秒，请开始收尾。"})
-    return {"agent_id": spec.agent_id, "role": spec.role, "summary": "".join(answer),
-            "data_refs": [ref for ref in rt.data.records if ref not in initial_handles], "stopped": "max_turns"}
+    return outcome("".join(answer), "max_turns")

@@ -4,7 +4,7 @@ ReportIR (Intermediate Representation) - 研报中间表示层
 定义深度研报的标准数据结构，用于前后端解耦和结构化渲染。
 """
 
-from typing import List, Optional, Dict, Any, Literal
+from typing import List, Optional, Dict, Any
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum

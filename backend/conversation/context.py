@@ -5,7 +5,7 @@ ContextManager - 对话上下文管理
 """
 
 from dataclasses import dataclass, field
-from typing import List, Dict, Any, Optional, Union
+from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
 from collections import deque
 from enum import Enum

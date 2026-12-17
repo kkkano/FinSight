@@ -1,6 +1,6 @@
 # FinSight 当前架构
 
-文档校准：2026-12-14。本文描述当前源码的唯一原生研究架构（含 2026-12-13 研究交付原子化、预算防饿死、追问自动恢复、只读性能优化及全站终端级交互打磨）。完整质量对照、候选及实际部署状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。文档更新日期不代表上线日期。
+文档校准：2026-12-17。本文描述原生研究请求从 SSE 到交付存储的调用路径。质量对照与实际部署状态见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 1. 产品与入口
 
@@ -16,7 +16,10 @@ flowchart LR
     API --> EXEC[唯一 execute SSE 入口]
     EXEC --> LOOP[原生研究循环]
     LOOP <--> MODEL[本轮用户模型]
-    LOOP --> REG[工具注册表 / strict_selection]
+    LOOP --> TURN[每轮预算与可执行工具]
+    CATALOG[工具声明与角色权限] --> TURN
+    TURN --> REG[工具执行与资料登记]
+    REG --> SCOPE[选区与依赖检查]
     REG --> DATA[行情 财报 新闻 搜索]
     REG --> RAG[按需知识工具]
     REG --> ART[句柄图表和数据表]
@@ -95,11 +98,11 @@ ticker、Dashboard 上下文和 history 是研究输入，不能覆盖资源归�
 
 `service.py` 组装本轮模型、RunContext、EventSink 和存储依赖，只保留完成、取消、失败三个出口。`loop.py` 运行主研究员和专业角色，模型工具调用与结果回传使用统一 transcript；不按问法固定规划、不注入合成调用、不在循环中清洗正文。
 
-`registry.py` 读取实际工具 schema，校验参数、角色、句柄与选择范围；`envelope.py/adapters/` 统一 status/kind/data/sources/as_of/notes/error，按 kind 渲染给模型与 UI。金融空结果、供应商失败与普通文档里的错误词分开。
+`tool_catalog.py` 按角色和选区生成目录。`turn_budget.py` 将本轮提供给模型的工具集合传给 `registry.py` 执行，收尾时按 `terminal_tools` 收窄。`selection.py` 根据本次请求核对读数、计算、绘图与委派涉及的句柄。`envelope.py/adapters/` 统一 status/kind/data/sources/as_of/notes/error，按 kind 渲染给模型与 UI。金融空结果、供应商失败与普通文档里的错误词分开。
 
 `profiles.py` 声明 Price、Technical、Fundamental、News、Macro、Risk、Deep Search 角色。主研究员用 spawn_agents 并行分工，所有角色共享本轮资料、token 预留和配额；专业角色不能再委派。技能从 `skills/*.md` 读取，系统提示词提供目录，load_skill 只返回方法，不增加工具权限。
 
-`data.py` 保存未改写的原始资料、衍生计算和来源关系，通过 `_save_lock` 与 `_mutation_version/_saved_version` 脏状态机保证仅在数据变化时串行写盘（防止并行工具旧快照覆盖新快照）。来源首次出现分配整数编号；`citations.py` 仅解析编号并查账本。`record()` 按类型区分 TTL（`quote` 15 分钟、`news` 30 分钟、其余 12 小时），普通追问通过 `recent_run_ids` 按序容错恢复最近 5 次前序快照并自动剔除过期条目。`registry.py` 在 `strict_selection` 下按结构化 URL/文档 ID 统一过滤可见句柄。
+`data.py` 保存未改写的原始资料、衍生计算和来源关系，通过 `_save_lock` 与 `_mutation_version/_saved_version` 脏状态机保证仅在数据变化时串行写盘（防止并行工具旧快照覆盖新快照）。来源首次出现分配整数编号；`citations.py` 仅解析编号并查账本。`record()` 按类型区分 TTL（`quote` 15 分钟、`news` 30 分钟、其余 12 小时），普通追问通过 `recent_run_ids` 按序容错恢复最近 5 次前序快照并自动剔除过期条目。来源按首次访问顺序去重。严格选区检查要求衍生计算的所有父资料都可见，遇到缺失父节点或循环引用时拒绝该链。检查结果只在当次遍历内复用。
 
 `compactor.py` 保留系统/用户消息和近期轮次，完整旧工具轮次可改为可回读存根或研究笔记。预算估算使用本地 tokenizer 并加余量，计费使用供应商 usage，不能将 UTF-8 字节数当作实际 token。
 
@@ -108,7 +111,7 @@ ticker、Dashboard 上下文和 history 是研究输入，不能覆盖资源归�
 | 模型传输 | `model.py`：原生正文流、工具片段和 usage；能力探针与真实运行分别记录 |
 | 模型选择 | `config.py/model_options.py`：请求选择、研究专属配置、系统默认；公开 metadata 不含凭据 |
 | 研究方法 | `skills.py` 与 Markdown 技能：方法可读取，schema、权限与预算由代码控制 |
-| 工具执行 | `tool_spec.py` 定义参数合同；`financial_tools.py` 装配真实数据源；`registry.py` 执行权限、并发和资料登记 |
+| 工具执行 | `tool_spec.py` 定义参数合同，`tool_catalog.py` 声明内置工具，`financial_tools.py` 绑定数据源快照，`registry.py` 管理调用合并与资料登记 |
 | 数值与出处 | `data.py/analysis.py`：原始句柄、衍生关系、真实图表与表格 |
 | 运行资源 | `limits.py`、RunContext：活动 run、供应商账号配额和整轮预算；换角色不重置额度 |
 | 交付 | `events.py/finalize.py`：正文、核查、版本、质量及保存状态各自独立 |

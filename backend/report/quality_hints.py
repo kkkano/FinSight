@@ -2,12 +2,9 @@
 # 机械拆分自 backend/graph/report_builder.py（WP3 Task5，零行为变更）。
 from __future__ import annotations
 
-import os
 import re
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import urlparse
 from backend.report.util import _classify_report_type, _safe_str
 
 _QUALITY_PROFILES: dict[str, dict[str, bool]] = {

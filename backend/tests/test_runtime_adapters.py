@@ -178,3 +178,24 @@ def test_archived_real_payload_is_retained_and_rendered_under_budget(tool):
     text = to_model(result, 2000, handle="h_recorded", source_ids=["1"])
     assert result.data == before and record["raw_output"] == before
     assert tokens(text) <= 2000 and result.kind == TOOL_KINDS[tool]
+
+
+def test_batch_provider_replacement_is_atomic(monkeypatch):
+    from backend.agent_runtime import adapters
+
+    monkeypatch.setattr(adapters, "_overrides", {})
+    before = adapters.provider_snapshot()
+    updates = {"get_stock_price": lambda _: {"price": 4}, "get_company_info": lambda _: {"name": "A"}}
+    adapters.set_providers(updates)
+    active = adapters.provider_snapshot()
+    assert active == {**before, **updates}
+
+    async def invalid(_):
+        return {}
+
+    with pytest.raises(TypeError, match="synchronous_provider_required"):
+        adapters.set_providers({"get_stock_price": None, "get_company_info": invalid})
+    assert adapters.provider_snapshot() == active
+    adapters.set_providers(dict.fromkeys(updates))
+    assert adapters.provider_snapshot() == before
+    assert active["get_stock_price"]({}) == {"price": 4}

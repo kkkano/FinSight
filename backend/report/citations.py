@@ -2,11 +2,9 @@
 # 机械拆分自 backend/graph/report_builder.py（WP3 Task5，零行为变更）。
 from __future__ import annotations
 
-import os
 import re
 import uuid
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 

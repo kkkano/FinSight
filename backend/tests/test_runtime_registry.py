@@ -454,3 +454,24 @@ async def test_partial_knowledge_failure_keeps_scoped_memory_and_empty_store_has
     assert empty.status == "empty" and empty.data["results"] == []
     assert registry.metadata(empty)["source_refs"] == [] and len(runtime.data.sources) == 1
     runtime.model.stream.assert_not_called()
+
+
+def test_deep_selection_lineage_handles_shared_parents_and_cycles(runtime):
+    runtime.ui_context = {"strict_selection": True, "selection": {"id": "origin"}}
+    data = runtime.data
+    data.records["origin"] = {"tool": "read_document", "inputs": {}}
+    data._source_links["origin"] = ["base"]
+    parent = "origin"
+    for index in range(1500):
+        ref = f"derived_{index}"
+        data.records[ref] = {"tool": "run_python", "inputs": {"handles": [parent, "origin"]}}
+        parent = ref
+    data._source_links[parent] = ["last", "base"]
+    registry = ToolRegistry(runtime)
+    assert data.source_refs(parent) == ["last", "base"]
+    assert [row["handle"] for row in registry.context_index([parent])] == [parent]
+    data.records["derived_0"]["inputs"]["handles"].append(parent)
+    assert registry.context_index([parent]) == []
+    assert data.source_refs(parent) == ["last", "base"]
+    data.records["derived_0"]["inputs"]["handles"] = ["origin", "missing"]
+    assert registry.context_index([parent]) == []

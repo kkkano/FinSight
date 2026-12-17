@@ -7,7 +7,7 @@ import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Optional
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 

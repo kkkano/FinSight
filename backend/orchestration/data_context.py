@@ -7,10 +7,9 @@ performing consistency checks across collected data.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
 import os
-import re
 
 
 DEFAULT_MAX_SKEW_HOURS = float(os.getenv("DATA_CONTEXT_MAX_SKEW_HOURS", "24"))

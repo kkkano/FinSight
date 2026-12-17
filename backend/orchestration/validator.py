@@ -4,7 +4,7 @@ DataValidator - 数据验证中间件
 在工具返回数据后、传给 LLM 前执行验证
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 from dataclasses import dataclass, field
 
 
