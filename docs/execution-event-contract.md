@@ -1,6 +1,6 @@
 # 研究执行事件合同
 
-文档校准：2026-12-14。本文描述当前源码的原生研究事件、核查、单事务原子交付与回放合同；旧事件只保留历史展示兼容。模型质量与实际发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准：2026-12-19。本文描述当前源码的原生研究事件、核查、单事务原子交付与回放合同；旧事件只保留历史展示兼容。模型质量与实际发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 身份、顺序与终态
 
@@ -50,7 +50,7 @@ SSE 同时携带 `type=done/error/cancelled` 与 `runtime_type` 时，终态 `ty
 | skill_ids | 已安装研究方法 | 最多 3 项，未知 ID 拒绝，不扩工具权限 |
 | images | 当前轮 PNG 图片 | 最多 3 项，由 vision 验证格式和大小 |
 | show_provider_reasoning | 当前用户的供应商字段显示选择 | 不公开核查员内部推理 |
-| resume_from_run_id、review_revision | 新轮续研或显式按核查修订 | 校验原 owner/session/消息/核查及原文摘要 |
+| resume_from_run_id、review_revision | 新轮续研、显式按核查修订或对 `unavailable` 核查仅复查原文 | 校验原 owner/session/消息/核查状态（`completed`/`unavailable`）及原文摘要 |
 
 `X-FinSight-Model` 属于认证模型生成请求的请求头合同，传输必须 HTTPS；不得随行情、目录、重放、取消或公开战绩请求发送。服务器保存的 run/request 指纹和已验证身份为事实源，客户端显示 ID 不是授权凭证。
 

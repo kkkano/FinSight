@@ -1,6 +1,6 @@
 # FinSight Agent 指南
 
-文档校准：2026-12-17。本文描述主研究员、专业角色、工具和交付合同。线上版本与验收范围见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准：2026-12-19。本文描述主研究员、专业角色、工具和交付合同。线上版本与验收范围见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 唯一研究循环
 
@@ -28,7 +28,7 @@
 
 模型上下文按本轮实际模型设置；令牌估算使用本地 tokenizer 并预留差异，实际计费以供应商 usage 结算。压缩失败保留可回读资料或明确预算错误，不裁掉用户问题来伪装完成。
 
-完整工具请求的预约量超过本轮剩余额度时，循环先尝试已有收尾分支；root 角色计算工具轮次剩余预算时额外预留 `review_reserve = min(12000, max(4000, int(max * 0.12)))` 防止核查阶段饿死；`initial_answer` 捕获 `CapacityExceeded("run_token_budget_exhausted")` 后与 `TimeoutError` 对称收尾并保留已流式输出的文本。子角色保留必需的结构化提交工具。原子预约仍是最终预算检查，连收尾也无法容纳时保留预算失败；不提高上限或改写原文。
+完整工具请求的预约量超过本轮剩余额度时，循环先尝试已有收尾分支；正式报告或显式修订在 `initial_answer` 期间通过 `TokenReservations.hold_for_review()` 从主/子共享预算中临时预留 `min(32000, max(0, remaining // 5))`（退出阶段即归还）防止核查阶段饿死；`initial_answer` 捕获 `CapacityExceeded("run_token_budget_exhausted")` 后与 `TimeoutError` 对称收尾并保留已流式输出的文本。前次核查为 `unavailable` 时，经路由校验 `answer_sha256` 后可走 `retry_review_only` 仅复查原文。子角色保留必需的结构化提交工具。原子预约仍是最终预算检查，连收尾也无法容纳时保留预算失败；不提高上限或改写原文。
 
 ```mermaid
 flowchart TD

@@ -1,17 +1,17 @@
 # FinSight 前端
 
-更新：2026-12-14。React 19、TypeScript、Vite、Tailwind 与 Zustand。当前布局和研究事件见[设计合同](../DESIGN.md)与[架构](../docs/01_ARCHITECTURE.md)；实际部署与登录验收见运行手册。
+更新：2026-12-19。React 19、TypeScript、Vite、Tailwind 与 Zustand。当前布局和研究事件见[设计合同](../DESIGN.md)与[架构](../docs/01_ARCHITECTURE.md)；实际部署与登录验收见运行手册。
 
 ## 页面与身份
 
 | 页面 | 边界 |
 |---|---|
 | Today | 根路径默认入口；个人摘要使用当前登录身份 |
-| Dashboard | 真实行情/财务/新闻/技术指标，结构化 Ask AI handoff |
-| Chat | 原生研究、追加/停止/确认/续研和报告 |
+| Dashboard | 真实行情/财务/新闻/技术指标，结构化 Ask AI handoff；主源慢于 2500ms 或缺区时启用显式降级兜底 |
+| Chat | 原生研究、追加/停止/确认/续研、过程/资料/核查抽屉（`ResearchDrawer`）和报告 |
 | History | 已保存会话、报告与用户 Prediction/Outcome |
 | TrackRecord | 固定 US20 公开统计，与个人预测分开 |
-| Welcome/Login | 实际 Supabase 登录；未配置 provider 不展示假按钮 |
+| Welcome/Login | 深色点阵居中欢迎页（独立记忆主题，含存储容错）；实际 Supabase GitHub/邮箱登录，未配置 provider 点击时明确提示不可用并保留只读行情入口 |
 | `/share/r/:token` | 公开、只读、字段受限的分享报告 |
 
 Chat/History 使用真实认证。body、session 和缓存不能覆盖服务端 owner；切账号清理会话、资料和临时模型凭据，同账号令牌刷新保留自己的有效状态。认证夹具只用于确定性集成测试，不证明线上 OAuth 或跨账号隔离通过。
@@ -36,8 +36,8 @@ flowchart LR
 |---|---|
 | `src/pages/`、`components/layout/` | 页面、工作区外壳、响应式导航和右栏 |
 | `components/ChatInput.tsx`、`hooks/useChatStream.ts` | 输入、报告模式、受理与运行生命周期 |
-| `components/chat/` | 正文、单行活动、来源、核查、修订和真实产物 |
-| `api/domains/`、`api/queries/` | 分域请求与查询；client.ts 保留兼容出口 |
+| `components/chat/` | 正文、单行活动、`ResearchDrawer` 过程/资料/核查抽屉、修订切换和真实产物 |
+| `api/domains/`、`api/queries/`、`api/dailyHistory.ts` 等 | 分域请求、查询及看板美股日线/季报/新闻降级兜底；`utils/dailyTechnicals.ts` 与 `supplementDashboard.ts` 负责本地技术指标与分区合并；`client.ts` 保留兼容出口 |
 | `api/sse.ts`、`store/researchStream.ts` | 事件解析、序号、blocks 与终态合并 |
 | `store/useStore.ts` | 组合 chatSession/conversations/composer/theme/auth slices |
 | `store/conversationPersistence.ts` | 服务器恢复与账号范围持久化 |

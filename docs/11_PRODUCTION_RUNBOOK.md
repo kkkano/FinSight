@@ -1,17 +1,17 @@
 # FinSight 生产发布 Runbook
 
-更新：2026-12-17。发布身份与本次验证范围以首表为准。
+更新：2026-12-19。发布身份与本次验证范围以首表为准。
 
-## 当前发布状态（2026-12-17）
+## 当前发布状态（2026-12-19）
 
 | 范围 | 当前事实 |
 |---|---|
-| 生产版本 | `runtime-20261217-d4091e5d`，应用提交 `d4091e5d`。后端 `bf6cfa4d1d34`、前端 `3d5505b7dede`。UTC 10:25:13 完成切换，`finsight-current` 与公网构建号一致。回执为 `finsight-shared/rollout-runtime-20261217-d4091e5d.json` |
-| 立即回滚 | 上一目录 `modular-20261215-c111e710`。其后端同名标签已偏离上次实际运行镜像。回滚时在上一目录为 Compose 命令显式指定 `BACKEND_IMAGE_TAG=rollback-20261217-351eb6ebe74c`，核对后端 `351eb6ebe74c`、前端 `9cd2649a2332`。已核对镜像与 Compose 解析结果，实际回滚尚未演练 |
-| 本地检查 | 后端与 Agent 评测 2428 通过、50 跳过、覆盖率 79.79%，搜索相关复测 111 通过。前端 81 个文件共 570 项通过，ESLint 和生产构建通过。远端检查见 [GitHub Actions 50030814797](https://github.com/kkkano/FinSight/actions/runs/50030814797) |
-| 发布核验 | 复用已核对的运行镜像依赖层，复制后端源码及本地构建的前端产物。独立容器导入成功，71 项文件 SHA-256 校验通过，含 27 个冻结预测依赖。镜像排除了 `tests/agent_eval/reference/`。数据库版本 `20261003_0006`，切换前有效研究租约为零。上次可核对的备份恢复回执为 2026-12-15 UTC 05:21:22 |
-| 线上验收 | 直连 `/livez`、`/readyz`、`/health` 和公网首页、`/readyz`、`/api/auth/providers`、`/api/stock/price/AAPL` 均返回 200。匿名访问 `/api/skills`、`/api/conversations`、`POST /api/execute` 均返回 401。复查时两个容器均 healthy，重启次数为零 |
-| 验收范围 | 本次记录覆盖切换后即时观测。线上登录态同一 run 的研究、落盘、回放及 24 小时观察仍待验证 |
+| 生产版本 | `welcome-dashboard-20261219-1e569b00`，应用提交 `1e569b00`。后端 `89c16ef72b45`、前端 `85ad88ebc2a3`。UTC 13:47:42 完成切换并复核，`finsight-current` 与公网构建号一致。回执为 `finsight-shared/rollout-welcome-dashboard-20261219-1e569b00.json` |
+| 立即回滚 | 上一目录 `runtime-20261217-d4091e5d`（后端 `bf6cfa4d1d34`、前端 `3d5505b7dede`）及更早基线 `modular-20261215-c111e710`（需显式 `BACKEND_IMAGE_TAG=rollback-20261217-351eb6ebe74c`）完整保留在 `/home/ubuntu/finsight-releases/`，可随时切换回滚 |
+| 本地检查 | 后端 `dashboard / runtime / research / execution` 43 个测试文件 674 通过、26 跳过、0 失败；前端 82 个文件共 578 项单测通过，`tsc -b && vite build` 生产构建通过 |
+| 发布核验 | 以线上运行镜像 `runtime-20261217-d4091e5d` 为基底离线组装复制层（零依赖/迁移变动），后端采用 `git archive 1e569b00 backend`（排除 `backend/tests/`），前端使用线上 `VITE_*` 配置与 `FRONTEND_BUILD_ID` 本地编译并清空旧静态目录。独立容器模块导入与产物内容校验通过，数据库版本维持 `20261003_0006`，其他服务（`finsight-postgres`、`finsight-prediction-watchdog-1`、`finsight-compute-dispatcher-1`）保持原状 |
+| 线上验收 | 直连 `/livez`、`/readyz`、`/health` 及公网 `https://finsight-ai.chat/app-version.json`（命中 `welcome-dashboard-20261219-1e569b00`）、`/welcome`、`https://api.finsight-ai.chat/readyz`、`/api/auth/providers`（`github=true, email=true`）、`/api/stock/price/AAPL` 均返回 200；匿名访问 `/api/skills`、`/api/conversations`、`POST /api/execute` 均返回 401；两容器均 `healthy`，重启次数为 0 |
+| 验收范围 | 本次记录覆盖切换后即时观测与公网探针；线上登录态端到端研究流与 24 小时持续观察仍待按需补采 |
 
 下列记录是其标注日期的历史事实。当前发布身份和验收状态以本表及最终回执为准。
 

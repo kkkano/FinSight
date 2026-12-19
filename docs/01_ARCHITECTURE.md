@@ -1,6 +1,6 @@
 # FinSight 当前架构
 
-文档校准：2026-12-17。本文描述原生研究请求从 SSE 到交付存储的调用路径。质量对照与实际部署状态见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准：2026-12-19。本文描述原生研究请求从 SSE 到交付存储以及看板并发取数的调用路径。质量对照与实际部署状态见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 1. 产品与入口
 
@@ -120,13 +120,13 @@ ticker、Dashboard 上下文和 history 是研究输入，不能覆盖资源归�
 
 `verifier.py` 在同一循环上创建只读核查运行：输入原问题、原答案、实际数据索引/来源/产物，只允许 read_data、run_python、submit_review，最多 4 轮和 90 秒。默认父模型，显式换模型仍共享 owner、数据、预算、取消与用量。Review/Finding/Coverage 禁止额外字段，quote 必须逐字存在；坏提交/超时返回 unavailable，核查推理不公开。
 
-`finalize.py` 通过 `should_review` 统一判定正式报告和显式修订的事后核查；root 循环在工具轮次计算剩余预算时预留 `review_reserve = min(12000, max(4000, int(max * 0.12)))`，并对 `CapacityExceeded("run_token_budget_exhausted")` 与 `TimeoutError` 对称收尾，保留已流式生成的正文。`verifier.py` 传给核查员的 `artifacts` 剥离原始大 `data` 数组（仅保留元数据与引用句柄），并显式区分 `review_budget_exhausted` 与 `review_context_exceeded`。
+`finalize.py` 通过 `should_review` 统一判定正式报告和显式修订的事后核查；需要核查的运行在 `initial_answer` 阶段通过 `TokenReservations.hold_for_review()` 从主/子共享预算中临时预留 `min(32000, max(0, remaining // 5))`（退出阶段后立即归还），并对 `CapacityExceeded("run_token_budget_exhausted")` 与 `TimeoutError` 对称收尾，保留已流式生成的正文。若前次核查状态为 `unavailable`，用户通过 `review_revision` 触发“继续核查”时路由在校验原运行、消息 ID 与 `answer_sha256` 后进入 `retry_review_only` 路径，直接复查原答案而不重跑主回答；工具错误统计按 `(tool_name, inputs)` 取最后一次尝试结果，后续重试成功可清除历史失败标记。`verifier.py` 传给核查员的 `artifacts` 剥离原始大 `data` 数组（仅保留元数据与引用句柄），并显式区分 `review_budget_exhausted` 与 `review_context_exceeded`。
 
 质量来自引用解析、工具错误、核查及循环是否完整结束。报告需同时满足非空正文、零未知引用、至少 1 条有效引用、核查 `completed + pass`、零 findings、非空 `coverage` 且全部 `met=true`、`stopped=completed` 才可发布；`report_id` 采用跨租户安全的确定性 `rpt_<sha256(owner:run_id)[:24]>`。发布时在 `_finish_locked` 同一 PostgreSQL 事务内原子写入 `research_runs`、`conversation_messages`、`reports` 与 `report_citations`，回滚后立即调用 `expire_lease` 收敛租约，避免 90 秒假 `running`。会话删除同样在单事务内先锁线程、再清报告及引用、最后删线程，彻底消除孤儿报告竞态。完整字段见[事件合同](execution-event-contract.md)。
 
 ## 5. 计算与真实数据
 
-行情网关规范化 quote/Kline/news/financials，保留 provider、源时间、抓取时间、币种及质量。日收盘不是即时行情，未知复权/股息/延迟不补成确定值。财务事实入口按发行人、指标、真实财期、频率与单位取值；累计与单季、财报时间与发布时间分开。
+行情网关规范化 quote/Kline/news/financials，保留 provider、源时间、抓取时间、币种及质量。日收盘不是即时行情，未知复权/股息/延迟不补成确定值。看板后端 `backend/dashboard/snapshot.py` 并行启动各分区取数，`_singleflight_call` 以 `asyncio.shield` 保护共享任务避免单页取消打断其他请求；前端在主源等待 2500ms 或主源缺失分区时，可对美股日线、季报、新闻线索与日线技术指标启用降级兜底并明确标注来源与降级状态。财务事实入口按发行人、指标、真实财期、频率与单位取值；累计与单季、财报时间与发布时间分开。
 
 开放代码只进入 `backend/analysis_worker/` 的独立 dispatcher/job，无网络和宿主凭据；未配置或资源不足明确不可用。环境提供 datasets、frames、get_frame、pd、np、finsight；后者提供回撤、连续下跌、均线、统计、共同基准比较。result 是计算交付，日志不能代替结果。DataFrame 按 records 传输，不包含索引；有意义的索引应先 reset_index。有限数值和 1 MiB 上限保持。数值和计算元数据从数据记录进入 artifact，不由模型任意 JS 绘制。
 
