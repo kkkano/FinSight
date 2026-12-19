@@ -1,118 +1,254 @@
-<p align="center"><img src="frontend/public/logo.svg" alt="FinSight AI" width="80" height="80" /></p>
-<h1 align="center">FinSight AI</h1>
-<p align="center"><strong>可信行情、可验证 AI 判断与证据化金融研究</strong></p>
+<div align="center">
 
-FinSight 用真实行情、财报、新闻和可回读来源支持提问、追问、股票比较、研究报告和预测复盘。主工作区为 Today、Dashboard、Chat、History，公开战绩和只读分享保持独立。组合管理、筛选、回测与自动交易不属于当前产品。
+<img src="frontend/public/logo.svg" alt="FinSight AI Logo" width="76" height="76" />
 
-更新：2026-12-19。欢迎页采用深色点阵居中布局，看板后端分区并行取数并支持前端降级兜底，对话过程/资料/核查收拢至抽屉且支持核查不可用时仅复查原文。扩展方法见 [Agent 指南](docs/AGENTS_GUIDE.md)，线上版本与回滚点见[生产运行手册](docs/11_PRODUCTION_RUNBOOK.md)。
+# FinSight AI
 
-## 开发与部署入口
+**Evidence-Backed AI Financial Research Platform**
 
-Python 3.11+、Node.js 26（CI 与镜像构建使用 26，本地已验证 24.14.1）；先创建并激活项目虚拟环境，使用当前 npm 锁文件。数据库、认证及模型配置的准备步骤见[贡献指南](CONTRIBUTING.md)，真实配置放入被忽略的环境文件。
+*Real market & filing data · Native multi-role tool-calling agent · Data-bound charts · Read-only fact verification · Verifiable prediction ledger*
+
+<p align="center">
+  <a href="https://finsight-ai.chat/"><img src="https://img.shields.io/badge/Live_Demo-finsight--ai.chat-6366F1?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Demo" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/FastAPI-SSE-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/PostgreSQL-16%20%2F%20pgvector-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL 16" />
+</p>
+
+<p align="center">
+  <strong>English</strong> · <a href="README_CN.md">简体中文</a> · <a href="https://finsight-ai.chat/">Live Demo ↗</a> · <a href="https://finsight-ai.chat/track-record">Public Track Record ↗</a> · <a href="docs/DOCS_INDEX.md">Docs</a>
+</p>
+
+<a href="https://finsight-ai.chat/">
+  <img src="docs/assets/demo.gif" alt="FinSight AI Product Walkthrough" width="100%" />
+</a>
+
+</div>
+
+---
+
+## Why FinSight?
+
+Most financial AI demos either wrap an LLM around raw web search—hallucinating numbers and fabricating chart values—or lock reasoning into rigid multi-stage graphs that break on follow-up questions.
+
+**FinSight AI** takes a strict evidence-first approach: a single **native tool-calling research runtime** (`backend/agent_runtime/`) where every quote, financial table, chart, and claim stays anchored to persisted raw records (`RunData`), integer citations (`[1]`, `[2]`), isolated Python calculations, and a read-only verifier.
+
+| Dimension | Generic Finance Chatbot | Fixed Workflow Graph | FinSight AI |
+| :--- | :--- | :--- | :--- |
+| **Orchestration** | Single-turn prompt + web snippets | Hardcoded stages / regex intent routing | **Native tool-calling loop** with 1-level parallel specialist delegation |
+| **Charts & Tables** | Model retypes numbers into JSON/Markdown | Static templates | **Data-bound artifacts** (`render_chart` / `render_table`) directly referencing saved handles |
+| **Quantitative Math** | Mental math by the LLM | Limited built-in scripts | **Isolated Docker Python worker** (`run_python`) + deterministic `finsight` compute library |
+| **Hallucination Control** | Prompt-only disclaimers | Post-hoc rewriting | **Read-only verifier** (up to 4 turns / 90s) + inline integer citations + versioned revisions |
+| **Accountability** | No public track record | Cherry-picked examples | **Public immutable US20 5-day prediction ledger** compared against an always-bullish baseline |
+
+---
+
+## Product Tour
+
+<table>
+  <tr>
+    <td width="50%">
+      <a href="docs/assets/dashboard-overview.png"><img src="docs/assets/dashboard-overview.png" alt="Live Market Overview & KPIs" width="100%" /></a>
+      <p align="center"><sub><strong>Market Overview</strong> — Real quotes, price curves, and source-attributed KPIs</sub></p>
+    </td>
+    <td width="50%">
+      <a href="docs/assets/chat-research.png"><img src="docs/assets/chat-research.png" alt="Evidence-Backed AI Research Chat" width="100%" /></a>
+      <p align="center"><sub><strong>AI Research Chat</strong> — Inline citations <code>[1]</code>, data-bound ECharts, and inspectable code/data</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <a href="docs/assets/dashboard-financials.png"><img src="docs/assets/dashboard-financials.png" alt="Quarterly Financials & Margins" width="100%" /></a>
+      <p align="center"><sub><strong>Quarterly Financials</strong> — Multi-quarter P&amp;L statements and dual-axis revenue/margin charts</sub></p>
+    </td>
+    <td width="50%">
+      <a href="docs/assets/dashboard-technical.png"><img src="docs/assets/dashboard-technical.png" alt="Technical K-Line & Auto S/R" width="100%" /></a>
+      <p align="center"><sub><strong>Technical K-Line</strong> — Candlesticks, auto support/resistance levels, and 12 indicator signals</sub></p>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>More Screenshots (Dark Dot-Matrix Landing Page &amp; News Sentiment Feed)</summary>
+<br />
+<table>
+  <tr>
+    <td width="50%">
+      <a href="docs/assets/welcome.png"><img src="docs/assets/welcome.png" alt="FinSight Landing Page" width="100%" /></a>
+      <p align="center"><sub><strong>Landing Page</strong> — GitHub / Email OTP auth and direct guest market access</sub></p>
+    </td>
+    <td width="50%">
+      <a href="docs/assets/dashboard-news.png"><img src="docs/assets/dashboard-news.png" alt="News Sentiment & Catalysts" width="100%" /></a>
+      <p align="center"><sub><strong>News &amp; Sentiment</strong> — Source reliability scoring, sentiment distribution, and catalyst feed</sub></p>
+    </td>
+  </tr>
+</table>
+</details>
+
+---
+
+## Core Capabilities
+
+- **Native Multi-Role Research Runtime** — One native tool-calling loop (`backend/agent_runtime/loop.py`) shared by the lead researcher and 7 declarative specialist profiles (`price`, `technical`, `fundamental`, `news`, `macro`, `risk`, `deep_search`). The lead researcher can fan out parallel specialist tasks via `spawn_agents` without nested delegation, sharing run data and budgets.
+- **Unified Tool Envelope & Pluggable Skills** — Every tool returns a structured `ToolResult` (`status`, `kind`, raw `data`, source, timestamp, notes, error). Data providers can be swapped cleanly via `set_provider`, and Markdown research skills (`backend/agent_runtime/skills/`) are snapshotted per run.
+- **Verifiable Data Handles & Context Compaction** — Raw market, filing, and news payloads are stored under owner/session/run isolation (`RunData`) with type-specific TTLs and integer citation IDs. Older tool turns compact into re-readable stubs accessible via paginated `read_data`, and `strict_selection` enforces scoped visibility across read/compute/chart tools.
+- **Data-Bound Charts & Isolated Python Compute** — `render_chart` and `render_table` bind directly to real data handles rather than LLM-transcribed arrays. `run_python` dispatches open quantitative code to an isolated `analysis_worker` container with the deterministic `finsight` library—never falling back into the API process.
+- **Read-Only Fact Verification & Versioned Delivery** — Regular chats stream and deliver directly; formal reports and explicit user revisions undergo read-only verification (`read_data`, `run_python`, `submit_review` only; capped at 4 turns / 90s). Verifier findings never silently overwrite already-streamed prose; revisions preserve `revision_of` history and commit atomically across 4 PostgreSQL tables.
+- **Resilient Market Workspace** — Primary workspace views (`Today`, `Dashboard`, `Chat`, `History`) alongside independent public `Track Record` and read-only `Shared Report` pages. Dashboard sections fetch concurrently with multi-source fallback and explicit timestamps.
+- **Public Prediction Track Record** — User `Prediction / Outcome` records live in PostgreSQL, while the fixed US20 public benchmark ledger (`https://finsight-ai.chat/track-record`) runs on an isolated persistent SQLite store under a frozen evaluation protocol—keeping every miss visible.
+- **Scoped Knowledge Base** — Supports session memory, working set, and user knowledge base with lexical retrieval by default and optional hosted semantic embeddings or a dedicated `local-ml` worker.
+
+> **Explicit Non-Goals:** Portfolio management, stock screening, strategy backtesting, and automated trading are intentionally outside the current product scope.
+
+---
+
+## Architecture
+
+Production traffic runs exclusively on `backend/agent_runtime/` (legacy LangGraph orchestration has been retired and is retained only inside `tests/agent_eval/reference/` for benchmark comparison).
+
+```mermaid
+flowchart LR
+    UI[React Terminal Workspace] -->|HTTP / SSE| API[FastAPI Execution Gateway]
+    API -->|TTL-scoped recent_run_ids| LOOP[Native Tool-Calling Loop]
+    LOOP <--> MODEL[OpenAI-Compatible LLM]
+    LOOP --> TOOLS[Tool Registry & Unified Envelope]
+    TOOLS --> DATA[RunData Raw Records & Integer Citations]
+    DATA --> LOOP
+    TOOLS --> ART[Data-Bound Charts & Tables]
+    TOOLS -. optional compute profile .-> JOB[Isolated Python Worker + finsight lib]
+    TOOLS --> RAG[Scoped Knowledge & Memory]
+    LOOP --> ANSWER[Streamed Prose & Artifacts]
+    ANSWER --> MODE{Formal Report or Explicit Revision?}
+    MODE -->|Yes| REVIEW[Read-Only Verifier]
+    MODE -->|Standard Chat| ATOMIC
+    REVIEW --> REVISE[Structured Findings & Bounded Revision]
+    REVISE --> ATOMIC[Atomic 4-Table Commit + Lease Release]
+    ATOMIC -->|persistence_status=saved| UI
+    ATOMIC --> PG[(PostgreSQL + pgvector)]
+    RAG --> PG
+    API --> USERPRED[User Prediction / Outcome]
+    USERPRED --> PG
+    API --> BENCH[Public US20 Benchmark]
+    BENCH --> LEDGER[(Isolated Persistent SQLite)]
+```
+
+### Repository Map
+
+| Path | Responsibility |
+| :--- | :--- |
+| `backend/api/` | HTTP/SSE gateways, authentication, owner isolation, quotas, and run lifecycle |
+| `backend/agent_runtime/` | Native research loop, specialist profiles, tool catalog, data handles, compactor, verifier, and finalization |
+| `backend/analysis_worker/` | Isolated Python compute container and deterministic `finsight` financial library |
+| `backend/services/` & `backend/rag/` | Persistence, market data providers, independent prediction services, and scoped retrieval |
+| `frontend/src/` | React 19 + TypeScript + Vite SPA, domain stores, OpenAPI-typed clients, and lazy-loaded ECharts |
+| `tests/agent_eval/` | 60-prompt fixed evaluation suite, recorded tool replay, independent grader, and reference baselines |
+| `docs/` | Architecture specs, agent guide, verification contracts, and production runbooks |
+
+---
+
+## Quick Start
+
+### Option 1: Try the Live App
+
+Visit **[finsight-ai.chat](https://finsight-ai.chat/)** to explore live market dashboards immediately (click **Direct Market View** / 直接看行情), check the [Public Track Record](https://finsight-ai.chat/track-record), or sign in with GitHub / Email OTP for full AI research.
+
+### Option 2: Self-Host with Docker Compose
+
+Requires **Docker** and **Compose v2**.
 
 ```bash
+git clone https://github.com/kkkano/FinSight.git
+cd FinSight
+
+# Copy the server template and fill in PostgreSQL, Auth, and your LLM API settings
+cp .env.server.example .env.server
+
+# Start PostgreSQL, FastAPI backend, and React frontend
+docker compose --env-file .env.server up -d --build
+```
+
+Optional Compose profiles:
+- `compute` — isolated Python sandbox worker for `run_python`
+- `local-ml` — optional local embedding/reranker worker (disabled by default)
+- `predictions` — scheduled US20 public prediction ledger worker
+
+### Option 3: Local Development
+
+**Prerequisites:** Python 3.11+, Node.js 26 (CI/Docker uses 26; verified locally on 24.14.1), PostgreSQL 16 (`pgvector`), and any OpenAI-compatible LLM endpoint.
+
+```bash
+# 1. Backend virtual environment & dependencies
+python -m venv .venv
+# Activate: .venv/Scripts/activate (Windows) or source .venv/bin/activate (macOS/Linux)
 python -m pip install -r requirements.txt
-# 先配置开发数据库 FINSIGHT_POSTGRES_DSN 并完成 Alembic migration。
-python scripts/run_agent_runtime.py --env-file .env.runtime.local
+
+# 2. Configure local environment (kept out of git)
+# Provide FINSIGHT_POSTGRES_DSN, auth settings, and:
+#   FINSIGHT_AGENT_API_BASE=...
+#   FINSIGHT_AGENT_MODEL=...
+#   FINSIGHT_AGENT_API_KEY=...
+cp .env.example .env.runtime.local
+
+# 3. Run database migrations & start the agent runtime
+python -m alembic upgrade head
+python scripts/run_agent_runtime.py --env-file .env.runtime.local --host 127.0.0.1 --port 8000
+
+# 4. Start the frontend dev server
 npm ci --prefix frontend
 npm run dev --prefix frontend
 ```
 
-容器部署需要 Docker 与 Compose v2。服务端配置参考 `.env.server.example`，完整容器环境使用 `docker compose --env-file .env.server up -d --build`。生产发布还需要已迁移数据库、真实认证、质量/容量与回滚检查，详见[贡献指南](CONTRIBUTING.md)和[运行手册](docs/11_PRODUCTION_RUNBOOK.md)。默认配置不下载本地 embedding/reranker；开放代码由独立 compute profile 执行。
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/11_PRODUCTION_RUNBOOK.md](docs/11_PRODUCTION_RUNBOOK.md) for full database, authentication, and deployment details.
 
-## 源码与文档地图
+---
 
-| 路径 | 当前用途 |
-|---|---|
-| backend/api | HTTP/SSE、认证、owner、参数与受理 |
-| backend/agent_runtime | 主/专业角色循环、工具信封、数据、压缩、核查与交付 |
-| backend/analysis_worker | 隔离作业及确定性 finsight 计算库 |
-| backend/services / rag | 持久化、行情、独立预测和按作用域知识 |
-| frontend/src | 页面、对话、按域状态、分域 API 和懒加载图表 |
-| tests/agent_eval | 60 题固定评测、同资料回放、独立评分和冻结对照 |
-| docs | 当前规范；archive 保存过时规范和历史证据 |
+## Testing & Evaluation
 
-研究模型使用 `https://apikl.ai/v1` 与 `gpt-6.1-terra`，凭据留在本机/服务器私密配置。131072 上下文与 16384 输出是本轮显式运行预算，未声称供应商最大窗口；固定 US20 的模型与策略保持独立。此前请求的 gpt-6-luna 被接口明确拒绝，模型由用户重新指定，详见[模型规范](docs/MODEL_SELECTION.md)。
+```bash
+# Core agent runtime & tool envelope tests
+python -m pytest backend/tests/test_agent_runtime.py backend/tests/test_runtime_envelope.py -q
 
-## 当前能力与边界
-
-| 范围 | 当前实现 |
-|---|---|
-| 自主研究 | 唯一原生工具调用循环；主研究员与专业角色共用模型协议、资料和预算，工具能力不支持时明确拒绝 |
-| 工具与技能 | `ToolResult` 统一信封；数据源 `set_provider` 与 Markdown 技能在新研究中生效，运行中的研究固定版本 |
-| 资料与来源 | 原始记录按 owner/session/run 隔离，来源采用整数编号；`read_data` 分页回读，`run_python` 在隔离计算服务重算 |
-| 图表与表格 | `render_chart`、`render_table` 从真实句柄生成产物；数值直接来自保存的数据，不依赖模型重抄 |
-| 只读核查 | 普通聊天直接交付；正式报告和用户显式修订必须核查；核查员只提交 findings/coverage，最多 4 轮、90 秒，不改已显示正文 |
-| 修订与补交 | 聊天问题标注后由用户点“按核查意见修订”；缺少交付事项可自动追加一次，报告可在发布前修订一次并保留旧版本 |
-| 过程与交付 | 正文、工具、产物和核查按真实事件展示；正文完成先可读，核查与持久化结束后交付唯一终态 |
-| 预测战绩 | 用户 Prediction/Outcome 与固定 US20 公开账本分别采样、存储和评分；冻结预测协议不随研究重构改变 |
-| 知识库 | memory / working set / knowledge base；默认词法检索，可选托管语义 API 或独立 local-ml worker |
-
-## 架构
-
-```mermaid
-flowchart LR
-    UI[React 终端级工作区] -->|HTTP / SSE| API[FastAPI 执行入口 / strict_selection]
-    API -->|TTL 自动继承 recent_run_ids| LOOP[原生研究循环 / review_reserve 预算保护]
-    LOOP <--> MODEL[当前用户所选模型]
-    LOOP --> TOOLS[工具注册表与统一信封]
-    TOOLS --> DATA[RunData 原始资料与整数来源账本]
-    DATA --> LOOP
-    TOOLS --> ART[真实图表与表格]
-    TOOLS -. 可选 compute .-> JOB[隔离 Python 与 finsight 计算库]
-    TOOLS --> RAG[按作用域检索知识]
-    LOOP --> ANSWER[已流出的正文]
-    ANSWER --> MODE{正式报告或显式修订}
-    MODE -->|是| REVIEW[只读核查]
-    MODE -->|普通聊天| FOLLOW
-    REVIEW --> NOTE[结构化标注与交付覆盖]
-    NOTE --> FOLLOW[有界追加或保留版本的修订]
-    FOLLOW --> ATOMIC[单事务 4 表原子交付 + expire_lease]
-    NOTE --> ATOMIC
-    ATOMIC -->|persistence_status=saved| UI
-    ATOMIC -->|SQL summary_only 轻投影| UI
-    ATOMIC --> PG[(PostgreSQL)]
-    RAG --> PG
-    API --> USERPRED[用户 Prediction / Outcome]
-    USERPRED --> PG
-    API --> BENCH[固定 US20 公开账本]
-    BENCH --> LEDGER[(独立持久 SQLite)]
+# Frontend unit tests & production build check
+npm run test:unit --prefix frontend
+npm run build --prefix frontend
 ```
 
-当前源码的生产入口只依赖 `backend/agent_runtime/`，不保留旧研究运行时选择开关。旧图与已退役源码用于 `tests/agent_eval/reference/` 对照，排除在生产镜像之外；27 个冻结预测依赖按清单保留，不能因目录名含旧架构就删除。
+FinSight also ships a reproducible benchmark suite under `tests/agent_eval/` featuring **60 fixed research prompts**, deterministic tool-output replay, independent content grading, and separate error-injected vs. clean-sample scoring for the read-only verifier.
 
-主研究员可以通过 `spawn_agents` 并行委派，专业角色不能嵌套。核查员复用同一循环但只开放 `read_data/run_python/submit_review`，使用同一用户身份和共享额度；换核查模型必须显式传入，不能借用其他用户凭据。
+---
 
-## 数据、权限与恢复
+## Extending & Contributing
 
-- owner 只来自已验证身份，客户端 body、session、UI 上下文和外部资料不能授权跨用户读取或写操作。
-- 自选增删通过结构化提案与确认卡执行；显式“自选增删免确认”账户设置可复用授权，不从自然语言关键词猜测同意。
-- 私有思考按账户设置展示、限制长度并与公开正文分离；核查员的内部推理不公开。
-- unknown 单位、财期、复权、股息或来源时间保持未知；工具失败、核查不可用与“资料不足以核实”分别处理。
-- 会话、权威消息、研究终态、报告与用户 Prediction/Outcome 以 PostgreSQL 为事实源。短期资料文件、额度/操作收据 SQLite 和固定公开账本各有独立用途。
-- 当前仍要求单 API 进程/副本；持久终态不代表已经实现跨实例运行任务、取消或配额调度。
-- 断线恢复读取同 owner/session/run 的已提交 blocks 与终态，不重新发起付费研究。报告修订保留 `revision_of`，用户发起的新轮修订保存 `review_revision` 关系。
+Contributions are welcome! Three clean extension points make it easy to add capabilities without touching the core loop:
 
-## 配置与部署
+1. **Research Skills (`backend/agent_runtime/skills/`)** — Add domain-specific Markdown analysis playbooks (e.g., semiconductor cycles, SaaS unit economics, bank balance-sheet checks) automatically surfaced via `GET /api/skills` and `load_skill`.
+2. **Data Providers (`backend/agent_runtime/adapters/`)** — Plug in new market, filing, macro, or news feeds via the unified `ToolResult` envelope and `set_provider`.
+3. **Deterministic Finance Helpers (`backend/analysis_worker/`)** — Contribute audited quantitative helpers available to `run_python`.
 
-配置模板为 `.env.example` 与 `.env.server.example`。研究使用 `FINSIGHT_AGENT_API_BASE/MODEL/API_KEY`；Step 5 按量选项使用独立 `FINSIGHT_AGENT_STEPFUN_API_KEY`，不覆盖 Step Plan 或冻结预测默认。用户自带模型优先，未知模型使用保守预算，详情见[模型选择](docs/MODEL_SELECTION.md)。
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/AGENTS_GUIDE.md](docs/AGENTS_GUIDE.md) before opening a pull request.
 
-默认 Compose 运行 PostgreSQL、API 和前端；`compute`、`local-ml` 均为显式可选 profile。开放 Python 不回退到 API 进程；计算未配置、资源不足或缺少 result 都要如实返回。模型、认证与计算密钥只通过安全配置或环境变量提供，不写入仓库、镜像构建参数或公开诊断。
+---
 
-本轮配置的研究/brief 时间上限为 300 秒、报告 600 秒；核查上限 90 秒，必要追加或保留版本修订最多 120 秒，始终受本轮总预算约束。
+## Documentation
 
-本地运行入口为 `scripts/run_agent_runtime.py`；它显式加载本地配置。正式启动需要匹配的数据库 schema、认证及 provider 配置。镜像身份、迁移、容量检查、发布与回滚操作统一见[运行手册](docs/11_PRODUCTION_RUNBOOK.md)，文档更新不触发安装、迁移或重启。
+| Topic | Document |
+| :--- | :--- |
+| System Architecture & Data Flow | [docs/01_ARCHITECTURE.md](docs/01_ARCHITECTURE.md) |
+| Agent Loop, Specialist Profiles & Tools | [docs/AGENTS_GUIDE.md](docs/AGENTS_GUIDE.md) |
+| SSE Execution Event Contract | [docs/execution-event-contract.md](docs/execution-event-contract.md) |
+| Read-Only Verification & Hallucination Governance | [docs/HALLUCINATION_MITIGATION.md](docs/HALLUCINATION_MITIGATION.md) |
+| Data-Bound Report & Chart Specification | [docs/REPORT_CHART_SPEC.md](docs/REPORT_CHART_SPEC.md) |
+| Scoped RAG & Knowledge Architecture | [docs/05_RAG_ARCHITECTURE.md](docs/05_RAG_ARCHITECTURE.md) |
+| Public US20 Prediction Track Record Protocol | [docs/PREDICTION_TRACK_RECORD.md](docs/PREDICTION_TRACK_RECORD.md) |
+| Model Selection & Budgets | [docs/MODEL_SELECTION.md](docs/MODEL_SELECTION.md) |
+| Production Runbook & Rollback Guide | [docs/11_PRODUCTION_RUNBOOK.md](docs/11_PRODUCTION_RUNBOOK.md) |
+| Full Documentation Index | [docs/DOCS_INDEX.md](docs/DOCS_INDEX.md) |
 
-## 验证与阅读入口
+---
 
-评估位于 `tests/agent_eval/`：固定题集和工具回放、独立内容评分、核查员注错与未注错样本分开计分。按用户最新要求，M3 保持答案质量与完整性门槛，耗时保留统计但不再要求优于基线；M4 检出率/误报率、浏览器验收和真实生产会话必须分别提供证据。原始 before 不因新代码或 fixture 通过而改判。
+## Disclaimer & License
 
-- [当前架构](docs/01_ARCHITECTURE.md) · [Agent 指南](docs/AGENTS_GUIDE.md) · [事件合同](docs/execution-event-contract.md)
-- [只读核查与事实治理](docs/HALLUCINATION_MITIGATION.md) · [报告与图表](docs/REPORT_CHART_SPEC.md)
-- [RAG](docs/05_RAG_ARCHITECTURE.md) · [固定公开预测账本](docs/PREDICTION_TRACK_RECORD.md)
-- [设计合同](DESIGN.md) · [文档索引](docs/DOCS_INDEX.md) · [LangGraph 历史定位](docs/archive/2026-11-13_documentation_refresh/LANGGRAPH_FLOW.md)
-- [历史实施发布](docs/reports/2026-11-07_agent_runtime_implementation.md) · [历史真实 before](docs/reports/2026-11-07_natural_response_compute/BEFORE.md) · [历史研究恢复](docs/reports/2026-11-08_research_recovery/LIVE_RESEARCH.md)
-
-## 免责声明
-
-本项目用于金融研究和工程实践，输出不构成投资建议。
+- **Disclaimer:** FinSight AI is built for financial research and software engineering practice. All outputs, charts, and forecasts are for informational purposes only and do **not** constitute investment advice.
+- **License:** Released under the [MIT License](LICENSE).
