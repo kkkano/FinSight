@@ -14,7 +14,7 @@ import type { ChatImageInput, ReviewRevisionRequest } from '../types/runtime';
 import { injectChartMarkers, shouldGenerateChart } from '../utils/chartIntent';
 import { extractTicker, extractTickers } from '../utils/ticker';
 import { hasUnselectedSkillCommand, MAX_SELECTED_SKILLS } from '../utils/skillCommands';
-import { answerForReview, applyResearchEvent, emptyResearchStream, publicResearchBlocks, researchFailureMessage, researchQualityMessage, researchText, useRuntimeMemory } from '../store/researchStream';
+import { answerForReview, applyResearchEvent, emptyResearchStream, hasMissingSources, publicResearchBlocks, researchFailureMessage, researchQualityMessage, researchText, useRuntimeMemory } from '../store/researchStream';
 
 const DEFAULT_HISTORY_LIMIT = Number(import.meta.env.VITE_CHAT_HISTORY_MAX_MESSAGES) || 12;
 export const EMPTY_CHAT_RESPONSE_MESSAGE = '模型没有返回有效内容。请检查模型设置后重试。';
@@ -34,6 +34,7 @@ export interface SendChatStreamOptions {
 export interface UseChatStreamResult {
   send: (text: string, opts?: SendChatStreamOptions) => Promise<void>;
   retry: (messageId: string) => Promise<void>;
+  supplement: (messageId: string) => Promise<void>;
   revise: (messageId: string, reviewId: string) => Promise<void>;
   stop: () => void;
   steer: (text: string) => Promise<boolean>;
@@ -41,6 +42,7 @@ export interface UseChatStreamResult {
 
 interface RunChatStreamOptions extends SendChatStreamOptions {
   retryMessageId?: string;
+  resumeFromRunId?: string;
   reviewRevision?: ReviewRevisionRequest;
 }
 
@@ -168,7 +170,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
 
     if (guessedTicker) initialState.setTicker(guessedTicker);
     if (!retryMessageId) initialState.setDraft('');
-    const resumeFromRunId = reviewRevision?.source_run_id ?? (retryMessageId && retryMessage?.runId && !retryMessage.isLoading
+    const resumeFromRunId = reviewRevision?.source_run_id ?? opts.resumeFromRunId ?? (retryMessageId && retryMessage?.runId && !retryMessage.isLoading
       && (retryMessage.error || ['failed', 'interrupted', 'persistence_failed', 'cancelled'].includes(retryMessage.runStatus || ''))
       ? retryMessage.runId : undefined);
 
@@ -205,7 +207,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
     if (retryMessageId) {
       updateScopedMessage(retryMessageId, { id: aiMsgId, runId: requestRunId, replyTo: userMessageId, requestSnapshot,
         content: '', timestamp: Date.now(), isLoading: true, error: undefined, canRetry: false,
-        report: undefined, evidence_pool: undefined, thinking: undefined, blocks: undefined, runStatus: 'running', answerStatus: 'streaming', responseTime: undefined,
+        report: undefined, evidence_pool: undefined, missingSources: false, thinking: undefined, blocks: undefined, runStatus: 'running', answerStatus: 'streaming', responseTime: undefined,
         intent: undefined, relatedTicker: undefined, data_origin: undefined, as_of: undefined,
         fallback_used: undefined, tried_sources: undefined });
     } else {
@@ -474,6 +476,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
                 isLoading: false,
                 runStatus: saveFailed ? 'persistence_failed' : meta?.run_status || (partial ? 'partial' : 'completed'),
                 error: deliveryFailed ? failureMessage : undefined,
+                missingSources: hasMissingSources(meta?.quality ?? meta?.report_quality),
                 answerStatus: meta?.answer_status || (partial || cancelled ? 'partial' : 'complete'),
                 blocks: publicResearchBlocks(meta?.assistant_message?.blocks ?? meta?.blocks ?? runtimeState.blocks),
                 reviewRevision: meta?.assistant_message?.review_revision ?? meta?.review_revision ?? requestSnapshot.reviewRevision,
@@ -650,9 +653,9 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
     if (state.sessionId !== sessionId || state.chatLoadingBySession[sessionId]) return;
     const message = state.messages.find((item) => item.id === messageId && item.role === 'assistant');
     const block = message?.blocks?.find((item) => item.kind === 'review' && item.review.review_id === reviewId);
-    if (!message?.runId || message.isLoading || block?.kind !== 'review' || block.review.status !== 'completed') return;
+    if (!message?.runId || message.isLoading || block?.kind !== 'review' || block.review.status === 'running') return;
     const review = block.review;
-    await runChatStream(zh.chat.review.revise, {
+    await runChatStream(review.status === 'unavailable' ? '继续核查' : zh.chat.review.revise, {
       outputMode: message.requestSnapshot?.outputMode ?? (message.report ? 'investment_report' : 'chat'),
       reviewRevision: { source_message_id: message.id, source_run_id: message.runId, review_id: review.review_id,
         answer: answerForReview(message.blocks ?? [], reviewId, message.content),
@@ -679,5 +682,17 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
     }
   }, [sessionId, toast]);
 
-  return { send, retry, revise, stop, steer };
+  const supplement = useCallback(async (messageId: string) => {
+    const state = useStore.getState();
+    const message = state.messages.find((item) => item.id === messageId && item.role === 'assistant');
+    if (state.sessionId !== sessionId || !message?.runId || message.isLoading || state.chatLoadingBySession[sessionId]) return;
+    const question = findRetryQuery(state.messages, messageId);
+    if (!question) return;
+    await runChatStream(`请补取上次缺失的资料，并根据新取得的依据补充回答。原问题为「${question}」`, {
+      outputMode: message.requestSnapshot?.outputMode ?? (message.report ? 'investment_report' : 'chat'),
+      resumeFromRunId: message.runId,
+    });
+  }, [runChatStream, sessionId]);
+
+  return { send, retry, revise, supplement, stop, steer };
 }

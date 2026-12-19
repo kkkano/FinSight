@@ -4,7 +4,7 @@ export const zh = {
   data: { generatedUnverified: '未核实数据', generatedDescription: '数据由 AI 生成，尚未与行情来源核对，请勿用于实际行情判断。' },
   errors: {
     review_timeout: { message: '核查超时，回答已保留。', action: '可稍后重新研究。', retryable: true },
-    review_budget_exhausted: { message: '本轮研究用量接近上限，独立核查未执行，原回答已保留。', action: '可稍后新开一轮补充核查。', retryable: true },
+    review_budget_exhausted: { message: '上次核查未完成。', action: '可用原资料继续核查。', retryable: true },
     review_context_exceeded: { message: '回答与引用资料篇幅较长，超出单次核查上下文上限，原回答已保留。', action: '可缩小问题范围后重新核查。', retryable: true },
     review_invalid_submission: { message: '核查结果未通过校验，回答已保留。', action: '可稍后重新研究。', retryable: true },
     review_turn_limit: { message: '核查达到步骤上限，尚未完成。', action: '可稍后重新研究。', retryable: true },
@@ -82,7 +82,7 @@ export const zh = {
   predictions: { generating: '正在生成…', generated: '判断已生成', confidence: '由模型自报，不是统计概率' },
   chat: {
     review: {
-      running: '正在核查回答…', passed: '已核查', findings: '有待确认的内容', insufficient: '资料不足以核实',
+      running: '正在核查回答…', passed: '已核查', findings: '可修订', insufficient: '资料不足以核实',
       revise: '按核查意见修订', unmet: '尚未交付', evidence: '依据', suggestion: '建议', details: '核查详情',
       previousAnswer: '修订前的回答', previousReview: '此前核查', originalAnswer: '查看修订前的回答',
       unavailable: '核查未能完成，回答已保留。',
@@ -100,8 +100,8 @@ export const zh = {
     analyzing: '正在分析…',
     unsupportedModel: '当前模型不支持工具调用，请换一个模型再试。',
     changeModel: '更换模型',
-    checkingModel: '正在验证模型能力…',
-    processingQuestion: '正在处理你的问题',
+    checkingModel: '连接模型…',
+    processingQuestion: '思考中…',
     savingFailed: '保存失败',
     incomplete: '未完成',
     completed: '已完成',
@@ -126,7 +126,6 @@ export const zh = {
     toolCallCount: (count: number) => ` · ${count} 次工具调用`,
     reasoningSeconds: (seconds: string) => `${seconds}秒`,
     modelCheckDetails: '正在确认所选模型能否调用研究工具，完成后继续回答。',
-    sourcesUnavailable: '有些资料没能获取，展开查看原因。',
     preparing: '正在准备…',
     backToLatest: '回到最新',
     source: '来源',

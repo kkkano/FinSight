@@ -1,10 +1,9 @@
-import { BookOpen, Eraser, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react';
+import { Eraser, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { MouseEvent } from 'react';
 import { AgentLogPanel } from '../agent-log';
 import { ChatInput } from '../ChatInput';
 import { ChatList } from '../ChatList';
-import type { MarketQuote } from '../../hooks/useMarketQuotes';
 import { useDeveloperMode } from '../../hooks/useDeveloperMode';
 import { apiClient } from '../../api/client';
 import { useStore } from '../../store/useStore';
@@ -21,7 +20,6 @@ type ChatWorkspaceProps = {
     onCollapse: () => void;
     onResizeStart: (event: MouseEvent) => void;
   };
-  marketQuotes: MarketQuote[];
   initialReportId?: string | null;
   initialDraft?: string | null;
 };
@@ -42,7 +40,6 @@ export function ChatWorkspace({
   const updatedAt = useStore((state) => state.messages.at(-1)?.timestamp);
   const latestResearch = useStore((state) => [...state.messages].reverse().find((message) => message.role === 'assistant' && message.runId));
   const observedTickers = observedMessageTickers(latestResearch);
-  const sourceCount = latestResearch?.evidence_pool?.length ?? 0;
   const clearConversationContext = useStore((state) => state.clearConversationContext);
   const setDraft = useStore((state) => state.setDraft);
 
@@ -114,19 +111,8 @@ export function ChatWorkspace({
             <span className="truncate">
               {turnCount && updatedAt
                 ? `${turnCount} 轮 · 更新于 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}`
-                : '行情、财报、新闻与独立核查均有据可查'}
+                : ''}
             </span>
-            {latestResearch && sourceCount > 0 && (
-              <button
-                type="button"
-                onClick={contextPanel.onExpand}
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-t-bg-2 px-2 py-0.5 text-[11px] text-t-text2 transition-colors hover:bg-t-hover hover:text-t-accent"
-                title="在右侧面板查看参考来源"
-              >
-                <BookOpen size={11} />
-                <span className="num">{sourceCount}</span> 个来源
-              </button>
-            )}
           </div>
         </div>
 

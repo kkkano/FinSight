@@ -86,6 +86,7 @@ def delivery_client(monkeypatch):
 
     async def pipeline(**kwargs):
         calls["runtime"] += 1
+        store.pipeline_context = kwargs.get("ui_context")
         yield {"type": "token", "content": "完整研究结果"}
         yield {"type": "done", "response": "完整研究结果", "publishable": True}
 
@@ -110,6 +111,26 @@ def delivery_client(monkeypatch):
 def request_body(**extra):
     return {"query": "英特尔四个维度分别怎么样", "run_id": "delivery-run", "session_id": "public:user-a:thread",
             "client_user_message_id": "user-message", "client_assistant_message_id": "assistant-message", **extra}
+
+
+@pytest.mark.parametrize("tamper", [False, True])
+def test_retry_review_only_accepts_owned_original_and_empty_findings(delivery_client, tamper):
+    import hashlib
+    client, store, calls = delivery_client
+    answer = "原文保留。"
+    store.begin(user_id="user-a", run_id="parent-run", session_id="public:user-a:thread",
+                query="原始问题", fingerprint="original", assistant_message_id="parent-message")
+    store.finish("parent-run", {"type": "done", "response": answer,
+        "blocks": [{"id": "r", "kind": "review", "review": {"review_id": "r", "status": "unavailable",
+            "answer_sha256": hashlib.sha256(answer.encode()).hexdigest(), "error_code": "review_timeout"}}]}, user_id="user-a")
+    revision = {"source_run_id": "parent-run", "source_message_id": "parent-message", "review_id": "r",
+                "answer": "其他回答" if tamper else answer, "findings": [], "coverage": []}
+    response = client.post("/api/execute", json=request_body(
+        query="继续核查", resume_from_run_id="parent-run", review_revision=revision))
+    assert response.status_code == (409 if tamper else 200)
+    if not tamper:
+        assert store.pipeline_context["retry_review_only"]
+        assert store.pipeline_context["review_query"] == "原始问题"
 
 
 @pytest.mark.parametrize("tamper", [None, "answer", "findings", "message", "owner"])

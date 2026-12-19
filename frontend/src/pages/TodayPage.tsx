@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useWatchlistPrices } from '../hooks/useDailyHistory';
+import { sourceDisplayName } from '../utils/sourceDisplayName';
 import {
   ArrowRight,
   CircleAlert,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
-import { apiClient, type MarketDataResponse, type QuoteData } from '../api/client';
+import type { MarketDataResponse, QuoteData } from '../api/client';
 import type { PredictionHistoryItem } from '../api/domains/predictions';
 import { usePredictionHistory } from '../hooks/usePredictionHistory';
 import { researchFailureMessage } from '../utils/researchFailure';
@@ -60,43 +61,6 @@ function formatHitRate(value: number | null | undefined): string {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '未提供';
   const percentage = Math.abs(value) <= 1 ? value * 100 : value;
   return `${percentage.toFixed(1)}%`;
-}
-
-function normalizeQuote(payload: MarketDataResponse<QuoteData>): Omit<QuoteState, 'status'> {
-  const envelope = payload.data;
-  const quote = envelope.data;
-  const price = quote?.price == null ? undefined : Number(quote.price);
-  const changePct = quote?.change_percent == null ? undefined : Number(quote.change_percent);
-  return {
-    price: price !== undefined && Number.isFinite(price) && price > 0 ? price : undefined,
-    changePct: Number.isFinite(changePct) ? changePct : undefined,
-    currency: quote?.currency,
-    dataKind: quote?.data_kind,
-    source: envelope.provider || envelope.source,
-    asOf: quote?.source_timestamp || envelope.as_of,
-    quality: envelope.quality,
-    cached: envelope.cached || payload.cached === true,
-  };
-}
-
-async function loadWatchlistQuotes(
-  watchlist: WatchItem[],
-  signal: AbortSignal,
-): Promise<Record<string, QuoteState>> {
-  const entries = await Promise.all(watchlist.map(async (item) => {
-    try {
-      const response = await apiClient.fetchStockPrice(item.symbol, signal);
-      const normalized = normalizeQuote(response);
-      return [item.symbol, {
-        ...normalized,
-        status: normalized.price === undefined ? 'unavailable' : 'ready',
-      } satisfies QuoteState] as const;
-    } catch (reason) {
-      if (signal.aborted) throw reason;
-      return [item.symbol, { status: 'unavailable' } satisfies QuoteState] as const;
-    }
-  }));
-  return Object.fromEntries(entries);
 }
 
 function getStatusBadgeTone(status: string): string {
@@ -229,22 +193,21 @@ export function TodayPage() {
   const entryMode = useStore((state) => state.entryMode);
   const [updatedAt, setUpdatedAt] = useState(() => new Date());
   const { query: watchlistQuery, watchlist } = useWatchlist();
-  const quoteSymbols = useMemo(() => watchlist.map((item) => item.symbol), [watchlist]);
-  const quoteQuery = useQuery({
-    queryKey: ['today-watchlist-quotes', quoteSymbols],
-    queryFn: ({ signal }) => loadWatchlistQuotes(watchlist, signal),
-    enabled: Boolean(authIdentity?.userId) && watchlistQuery.isSuccess && watchlist.length > 0,
-    staleTime: 30_000,
-    refetchInterval: 60_000,
-  });
-  const quotes = quoteQuery.data ?? {};
-  const quotesLoading = watchlistQuery.isFetching || quoteQuery.isFetching;
-  const allQuotesUnavailable = watchlist.length > 0
-    && Boolean(quoteQuery.data)
-    && watchlist.every((item) => quotes[item.symbol]?.status === 'unavailable');
-  const quotesError = quoteQuery.error
-    ? researchFailureMessage(quoteQuery.error, '自选报价暂时不可用。')
-    : allQuotesUnavailable ? '自选报价暂时不可用，稍后可重试。' : null;
+  const prices = useWatchlistPrices(authIdentity?.userId ? watchlist : [], true);
+  const quotes: Record<string, QuoteState> = {};
+  for (const { symbol, envelope, history, value, cached, loading } of prices) {
+    const meta = envelope ?? history?.meta;
+    quotes[symbol] = {
+      status: value ? 'ready' : loading ? 'loading' : 'unavailable',
+      price: value?.price, changePct: value?.change_percent ?? undefined,
+      currency: value?.currency ?? meta?.currency, dataKind: value?.data_kind,
+      source: meta?.provider ? sourceDisplayName(meta.provider) : undefined,
+      asOf: value?.source_timestamp ?? meta?.as_of, quality: meta?.quality, cached,
+    };
+  }
+  const quotesLoading = watchlistQuery.isFetching || prices.some((item) => item.loading);
+  const allQuotesUnavailable = prices.length > 0 && prices.every(({ symbol }) => quotes[symbol].status === 'unavailable');
+  const quotesError = allQuotesUnavailable ? '自选报价暂时不可用，稍后可重试。' : null;
   const watchlistError = watchlistQuery.error
     ? researchFailureMessage(watchlistQuery.error, '自选列表读取失败。')
     : watchlistQuery.isError ? '自选列表读取失败，请稍后重试。' : null;
@@ -273,7 +236,7 @@ export function TodayPage() {
 
   const refresh = () => {
     void watchlistQuery.refetch();
-    void quoteQuery.refetch();
+    prices.forEach((item) => item.refresh());
     refreshPredictions();
     setUpdatedAt(new Date());
   };
@@ -332,7 +295,7 @@ export function TodayPage() {
         {quotesError ? (
           <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-t-warning/40 bg-t-warning/10 px-3 py-2 text-xs text-t-warning" data-testid="today-quotes-error">
             <span>{quotesError}</span>
-            <button type="button" onClick={() => void quoteQuery.refetch()} className="inline-flex items-center gap-1"><RefreshCw size={12} />重试</button>
+            <button type="button" onClick={() => prices.forEach((item) => item.refresh())} className="inline-flex items-center gap-1"><RefreshCw size={12} />重试</button>
           </div>
         ) : null}
         {watchlistError ? (

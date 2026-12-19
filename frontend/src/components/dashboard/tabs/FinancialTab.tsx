@@ -31,7 +31,7 @@ export function FinancialTab() {
   return (
     <div className="flex flex-col gap-4">
       <div className="border-y border-t-border py-2 text-2xs text-t-text3">
-        财务数据 · 来自财报和行情数据，不是 AI 评分
+        {dashboardData?.meta?.valuation?.source_type === 'closing_valuation' && dashboardData.meta.valuation.estimated ? '按收盘价估算市盈率和市净率，采用最近四季摊薄每股收益和最近一期股东权益。' : '财务数据来自财报和行情数据。'}
       </div>
 
       {/* Row 1: Income table full width */}
@@ -44,14 +44,14 @@ export function FinancialTab() {
       </div>
 
       {/* Row 3: EPS Surprise + Analyst Targets (G2 new) */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <EarningsSurpriseChart data={earningsHistory} />
-        <AnalystTargetCard
+      {(Boolean(earningsHistory?.length) || analystTargets || recommendations) && <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {Boolean(earningsHistory?.length) && <EarningsSurpriseChart data={earningsHistory} />}
+        {(analystTargets || recommendations) && <AnalystTargetCard
           targets={analystTargets}
           recommendations={recommendations}
           currentPrice={currentPrice}
-        />
-      </div>
+        />}
+      </div>}
 
       {/* Row 4: Balance sheet summary */}
       <BalanceSheetSummary financials={financials} />

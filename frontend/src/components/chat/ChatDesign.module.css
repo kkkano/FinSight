@@ -162,3 +162,71 @@
 .artifactExpanded { position: fixed; z-index: 80; inset: 24px; max-width: none; overflow: auto; box-shadow: var(--t-shadow-card); }
 @media (max-width: 639px) { .artifactExpanded { inset: 8px; } }
 .activityContext { display: grid; grid-template-columns: auto minmax(0,1fr); column-gap: inherit; min-width: 0; }
+
+
+.researchBar, .researchTools, .researchTools button, .sourceFilters, .supplement {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.researchBar { margin: 0; font-size: 12.5px; color: var(--t-text-3); }
+.researchBar:has(> :only-child:empty) { display: none; }
+.researchBar :global(.turn-activity) { margin: 0; min-width: 0; }
+.researchBar :global(.turn-activity-toggle) { padding-inline: 0; border: 0; background: transparent; }
+.researchTools { margin-left: auto; }
+.researchTools button, .supplement, .sourceFilters button {
+  background: var(--t-surface);
+  border: 1px solid var(--t-line);
+  border-radius: 8px;
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  transition: background .15s;
+}
+.researchTools button:hover, .sourceFilters button:hover, .supplement:hover { background: var(--t-hover); }
+.pendingReview { color: var(--t-amber); }
+.supplement { color: rgb(var(--t-accent)); margin-top: 16px; }
+.sourceFilters { margin-bottom: 16px; }
+.sourceFilters button[aria-pressed=true] { color: rgb(var(--t-accent)); background: var(--t-accent-soft); border-color: transparent; }
+.drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(460px, 100vw);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  padding: 0;
+  background: var(--t-surface);
+  color: var(--t-text);
+  border: none;
+  border-left: 1px solid var(--t-line);
+  box-shadow: -20px 0 60px #0002;
+}
+.drawer::backdrop { background: rgb(5 10 18 / 35%); }
+.drawerContent { display: flex; flex-direction: column; height: 100%; }
+.drawerContent > header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--t-line); padding: 14px 20px; }
+.drawerContent > header h2 { font-size: 16px; font-weight: 600; }
+.drawerContent > header button { padding: 9px; color: var(--t-text-2); border-radius: 7px; }
+.drawerContent > header button:hover { background: var(--t-hover); }
+.drawerBody { padding: 20px; overflow: auto; overscroll-behavior: contain; font-size: 14px; overflow-wrap: anywhere; }
+.drawerBody .process { margin: 0; padding: 0; border: 0; }
+.drawerBody .reviewCard { margin: 0 0 14px; padding: 0; border: 0; background: transparent; }
+.drawerBody .reviewBody { padding: 14px 0; }
+.drawerBody .reviewToggleHint { display: none; }
+.drawerBody .reviewQuote { padding: 12px; background: var(--t-bg-2); color: var(--t-text-2); }
+.drawerBody .reviewReviseBtn { min-height: 38px; margin-top: 12px; }
+.sourceEntry { padding: 9px 0; border-bottom: 1px solid var(--t-line); }
+.sourceEntry[data-focused=true] { background: var(--t-accent-soft); }
+.sourceEntry .sourceLink { display: flex; gap: 10px; align-items: baseline; padding: 9px; flex-wrap: wrap; font-size: 13px; }
+.sourceEntry .sourceArticleTitle { flex: 1 1 155px; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .researchTools button { padding: 4px 7px; gap: 4px; }
+  .drawerBody { padding: 16px; }
+  .researchBar :global(.turn-activity-toggle) { font-size: 12px; gap: 4px; }
+}
+
+.answer > .drawer { max-width: min(460px, 100vw); }
+.answer > .supplement { width: fit-content; align-self: flex-start; }

@@ -6,7 +6,6 @@ import Sidebar from '../Sidebar';
 import { SettingsModal } from '../SettingsModal';
 import { useStore } from '../../store/useStore';
 import { useIsMobileLayout } from '../../hooks/useIsMobileLayout';
-import { useMarketQuotes } from '../../hooks/useMarketQuotes';
 import { ChatWorkspace } from './ChatWorkspace';
 import { DashboardWorkspace } from './DashboardWorkspace';
 import { HistoryWorkspace } from './HistoryWorkspace';
@@ -66,7 +65,6 @@ export function WorkspaceShell({
   const { theme, setTheme, showRightPanel, setShowRightPanel } = useStore();
   const activeSymbol = useDashboardStore((state) => state.activeAsset?.symbol);
   const currentTicker = useStore((state) => state.currentTicker);
-  const { quotes: marketQuotes } = useMarketQuotes();
   const workspaceHealth = useWorkspaceHealth();
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -215,7 +213,6 @@ export function WorkspaceShell({
               onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
               onDashboardRequest={openDashboard}
               contextPanel={contextPanelProps}
-              marketQuotes={marketQuotes}
               initialReportId={initialReportId}
               initialDraft={initialChatDraft}
             />

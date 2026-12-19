@@ -559,6 +559,7 @@ def create_execution_router(deps: ExecutionRouterDeps) -> APIRouter:
         if existing is not None:
             # 恢复在配额/模型预检之前完成；供应商故障也不能阻止读回已完成答案。
             return existing_response()
+        retry_review_only = False
         if request.resume_from_run_id:
             parent = await _load_run(store, request.resume_from_run_id, user_id) if store is not None else None
             if parent is None or parent["session_id"] != thread_id:
@@ -571,9 +572,11 @@ def create_execution_router(deps: ExecutionRouterDeps) -> APIRouter:
                 matched = next((review for review in reviews if review.get("review_id") == revision.review_id), None)
                 if (parent.get("assistant_message_id") != revision.source_message_id or matched is None
                         or matched.get("answer_sha256") != hashlib.sha256(revision.answer.encode("utf-8")).hexdigest()
-                        or matched.get("findings") != [item.model_dump() for item in revision.findings]
-                        or matched.get("coverage") != [item.model_dump() for item in revision.coverage]):
+                        or matched.get("status") not in {"completed", "unavailable"}
+                        or (matched.get("findings") or []) != [item.model_dump() for item in revision.findings]
+                        or (matched.get("coverage") or []) != [item.model_dump() for item in revision.coverage]):
                     raise HTTPException(409, detail={"code": "review_revision_conflict", "message": "续研资料不属于当前会话或已不可用。"})
+                retry_review_only = matched["status"] == "unavailable"
         if not _generation_enabled():
             raise HTTPException(status_code=503, detail={"code": "generation_disabled", "message": "生成服务维护中"})
         _enforce_user_quota(http_request)
@@ -609,6 +612,9 @@ def create_execution_router(deps: ExecutionRouterDeps) -> APIRouter:
                 return await asyncio.to_thread(store.checkpoint, run_id, snapshot, user_id=user_id)
             pipeline_extra["checkpoint"] = checkpoint
         ui_context = _request_ui_context(request, user_id)
+        if retry_review_only:
+            ui_context["retry_review_only"] = True
+            ui_context["review_query"] = parent.get("query") or request.query
         if (store is not None and not request.resume_from_run_id
                 and not request.review_revision and hasattr(store, "recent_run_ids")):
             try:

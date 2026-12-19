@@ -168,6 +168,7 @@ export interface Message {
   blocks?: ResearchBlock[];
   runStatus?: string;
   answerStatus?: string;
+  missingSources?: boolean;
   runId?: string;
   replyTo?: string;
   requestSnapshot?: ChatRequestSnapshot;

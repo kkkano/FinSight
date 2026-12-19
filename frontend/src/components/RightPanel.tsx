@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store/useStore';
 import { useCitationNavigation } from '../store/citationNavigation';
 import { sourceTitleDisplayName } from '../utils/sourceDisplayName';
+import { sourceEntries } from './source/EvidenceSources.utils';
 import { SourceDetails } from './source/SourceDetails';
 import { hasDataSourceDetails } from './source/SourceDetails.utils';
 import { RightPanelMarket } from './right-panel/RightPanelMarket';
@@ -48,8 +49,8 @@ export function RightPanel({ onCollapse, className, symbol }: {
     </div> : null}
       {sources.length > 0 && <section className={styles.sources}>
         <h3 className={styles.sourceTitle}>参考来源</h3>
-        {sources.map((source, index) => {
-          const id = source.source_id || `source-${index + 1}`;
+        {sourceEntries(sources).map(({ source, index, ids }) => {
+          const id = focus && ids.includes(focus.sourceId) ? focus.sourceId : ids[0];
           const content = <><span className="num text-t-accent">{index + 1}</span><span>{sourceTitleDisplayName(source.title, source.source)}</span>
             {(source.as_of || source.published_date) && <span className={styles.sourceDate}>{(source.as_of || source.published_date)!.slice(5, 10).replace('-', '/')}</span>}</>;
           return source.url && !hasDataSourceDetails(source) ? <a key={id} ref={(node) => { if (node) sourceNodes.current.set(id, node); else sourceNodes.current.delete(id); }}

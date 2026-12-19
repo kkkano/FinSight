@@ -115,3 +115,10 @@
 .dashboard-page > *{flex-shrink:0}
 .dashboard-page{font-size:14px;line-height:1.6}
 .dashboard-metric .design-caption{font-size:11.5px}
+
+.daily-price-state { min-height: 244px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--t-text-3); font-size: 13px; }
+.daily-price-state .t-skeleton { width: 42%; height: 4px; }
+.daily-price-chart .dashboard-card-title { flex-wrap: wrap; gap: 6px; }
+.daily-price-chart .design-segment { border-radius: 6px; color: var(--t-text-2); font-size: 13px; }
+.daily-price-chart .design-segment:hover { background: var(--t-hover); }
+.daily-price-chart .design-segment[aria-pressed="true"] { background: var(--t-accent-soft); color: rgb(var(--t-accent)); font-weight: 600; }

@@ -180,11 +180,11 @@ def tool_summary(output) -> str:
             return clean_text(output["summary"], 240)
         for key in ("rows", "bars", "articles", "news", "hits", "results", "tools", "skills"):
             if isinstance(output.get(key), list):
-                return f"返回 {len(output[key])} 条结果，展开查看内容与来源。"
-        return "结果已返回，展开查看关键数据。"
+                return f"{len(output[key])} 条记录"
+        return ""
     if isinstance(output, list):
-        return f"返回 {len(output)} 条结果，展开查看内容。"
-    return clean_text(str(output), 240) or "工具已执行。"
+        return f"{len(output)} 条记录"
+    return clean_text(str(output), 240)
 
 
 def display_tool(name: str, args: dict, output=None) -> dict:

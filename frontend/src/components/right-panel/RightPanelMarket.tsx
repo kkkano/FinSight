@@ -5,9 +5,11 @@ import { apiClient } from '../../api/client';
 import { useDashboardData } from '../../hooks/useDashboardData';
 import { exchangeDisplayName, useCompanyProfile } from '../../hooks/useCompanyProfile';
 import { useStore } from '../../store/useStore';
-import type { KlineData } from '../../types';
+import { useQuery } from '@tanstack/react-query';
+import { currentQuote, quoteQuery, useDailyHistory } from '../../hooks/useDailyHistory';
+import { isCandle } from '../../api/dailyHistory';
 import type { ResearchPriceLevel } from '../../types/runtime';
-import { parseQuotePayload, type ParsedQuote } from '../../utils/quote';
+import { parseQuotePayload } from '../../utils/quote';
 import { sourceDisplayName } from '../../utils/sourceDisplayName';
 import EChart from '../charts/EChart';
 import { MarketChartDialog } from './MarketChartDialog';
@@ -26,58 +28,26 @@ export function RightPanelMarket({ symbol, priceLevels = [] }: { symbol: string;
   const dark = useStore((state) => state.theme === 'dark');
   const convention = useStore((state) => state.colorConvention);
   const owner = useStore((state) => state.authIdentity?.userId);
-  const { asset, dashboardData } = useDashboardData(symbol);
+  const { asset, dashboardData } = useDashboardData(symbol, true, false);
   const companyProfile = useCompanyProfile(symbol).data;
-  const [rows, setRows] = useState<KlineData[]>([]);
-  const [quote, setQuote] = useState<ParsedQuote>({});
-  const [source, setSource] = useState('');
-  const [asOf, setAsOf] = useState('');
-  const [dataKind, setDataKind] = useState('');
-  const [currency, setCurrency] = useState('');
-  const [historyProvenance, setHistoryProvenance] = useState({ source: '', asOf: '', currency: '' });
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [attempt, setAttempt] = useState(0);
+  const history = useDailyHistory(symbol);
+  const current = useQuery(quoteQuery(symbol));
+  const rows = useMemo(() => history.data?.points.filter(isCandle) ?? [], [history.data]);
+  const envelope = currentQuote(current.data, history.data);
+  const quote = parseQuotePayload(envelope);
+  const meta = history.data?.meta;
+  const historyProvenance = { source: meta?.provider || meta?.source, asOf: meta?.as_of || rows.at(-1)?.time, currency: meta?.currency };
+  const source = envelope ? envelope.provider || envelope.source : historyProvenance.source;
+  const asOf = envelope ? envelope.data.source_timestamp || envelope.as_of : historyProvenance.asOf;
+  const dataKind = envelope ? envelope.data.data_kind || envelope.data_kind : 'daily_close';
+  const currency = envelope ? envelope.data.currency || envelope.currency : historyProvenance.currency;
+  const loading = history.isFetching && !rows.length;
+  const error = history.isError ? '行情数据读取失败，请重试。' : '';
   const [range, setRange] = useState<ChartRange>('3m');
   const [line, setLine] = useState(false);
   const [hasPrediction, setHasPrediction] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const closeExpandedChart = useCallback(() => setExpanded(false), []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setRows([]); setQuote({}); setSource(''); setAsOf(''); setDataKind(''); setCurrency(''); setError(''); setLoading(true);
-    setHistoryProvenance({ source: '', asOf: '', currency: '' });
-    void Promise.allSettled([apiClient.fetchKline(symbol, '1y', '1d', controller.signal),
-      apiClient.fetchStockPrice(symbol, controller.signal)]).then(([history, current]) => {
-      if (controller.signal.aborted) return;
-      if (history.status === 'fulfilled') {
-        const data = history.value.data;
-        const values = (data?.kline_data ?? []).filter((row) => [row.open, row.close, row.high, row.low].every((value) => number(value) !== undefined));
-        setRows(values);
-        setHistoryProvenance({ source: data?.source || data?.provider || '',
-          asOf: data?.as_of || values.at(-1)?.time || '', currency: data?.currency || '' });
-        setSource(data?.source || data?.provider || '');
-        setAsOf(data?.as_of || values.at(-1)?.time || '');
-        setDataKind('daily_close');
-        setCurrency(data?.currency || '');
-        if (!values.length) setError(data?.error || '该标的暂无可用的历史行情。');
-      } else setError('行情数据读取失败，请重试。');
-      if (current.status === 'fulfilled') {
-        const envelope = current.value.data;
-        const latest = parseQuotePayload(envelope);
-        setQuote(latest);
-        if (latest.price !== undefined) {
-          setSource(envelope.source || envelope.provider || '');
-          setAsOf(envelope.as_of || '');
-          setDataKind(envelope.data_kind || 'unknown');
-          setCurrency(envelope.currency || '');
-        }
-      }
-      setLoading(false);
-    });
-    return () => controller.abort();
-  }, [symbol, attempt]);
 
   useEffect(() => {
     setHasPrediction(false);
@@ -107,12 +77,12 @@ export function RightPanelMarket({ symbol, priceLevels = [] }: { symbol: string;
   const currentPrice = quote.price ?? last?.close;
   const change = quote.change ?? (last && previous ? last.close - previous.close : undefined);
   const changePercent = quote.changePct ?? (change !== undefined && previous?.close ? change / previous.close * 100 : undefined);
-  const company = companyProfile?.name_zh || companyProfile?.name || (asset?.display_name && asset.display_name !== symbol ? asset.display_name : '');
-  const exchange = exchangeDisplayName(companyProfile?.exchange);
+  const company = companyProfile?.name_zh || companyProfile?.name || history.data?.company?.name || (asset?.display_name && asset.display_name !== symbol ? asset.display_name : '');
+  const exchange = exchangeDisplayName(companyProfile?.exchange || history.data?.company?.exchange);
   const period = CHART_RANGES.find((item) => item.value === range)!.label.replace(' ', '');
   const valuation = dashboardData?.valuation;
   const metrics = [
-    { label: '今开', value: number(last?.open), format: price },
+    { label: '开盘', value: number(last?.open), format: price },
     { label: '最高', value: number(last?.high), format: price },
     { label: '最低', value: number(last?.low), format: price },
     { label: '成交量', value: number(last?.volume), format: (value: number) => `${(value / 10000).toFixed(2)} 万` },
@@ -148,7 +118,7 @@ export function RightPanelMarket({ symbol, priceLevels = [] }: { symbol: string;
         {change !== undefined && <span className={`num text-sm ${change > 0 ? 'text-t-up' : change < 0 ? 'text-t-down' : 'text-t-text3'}`}>
           {change > 0 ? '+' : ''}{change.toFixed(2)}{changePercent !== undefined ? ` (${changePercent > 0 ? '+' : ''}${changePercent.toFixed(2)}%)` : ''}</span>}
       </div>
-      <p className={styles.time}>{date}{currency ? ` · ${currency}` : ''} · {dataKind === 'daily_close' ? '收盘价 · 非实时' : dataKind === 'intraday_snapshot' ? '盘中快照' : '行情时点未确认'} · {sourceDisplayName(source)}</p>
+      <p className={styles.time}>{date}{currency ? ` · ${currency}` : ''} · {dataKind === 'daily_close' ? '收盘价 · 非实时' : dataKind === 'intraday_snapshot' ? '盘中快照' : '行情时点未确认'} · {sourceDisplayName(source)}{(envelope ? current.isError : history.isError || history.data?.cached) && ' · 上次数据'}</p>
     </div>
     <div className={styles.controls}>
       <div className={styles.segments} role="group" aria-label="行情周期">{CHART_RANGES.map((item) => <button key={item.value} type="button"
@@ -165,7 +135,7 @@ export function RightPanelMarket({ symbol, priceLevels = [] }: { symbol: string;
       {loading ? <div className={styles.skeleton} role="status" aria-label="正在加载行情" /> : chart ? <div className={styles.chart} data-testid="context-chart-surface">
         <EChart option={chart} style={{ height: 236 }} notMerge />
       </div> : <div className={styles.error}><p>{error || '暂无可绘制的真实行情。'}</p>
-        <button type="button" className="inline-flex items-center gap-2 text-t-accent" onClick={() => setAttempt((value) => value + 1)}><RefreshCw size={14} />重试行情</button></div>}
+        <button type="button" className="inline-flex items-center gap-2 text-t-accent" onClick={() => { void history.refetch(); void current.refetch(); }}><RefreshCw size={14} />重试行情</button></div>}
       {!loading && chart && <figcaption className={styles.caption}>
         {ma20.some((value) => value !== null) && <span><i className={styles.line} />20 日均线</span>}
         {priceLevels.length > 0 && <span><i className={styles.levelLine} />对话中提到的价位</span>}

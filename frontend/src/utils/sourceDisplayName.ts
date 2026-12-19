@@ -6,7 +6,7 @@ const SOURCE_NAMES: Record<string, string> = {
   fmp: 'Financial Modeling Prep', financial_modeling_prep: 'Financial Modeling Prep',
   alpha_vantage: 'Alpha Vantage', alphavantage: 'Alpha Vantage',
   twelve_data: 'Twelve Data', twelvedata: 'Twelve Data',
-  eastmoney: '东方财富', east_money: '东方财富', tencent: '腾讯财经',
+  tickertick: 'TickerTick', eastmoney: '东方财富', east_money: '东方财富', tencent: '腾讯财经',
   sina: '新浪财经', baostock: 'BaoStock', eodhd: 'EODHD',
   sec: '美国证券交易委员会', sec_edgar: '美国证券交易委员会',
   sec_company_facts: 'SEC Company Facts', fred: '美联储 FRED',

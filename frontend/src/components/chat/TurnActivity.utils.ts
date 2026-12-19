@@ -80,6 +80,7 @@ export function buildTurnActivities(steps: ThinkingStep[], loading: boolean): Ac
     const isWork = /^(activity[._]|skill[._])/.test(event)
       || (event === 'trace' && (data.visibility === 'user' || (!data.visibility && ['understanding', 'retrieval'].includes(step.stage) && typeof data.summary === 'string')) && !['done', 'cancelled', 'error'].includes(step.stage));
     if (!isTool && !isAgent && !isWork) continue;
+    if (isTool && (data.name || data.tool || data.tool_name) === 'submit_review') continue;
     if (isWork && /_model$/.test(text(data.activity_id || data.name))
       && !/error|failed|retry/.test(event + ':' + text(data.status))) continue;
     const name = text(data.name || data.tool || data.tool_name || data.agent || data.agent_id);
@@ -102,13 +103,16 @@ export function buildTurnActivities(steps: ThinkingStep[], loading: boolean): Ac
       : text(display.title || data.label || data.title) || (step.stage === 'understanding' ? zh.chat.understandingQuestion : '') || labels[name] || zh.chat.organizingSources;
     const details = { ...previous?.details, ...activityDetails(data) };
     if (isAgent && data.summary && details.output_preview === undefined) details.output_preview = previewValue(data.summary);
-    const summary = details.display?.result || (isAgent ? details.task : details.reason) || text(data.summary || data.message) || text(step.message);
+    const resultText = details.display?.result || (isAgent ? details.task : details.reason) || text(data.summary || data.message) || text(step.message);
+    // 旧版服务端生成的固定占位文本只在渲染时兼容。
+    const summary = resultText === '结果已返回，展开查看关键数据。' || resultText === '工具已执行。'
+      ? '' : resultText.replace(/^返回 (\d+) 条结果，展开查看内容(?:与来源)?。$/, '$1 条记录');
     const generatedSummary = summary === `${name} Agent` || summary === `${name} start` || summary === `${name} end`
       || /^(?:step|tool)\s+\S+\s+(?:start|started|end|done|error)$/i.test(summary);
     const duration = data.duration_ms !== undefined ? Number(data.duration_ms) : previous?.duration;
     const row: Activity = {
       id: key, name, label, agent: text(data.agent_id || data.agent) || previous?.agent,
-      target: details.display?.target || '', seq: previous?.seq ?? (typeof data.seq === 'number' ? data.seq : undefined),
+      target: details.display?.target === '当前研究资料' ? '' : details.display?.target || '', seq: previous?.seq ?? (typeof data.seq === 'number' ? data.seq : undefined),
       summary: summary === label || generatedSummary ? '' : summary.slice(0, 200),
       status, kind: isAgent ? 'agent' : isTool ? 'tool' : 'work',
       details, timestamp: step.timestamp, duration: duration !== undefined && Number.isFinite(duration) ? duration : undefined,
@@ -128,8 +132,9 @@ export function isActivityVisible(row: Activity, now = Date.now()): boolean {
 export function detailRows(value: unknown, prefix = '', field = ''): Array<{ label: string; value: string }> {
   if (value === null || value === undefined) return [{ label: prefix, value: zh.chat.missingDetailValue }];
   if (Array.isArray(value)) return value.flatMap((item, index) => detailRows(item, prefix ? `${prefix} ${index + 1}` : String(index + 1), field)).slice(0, 10);
-  if (typeof value === 'object') return Object.entries(value).flatMap(([key, item]) =>
+  if (typeof value === 'object') return Object.entries(value).filter(([key]) => key in fieldLabels && !['data_ref', 'data_refs', 'source_refs', 'evidence_refs'].includes(key)).flatMap(([key, item]) =>
     detailRows(item, [prefix, fieldLabels[key] || key].filter(Boolean).join(' · '), key)).slice(0, 10);
+  if (typeof value === 'string' && /^(?:h_|dataset_)[a-f0-9]{8,}$/i.test(value)) return [];
   const displayed = typeof value === 'string' && ['source', 'provider', 'data_source'].includes(field) ? sourceDisplayName(value)
     : typeof value === 'string' && ['title', 'name', 'tool', 'tool_name', 'tools', 'enabled'].includes(field) ? sourceTitleDisplayName(value)
       : typeof value === 'boolean' ? value ? '是' : '否' : String(value);

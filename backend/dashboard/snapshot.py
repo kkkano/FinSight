@@ -98,13 +98,14 @@ async def _singleflight_call(
             task = asyncio.create_task(coro_factory())
             _singleflight_tasks[key] = task
 
-    try:
-        return await task
-    finally:
-        async with lock:
-            current = _singleflight_tasks.get(key)
-            if current is task and task.done():
-                _singleflight_tasks.pop(key, None)
+            def release(done: asyncio.Task[Any]) -> None:
+                if _singleflight_tasks.get(key) is done:
+                    _singleflight_tasks.pop(key, None)
+
+            task.add_done_callback(release)
+
+    # 同一分区可能还有其他请求在等待，单个页面取消时保留共享取数。
+    return await asyncio.shield(task)
 
 
 def _utc_now_iso() -> str:
@@ -306,29 +307,14 @@ async def get_dashboard(
             meta_map[key]["observed_at"] = cached_result.observed_at
         meta_map[key]["cached"] = source_type in {"cache", "failure_cache"}
 
+    # 各分区独立取数，一起启动，沿用每个数据源的缓存、超时和降级策略。
     snapshot_started = time.perf_counter()
     snapshot = dashboard_cache.get(symbol, "snapshot")
     snapshot_source_type = "cache"
     snapshot_fallback_reason: Optional[str] = None
     if snapshot is None:
         snapshot_source_type = "snapshot"
-        snapshot = await _run_blocking("fetch_snapshot", fetch_snapshot, sym, asset_type)
-        if snapshot is None:
-            snapshot = {}
-            snapshot_fallback_reason = "snapshot_unavailable"
-            fallback_reasons.append(snapshot_fallback_reason)
-        dashboard_cache.set(symbol, "snapshot", snapshot, ttl=dashboard_cache.TTL_SNAPSHOT)
-    else:
-        state.debug["cache"]["snapshot"] = True
-    _set_meta(
-        "snapshot",
-        provider="yfinance",
-        source_type=snapshot_source_type,
-        payload=snapshot,
-        started_at=snapshot_started,
-        fallback_reason=snapshot_fallback_reason,
-        currency="",
-    )
+        snapshot_task = asyncio.create_task(_run_blocking("fetch_snapshot", fetch_snapshot, sym, asset_type))
 
     charts_started = time.perf_counter()
     chart_meta_info: dict[str, tuple[str, str, str]] = {
@@ -367,53 +353,32 @@ async def get_dashboard(
             chart_started_map["sector_weights"] = time.perf_counter()
             chart_started_map["top_constituents"] = time.perf_counter()
 
-        results = await asyncio.gather(*chart_tasks.values())
-        charts = {}
-        has_any_failure = False
-        for key, value in zip(chart_tasks.keys(), results):
-            fallback_reason = None
-            if value is None:
-                fallback_reason = f"{key}_unavailable"
-                fallback_reasons.append(fallback_reason)
-                charts[key] = []
-                has_any_failure = True
-            else:
-                charts[key] = value
+        chart_results = asyncio.gather(*chart_tasks.values())
 
-            provider, source_type, calc_window = chart_meta_info.get(key, ("dashboard", "timeseries", ""))
-            _set_meta(
-                key,
-                provider=provider,
-                source_type=source_type,
-                payload=charts[key],
-                started_at=chart_started_map.get(key, charts_started),
-                fallback_reason=fallback_reason,
-                currency="",
-                calc_window=calc_window,
-            )
+    news_started = time.perf_counter()
+    news = dashboard_cache.get(symbol, "news")
+    news_source_type = "cache"
+    news_fallback_reason: Optional[str] = None
+    if news is None:
+        news_source_type = "news"
+        news_task = asyncio.create_task(_run_blocking(
+            "fetch_news",
+            fetch_news,
+            sym,
+            limit=20,
+            timeout=_DASHBOARD_NEWS_FETCH_TIMEOUT_SECONDS,
+        ))
 
-        # Only cache if we got valid data; never cache empty/failed results
-        if has_any_failure and not charts.get("market_chart"):
-            # All critical data failed — use very short TTL so next request retries
-            dashboard_cache.set(symbol, "charts", charts, ttl=15)
-        elif has_any_failure:
-            # Some non-critical charts failed — short TTL
-            dashboard_cache.set(symbol, "charts", charts, ttl=30)
-        else:
-            dashboard_cache.set(symbol, "charts", charts, ttl=dashboard_cache.TTL_CHARTS)
-    else:
-        state.debug["cache"]["charts"] = True
-        for key, payload in charts.items():
-            provider, _, calc_window = chart_meta_info.get(key, ("dashboard_cache", "cache", ""))
-            _set_meta(
-                key,
-                provider=provider,
-                source_type="cache",
-                payload=payload,
-                started_at=charts_started,
-                currency="",
-                calc_window=calc_window,
-            )
+    macro_started = time.perf_counter()
+    # macro_snapshot is global (not symbol-specific) — use fixed key to avoid N redundant copies
+    macro_snapshot = dashboard_cache.get("__GLOBAL__", "macro_snapshot")
+    macro_source_type = "cache"
+    macro_fallback_reason: Optional[str] = None
+    if macro_snapshot is None:
+        macro_source_type = "macro_snapshot"
+        macro_task = asyncio.create_task(_singleflight_call(
+            "__GLOBAL__:macro_snapshot", lambda: _run_blocking("fetch_macro_snapshot", fetch_macro_snapshot, timeout=12.0)
+        ))
 
     v2_valuation = None
     v2_financials = None
@@ -532,6 +497,133 @@ async def get_dashboard(
                 )
             )
 
+        g2_started_map = {key: time.perf_counter() for key in g2_fetch_config}
+        g2_meta_info: dict[str, tuple[str, str, str]] = {
+            "earnings_history": ("yfinance", "earnings", "latest"),
+            "analyst_targets": ("yfinance", "analyst_consensus", "latest"),
+            "recommendations": ("yfinance", "analyst_consensus", "latest"),
+            "indicator_series": ("market_data", "technical_timeseries", "120d"),
+        }
+        g2_payload_map: dict[str, object] = {}
+        g2_reason_map: dict[str, str | None] = {}
+        g2_source_map: dict[str, str] = {}
+        g2_tasks: dict[str, asyncio.Task[Any]] = {}
+        for key, cfg in g2_fetch_config.items():
+            cached = dashboard_cache.get(symbol, key)
+            if cached is not None:
+                if _is_failure_marker(cached):
+                    fallback_reason = _failure_reason_from_marker(cached) or f"{key}_unavailable"
+                    fallback_reasons.append(fallback_reason)
+                    g2_payload_map[key] = None
+                    g2_reason_map[key] = fallback_reason
+                    g2_source_map[key] = "failure_cache"
+                else:
+                    g2_payload_map[key] = cached
+                    g2_reason_map[key] = None
+                    g2_source_map[key] = "cache"
+                    state.debug["cache"][key] = True
+                continue
+
+            fetch_name = str(cfg["fetch_name"])
+            fetch_fn = cfg["fn"]
+            timeout = float(cfg["timeout"])
+            singleflight_key = f"{sym.upper()}:{key}"
+            g2_tasks[key] = asyncio.create_task(
+                _singleflight_call(
+                    singleflight_key,
+                    lambda fetch_name=fetch_name, fetch_fn=fetch_fn, timeout=timeout: _run_blocking(
+                        fetch_name,
+                        fetch_fn,
+                        sym,
+                        timeout=timeout,
+                    ),
+                )
+            )
+
+    # 请求取消时同时停止各分区的等待，共享取数由分区自身管理。
+    pending = []
+    if snapshot is None:
+        pending.append(snapshot_task)
+    if charts is None:
+        pending.append(chart_results)
+    if news is None:
+        pending.append(news_task)
+    if macro_snapshot is None:
+        pending.append(macro_task)
+    if asset_type == "equity":
+        pending.extend(v2_tasks.values())
+        pending.extend(g2_tasks.values())
+    await asyncio.gather(*pending, return_exceptions=True)
+
+    if snapshot is None:
+        snapshot = await snapshot_task
+        if snapshot is None:
+            snapshot = {}
+            snapshot_fallback_reason = "snapshot_unavailable"
+            fallback_reasons.append(snapshot_fallback_reason)
+        dashboard_cache.set(symbol, "snapshot", snapshot, ttl=dashboard_cache.TTL_SNAPSHOT)
+    else:
+        state.debug["cache"]["snapshot"] = True
+    _set_meta(
+        "snapshot",
+        provider="yfinance",
+        source_type=snapshot_source_type,
+        payload=snapshot,
+        started_at=snapshot_started,
+        fallback_reason=snapshot_fallback_reason,
+        currency="",
+    )
+
+    if charts is None:
+        results = await chart_results
+        charts = {}
+        has_any_failure = False
+        for key, value in zip(chart_tasks.keys(), results):
+            fallback_reason = None
+            if value is None:
+                fallback_reason = f"{key}_unavailable"
+                fallback_reasons.append(fallback_reason)
+                charts[key] = []
+                has_any_failure = True
+            else:
+                charts[key] = value
+
+            provider, source_type, calc_window = chart_meta_info.get(key, ("dashboard", "timeseries", ""))
+            _set_meta(
+                key,
+                provider=provider,
+                source_type=source_type,
+                payload=charts[key],
+                started_at=chart_started_map.get(key, charts_started),
+                fallback_reason=fallback_reason,
+                currency="",
+                calc_window=calc_window,
+            )
+
+        # Only cache if we got valid data; never cache empty/failed results
+        if has_any_failure and not charts.get("market_chart"):
+            # All critical data failed — use very short TTL so next request retries
+            dashboard_cache.set(symbol, "charts", charts, ttl=15)
+        elif has_any_failure:
+            # Some non-critical charts failed — short TTL
+            dashboard_cache.set(symbol, "charts", charts, ttl=30)
+        else:
+            dashboard_cache.set(symbol, "charts", charts, ttl=dashboard_cache.TTL_CHARTS)
+    else:
+        state.debug["cache"]["charts"] = True
+        for key, payload in charts.items():
+            provider, _, calc_window = chart_meta_info.get(key, ("dashboard_cache", "cache", ""))
+            _set_meta(
+                key,
+                provider=provider,
+                source_type="cache",
+                payload=payload,
+                started_at=charts_started,
+                currency="",
+                calc_window=calc_window,
+            )
+
+    if asset_type == "equity":
         if v2_tasks:
             task_results = await asyncio.gather(*v2_tasks.values(), return_exceptions=True)
             for key, result in zip(v2_tasks.keys(), task_results):
@@ -618,49 +710,6 @@ async def get_dashboard(
                 calc_window=calc_window,
             )
 
-        g2_started_map = {key: time.perf_counter() for key in g2_fetch_config}
-        g2_meta_info: dict[str, tuple[str, str, str]] = {
-            "earnings_history": ("yfinance", "earnings", "latest"),
-            "analyst_targets": ("yfinance", "analyst_consensus", "latest"),
-            "recommendations": ("yfinance", "analyst_consensus", "latest"),
-            "indicator_series": ("market_data", "technical_timeseries", "120d"),
-        }
-        g2_payload_map: dict[str, object] = {}
-        g2_reason_map: dict[str, str | None] = {}
-        g2_source_map: dict[str, str] = {}
-        g2_tasks: dict[str, asyncio.Task[Any]] = {}
-        for key, cfg in g2_fetch_config.items():
-            cached = dashboard_cache.get(symbol, key)
-            if cached is not None:
-                if _is_failure_marker(cached):
-                    fallback_reason = _failure_reason_from_marker(cached) or f"{key}_unavailable"
-                    fallback_reasons.append(fallback_reason)
-                    g2_payload_map[key] = None
-                    g2_reason_map[key] = fallback_reason
-                    g2_source_map[key] = "failure_cache"
-                else:
-                    g2_payload_map[key] = cached
-                    g2_reason_map[key] = None
-                    g2_source_map[key] = "cache"
-                    state.debug["cache"][key] = True
-                continue
-
-            fetch_name = str(cfg["fetch_name"])
-            fetch_fn = cfg["fn"]
-            timeout = float(cfg["timeout"])
-            singleflight_key = f"{sym.upper()}:{key}"
-            g2_tasks[key] = asyncio.create_task(
-                _singleflight_call(
-                    singleflight_key,
-                    lambda fetch_name=fetch_name, fetch_fn=fetch_fn, timeout=timeout: _run_blocking(
-                        fetch_name,
-                        fetch_fn,
-                        sym,
-                        timeout=timeout,
-                    ),
-                )
-            )
-
         if g2_tasks:
             g2_results = await asyncio.gather(*g2_tasks.values(), return_exceptions=True)
             for key, result in zip(g2_tasks.keys(), g2_results):
@@ -729,19 +778,8 @@ async def get_dashboard(
         g2_recommendations = g2_payload_map.get("recommendations")
         g2_indicator_series = g2_payload_map.get("indicator_series")
 
-    news_started = time.perf_counter()
-    news = dashboard_cache.get(symbol, "news")
-    news_source_type = "cache"
-    news_fallback_reason: Optional[str] = None
     if news is None:
-        news_source_type = "news"
-        fetched_news = await _run_blocking(
-            "fetch_news",
-            fetch_news,
-            sym,
-            limit=20,
-            timeout=_DASHBOARD_NEWS_FETCH_TIMEOUT_SECONDS,
-        )
+        fetched_news = await news_task
         if fetched_news is None:
             fetched_news = {"market": [], "impact": []}
             news_fallback_reason = "news_unavailable"
@@ -770,14 +808,8 @@ async def get_dashboard(
         calc_window="latest20",
     )
 
-    macro_started = time.perf_counter()
-    # macro_snapshot is global (not symbol-specific) — use fixed key to avoid N redundant copies
-    macro_snapshot = dashboard_cache.get("__GLOBAL__", "macro_snapshot")
-    macro_source_type = "cache"
-    macro_fallback_reason: Optional[str] = None
     if macro_snapshot is None:
-        macro_source_type = "macro_snapshot"
-        macro_snapshot = await _run_blocking("fetch_macro_snapshot", fetch_macro_snapshot, timeout=12.0)
+        macro_snapshot = await macro_task
         if not isinstance(macro_snapshot, dict) or not macro_snapshot:
             macro_snapshot = {}
             macro_fallback_reason = "macro_snapshot_unavailable"
@@ -795,6 +827,9 @@ async def get_dashboard(
         fallback_reason=macro_fallback_reason,
         calc_window="near_real_time",
     )
+    # 缺少宏观数据日期时保留未知时间，不能让该字段使整页财务数据失效。
+    if isinstance(macro_snapshot, dict) and macro_snapshot.get("as_of") is None and macro_snapshot:
+        macro_snapshot = {**macro_snapshot, "as_of": ""}
     macro_fallback_reason = meta_map["macro_snapshot"].get("fallback_reason")
     for key, meta in meta_map.items():
         cache_symbol, cache_key = _cache_location(key)

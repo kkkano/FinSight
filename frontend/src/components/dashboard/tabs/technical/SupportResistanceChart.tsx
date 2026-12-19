@@ -51,6 +51,7 @@ const buildLevelLines = (
   }));
 
 const formatDate = (point: ChartPoint): string => {
+  if (point.period && /^\d{4}-\d{2}-\d{2}$/.test(point.period)) return point.period;
   if (point.time) {
     const d = new Date(point.time * 1000);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -220,7 +221,7 @@ export function SupportResistanceChart({
       <div className="mb-2 flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-fin-muted">
-            <span>日线快照 · K线图 · 支撑/阻力位</span>
+            <span>日线快照 · K线图{Boolean(technicals?.support_levels?.length || technicals?.resistance_levels?.length) && ' · 支撑/阻力位'}</span>
             {predictionOverlay && (
               <span className="text-t-warning">AI 标注 · {STATUS_SUFFIX[predictionOverlay.status]}</span>
             )}

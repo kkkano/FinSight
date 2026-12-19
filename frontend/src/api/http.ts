@@ -129,7 +129,7 @@ api.interceptors.response.use(
       else if (config.headers) delete config.headers[MODEL_SELECTION_HEADER];
       if (/\/api\/models\/test(?:\?|$)/.test(config.url || '')) config.data = '[redacted]';
     }
-    console.error('API Error:', error.response?.status || 'network_error');
+    if (error.code !== 'ERR_CANCELED') console.error('API Error:', error.response?.status || 'network_error');
     return Promise.reject(error);
   }
 );

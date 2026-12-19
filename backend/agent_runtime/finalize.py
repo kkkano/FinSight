@@ -1,5 +1,6 @@
 """依据结构事实交付并持久化；正文始终是模型实际生成的原文。"""
 import asyncio
+import json
 from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
@@ -69,6 +70,13 @@ async def _within_budget(runtime, seconds, operation):
 
 
 async def initial_answer(runtime):
+    if getattr(runtime, "report_title", None) or getattr(runtime, "ui_context", {}).get("review_revision"):
+        with runtime.budget.hold_for_review():
+            return await _generate_answer(runtime)
+    return await _generate_answer(runtime)
+
+
+async def _generate_answer(runtime):
     remaining = runtime.context.remaining_seconds
     reserve = min(REVIEW_TIMEOUT_SECONDS, remaining * .25)
     try:
@@ -123,7 +131,7 @@ async def review_delivery(runtime, result, sink):
     complete = review is not None and review["status"] == "completed"
     missing = complete and any(not item["met"] for item in review.get("coverage", []))
     revise = bool(complete and runtime.report_title and review.get("findings"))
-    if not (pending or missing or revise):
+    if runtime.ui_context.get("retry_review_only") or not (pending or missing or revise):
         return result
     phase = "revision" if revise else "continuation"
     try:
@@ -183,7 +191,12 @@ async def completed_event(runtime, result, sink, deps):
             key = str(value)
             if key in runtime.data.sources:
                 selected.add(key)
-    errors = [row for row in runtime.registry.attempts if row.get("status") == "error"]
+    # 同一工具、同一参数的后续成功可以补齐前一次失败，历史尝试仍留在事件流中。
+    latest_attempts = {}
+    for row in runtime.registry.attempts:
+        key = (row.get("name"), json.dumps(row.get("inputs"), sort_keys=True, default=str))
+        latest_attempts[key] = row
+    errors = [row for row in latest_attempts.values() if row.get("status") == "error"]
     reasons = []
     if cited["unknown"]:
         reasons.append({"code": "unknown_citations", "severity": "warn", "source_ids": cited["unknown"]})

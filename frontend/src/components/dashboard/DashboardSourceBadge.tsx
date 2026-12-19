@@ -11,5 +11,6 @@ export function DashboardSourceBadge({metaKey,fallbackSource,className}:Dashboar
   return <span className={`design-caption ${className||''}`}>{source} · <span className="num">{date}</span>
     {meta?.status&&['error','missing','empty'].includes(meta.status)?` · ${zh.dashboard.missing}`:''}
     {delayed?` · ${zh.dashboard.delayed}${meta?.delay_minutes ? ` ${meta.delay_minutes} 分钟` : ''}`:''}
+    {meta?.cached && ' · 缓存'}
     {estimated?` · ${zh.dashboard.estimated}`:''}</span>;
 }

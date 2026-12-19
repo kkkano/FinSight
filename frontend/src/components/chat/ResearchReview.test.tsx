@@ -75,11 +75,11 @@ describe('只读核查显示与修订请求', () => {
     const markup = renderMessage(reportMessage);
     expect(markup).not.toContain('<mark');
     expect(markup).toContain('data-review-id="review-1"');
-    expect(markup).toContain('<details');
-    expect(markup).not.toContain('<details open');
-    expect(markup).toContain('按核查意见修订');
-    expect(markup).toContain('尚未交付');
-    expect(markup).toContain(`data-quote-offset="${answer.indexOf(review.findings![0].quote)}"`);
+    expect(markup).toContain('2 项待核对');
+    expect(markup).not.toContain('按核查意见修订');
+    const details = renderToStaticMarkup(<ResearchReviewBlock review={review} answer={answer} expanded />);
+    expect(details).toContain('尚未交付');
+    expect(details).toContain(`data-quote-offset="${answer.indexOf(review.findings![0].quote)}"`);
     expect(markup).toContain('href="#research-source-1"');
     expect(markup).toContain('/dashboard/AAPL');
     expect(useStore.getState().messages.at(-1)?.content).toBe(answer);
@@ -92,7 +92,7 @@ describe('只读核查显示与修订请求', () => {
       blocks: [original.blocks![0], { id: changed.review_id, kind: 'review', review: changed, revision: 1 }],
     });
     expect(markup).not.toContain('<mark');
-    expect(markup).toContain('data-quote-offset="-1"');
+    expect(renderToStaticMarkup(<ResearchReviewBlock review={changed} answer={answer} expanded />)).toContain('data-quote-offset="-1"');
     expect(useStore.getState().messages.at(-1)?.content).toBe(answer);
   });
 
@@ -119,8 +119,8 @@ describe('只读核查显示与修订请求', () => {
       { id: 'answer-v2', kind: 'text', content: revised, revision: 1, revision_of: ['answer'], review_id: review.review_id },
       { id: nextReview.review_id, kind: 'review', review: nextReview, revision: 1 }] });
     expect(markup).toContain('修订前的回答');
-    expect(markup).toContain('此前核查');
-    expect(markup).toContain('10.25 美元');
+    expect(markup).toContain('修订版');
+    expect(markup).not.toContain('10.25 美元');
     expect(markup).toContain('10.5 美元');
     expect(markup).toContain('已核查');
     expect(markup).not.toContain('按核查意见修订');
@@ -134,6 +134,33 @@ describe('只读核查显示与修订请求', () => {
     } });
     expect(markup).toContain('href="#message-prior-answer"');
     expect(markup).toContain('查看修订前的回答');
+  });
+
+  it('restores the retry button for an interrupted report with a saved answer digest', () => {
+    const interrupted: ResearchReview = { status: 'unavailable', review_id: 'interrupted',
+      error_code: 'review_timeout', answer_sha256: 'saved' };
+    const html = renderMessage({ ...original, blocks: [original.blocks![0],
+      { id: 'interrupted', kind: 'review', review: interrupted, revision: 1 }] });
+    expect(html).toContain('继续核查');
+    expect(html).not.toContain('review_timeout');
+  });
+
+  it('sends a follow-up using the saved run and preserves the previous response', async () => {
+    const store = useStore.getState();
+    store.addMessage({ id: 'question', role: 'user', content: '请补全财务附表', timestamp: 1 });
+    store.addMessage({ ...original, replyTo: 'question', missingSources: true, answerStatus: 'partial' });
+    vi.spyOn(http, 'buildAuthHeaders').mockResolvedValue({});
+    const posted = vi.fn(async (_url: string, init?: RequestInit) => new Response('data: ' + JSON.stringify({
+      type: 'done', response: '补取后的结果', persistence_status: 'ephemeral', blocks: [],
+    }) + '\n\n', { headers: { 'X-Run-Id': JSON.parse(String(init?.body)).run_id } }));
+    vi.stubGlobal('fetch', posted);
+    await useChatStream(store.sessionId).supplement(original.id);
+    expect(posted).toHaveBeenCalledTimes(1);
+    const request = JSON.parse(String(posted.mock.calls[0][1]?.body));
+    expect(request.resume_from_run_id).toBe(original.runId);
+    expect(request.query).toContain('请补全财务附表');
+    expect(useStore.getState().messages.find((message) => message.id === original.id)?.content).toBe(answer);
+    expect(useStore.getState().messages.at(-1)?.content).toBe('补取后的结果');
   });
 
   it('routes the revision button through the real chat sender and POST /api/execute with explicit review data', async () => {

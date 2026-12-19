@@ -44,6 +44,7 @@ function buildMetrics(valuation: ValuationData | null | undefined): MetricDef[] 
 
 export function ValuationGrid({ valuation }: ValuationGridProps) {
   const metrics = buildMetrics(valuation);
+  const available = metrics.filter((metric) => !['--', '暂无', '—'].includes(metric.value));
 
   return (
     <div className="p-4 bg-fin-card rounded-lg border border-fin-border">
@@ -53,7 +54,7 @@ export function ValuationGrid({ valuation }: ValuationGridProps) {
       </div>
 
       <div className="grid grid-cols-3 gap-3">
-        {metrics.map((m) => (
+        {(available.length ? available : metrics).map((m) => (
           <div key={m.label} className="flex flex-col">
             <span className="text-2xs text-fin-muted">{m.label}</span>
             <span className="text-sm font-semibold text-fin-text tabular-nums mt-0.5">

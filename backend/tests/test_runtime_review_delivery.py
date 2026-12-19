@@ -200,3 +200,16 @@ async def test_main_phase_timeout_keeps_streamed_prefix_in_answer_and_continuati
     assert events[-1]["response"] == "原文价格为42 美元。"
     assert any(message.get("content") == "原文价格为" for message in run.model.inputs[3]["messages"])
     assert [block["content"] for block in events[-1]["blocks"] if block["kind"] == "text"] == ["原文价格为", "42 美元。"]
+
+
+@pytest.mark.asyncio
+async def test_retry_unavailable_review_checks_saved_answer_without_regeneration(make_pipeline):
+    context = {**REVISION_CTX, "retry_review_only": True, "review_query": "核对价格"}
+    review = {**PASS, "verdict": "insufficient", "coverage": [{"requirement": "核对价格", "met": False}]}
+    run = make_pipeline([tool_turn(("submit", "submit_review", review))], ui_context=context)
+    events = [event async for event in run.stream]
+    assert len(run.model.inputs) == 1
+    final = events[-1]
+    assert final["response"] == "旧答案"
+    assert final["reviews"][0]["answer_sha256"] == hashlib.sha256("旧答案".encode()).hexdigest()
+    assert run.saved[-1]["blocks"] == message_blocks(final["blocks"])

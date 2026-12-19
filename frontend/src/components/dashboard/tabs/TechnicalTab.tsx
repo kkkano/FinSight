@@ -35,7 +35,7 @@ export function TechnicalTab({ predictionOverlay }: TechnicalTabProps) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-y border-t-border py-2 text-2xs text-t-text3">
-        <span>规则指标 · RSI、MACD、均线和支撑阻力均由服务端基于真实 K 线计算</span>
+        <span>{dashboardData?.meta?.technicals?.source_type === 'daily_calculation' ? '均线、RSI、MACD 和布林带按日收盘价计算' : '技术指标根据历史行情计算'}</span>
         <span className="rounded border border-t-accent/30 bg-t-accent/10 px-1.5 py-0.5 text-t-accent font-medium">规则计算</span>
       </div>
 

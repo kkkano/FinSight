@@ -1,7 +1,7 @@
 import type { StoreApi } from 'zustand';
 import type { Message } from '../types';
 import type { AppState, ConversationSummary } from './stateTypes';
-import { publicResearchBlocks } from './researchStream';
+import { hasMissingSources, publicResearchBlocks } from './researchStream';
 import { apiClient } from '../api/client';
 import { buildAuthHeaders } from '../api/http';
 import { zh } from '../locales/zh';
@@ -410,6 +410,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
         evidence_pool: Array.isArray(row.evidence_pool) ? row.evidence_pool : undefined,
         priceLevels: Array.isArray(row.price_levels) ? row.price_levels : undefined,
         runStatus: typeof row.run_status === 'string' ? row.run_status : undefined,
+        ...(hasMissingSources(row.quality) ? { missingSources: true } : {}),
         answerStatus: typeof row.answer_status === 'string' ? row.answer_status : undefined,
         replyTo: typeof row.reply_to === 'string' ? row.reply_to : undefined,
         isLoading: false,
@@ -521,6 +522,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
                 useStore.getState().updateMessageInSession(sessionId, pending.id, {
                   id: run.assistant_message_id || pending.id, content, isLoading: false,
                   timestamp: typeof run.created_at === 'number' && run.created_at > 0 ? run.created_at * 1000 : pending.timestamp,
+                  missingSources: hasMissingSources((result as { quality?: unknown } | undefined)?.quality),
                   runStatus: run.status, answerStatus: message?.answer_status || result?.answer_status,
                   ...(Array.isArray(blocks) ? { blocks: publicResearchBlocks(blocks) } : {}),
                   reviewRevision: message?.review_revision || result?.review_revision || pending.reviewRevision,

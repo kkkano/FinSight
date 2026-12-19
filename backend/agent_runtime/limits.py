@@ -6,7 +6,7 @@ import os
 import sqlite3
 import time
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 class CapacityExceeded(RuntimeError):
@@ -93,6 +93,16 @@ class TokenReservations:
     @property
     def remaining(self) -> int | None:
         return self.maximum - self.spent - self.reserved if self.maximum else None
+
+    @contextmanager
+    def hold_for_review(self):
+        """在主研究和子任务共享的预算中留出核查额度，退出阶段后立即归还。"""
+        count = min(32000, max(0, (self.remaining or 0) // 5))
+        self.reserved += count
+        try:
+            yield
+        finally:
+            self.reserved -= count
 
     async def reserve(self, count: int) -> int:
         async with self._lock:

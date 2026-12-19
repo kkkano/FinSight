@@ -1,10 +1,12 @@
-﻿import { useEffect, useState } from 'react';
+﻿import { useQuery } from '@tanstack/react-query';
+import { useDailyHistory } from '../hooks/useDailyHistory';
+import { isCandle, periodRows } from '../api/dailyHistory';
 import ReactECharts from './charts/EChart';
 import { ChartNoAxesCombined, Loader2 } from 'lucide-react';
 
 import { apiClient } from '../api/client';
 import { useChartTheme } from '../hooks/useChartTheme';
-import type { ChartType, KlineData } from '../types';
+import type { ChartType } from '../types';
 import {
   buildCandlestickOption,
   buildKlineSmartChartData,
@@ -39,60 +41,30 @@ export const InlineChart: React.FC<InlineChartProps> = ({
   valueMode = 'return',
 }) => {
   const chartTheme = useChartTheme();
-  const [data, setData] = useState<KlineData[]>([]);
-  const [dataSource, setDataSource] = useState<string | null>(null);
-  const [dataAsOf, setDataAsOf] = useState<string | null>(null);
-  const [dataQuality, setDataQuality] = useState<'trusted' | 'degraded' | null>(null);
-  const [dataDegraded, setDataDegraded] = useState(false);
-  const [errorCode, setErrorCode] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
-  const [retryKey, setRetryKey] = useState(0);
-  useEffect(() => {
-    let active = true;
-    const loadData = async () => {
-      setLoading(true);
-      setLoadError(false);
-      try {
-        const interval = period === '1y' || period === '2y' ? '1d' : period === '5y' ? '1wk' : '1d';
-        const res = await apiClient.fetchKline(ticker, period, interval);
-        const responseData = res as any;
-        const kline = responseData?.data?.kline_data ?? responseData?.kline_data ?? [];
-        const source = responseData?.data?.provider ?? responseData?.data?.source
-          ?? responseData?.provider ?? responseData?.source ?? null;
-        const asOf = responseData?.data?.as_of ?? responseData?.as_of ?? null;
-        const quality = responseData?.data?.quality ?? responseData?.quality ?? null;
-        const degraded = responseData?.data?.degraded ?? responseData?.degraded ?? false;
-        const responseErrorCode = responseData?.data?.error_code ?? responseData?.error_code ?? null;
-
-        if (!active) return;
-        setData(kline);
-        setDataSource(typeof source === 'string' ? source : null);
-        setDataAsOf(typeof asOf === 'string' ? asOf : null);
-        setDataQuality(quality === 'trusted' || quality === 'degraded' ? quality : null);
-        setDataDegraded(Boolean(degraded));
-        setErrorCode(typeof responseErrorCode === 'string' ? responseErrorCode : null);
-      } catch (err) {
-        console.error('Inline chart load failed:', err);
-        if (active) setLoadError(true);
-      } finally {
-        if (active) {
-          setLoading(false);
-        }
-      }
-    };
-
-    loadData();
-    return () => {
-      active = false;
-    };
-  }, [ticker, period, retryKey]);
+  const months = ({ '1mo': 1, '3mo': 3, '6mo': 6, '1y': 12 } as Record<string, number>)[period];
+  const daily = useDailyHistory(months ? ticker : undefined);
+  const other = useQuery({
+    queryKey: ['inline-kline', ticker, period],
+    queryFn: ({ signal }) => apiClient.fetchKline(ticker, period, period === '5y' ? '1wk' : '1d', signal),
+    enabled: !months, retry: false, staleTime: 60_000,
+  });
+  const query = months ? daily : other;
+  const data = months ? periodRows(daily.data?.points ?? [], months).filter(isCandle)
+    : other.data?.data.kline_data ?? other.data?.data.data ?? [];
+  const meta = months ? daily.data?.meta : other.data?.data;
+  const dataSource = meta?.provider || meta?.source;
+  const dataAsOf = meta?.as_of;
+  const dataQuality = meta?.quality;
+  const dataDegraded = meta?.degraded;
+  const errorCode = meta?.error_code;
+  const loadError = query.isError;
+  const loading = query.isLoading;
 
   if (loading) {
     return (
       <div className="flex items-center justify-center p-4 text-fin-muted">
         <Loader2 className="animate-spin mr-2" size={16} />
-        Loading chart data...
+        正在读取行情…
       </div>
     );
   }
@@ -106,7 +78,7 @@ export const InlineChart: React.FC<InlineChartProps> = ({
         <EmptyState
           icon={ChartNoAxesCombined}
           message={loadError ? '行情请求失败，请稍后重试。' : noDataMessage}
-          action={{ label: '重试', onClick: () => setRetryKey((value) => value + 1) }}
+          action={{ label: '重试', onClick: () => void query.refetch() }}
         />
       </div>
     );

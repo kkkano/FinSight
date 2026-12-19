@@ -1,7 +1,6 @@
-import { useCallback } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQueries } from '@tanstack/react-query';
 
-import { apiClient } from '../api/client';
+import { quoteQuery } from './useDailyHistory';
 import { parseQuotePayload } from '../utils/quote';
 
 export type MarketQuoteSeed = {
@@ -27,30 +26,14 @@ export const MARKET_INDICES: MarketQuoteSeed[] = [
 ];
 
 export function useMarketQuotes(seeds: MarketQuoteSeed[] = MARKET_INDICES) {
-  const query = useQuery({
-    queryKey: ['market-quotes', seeds],
-    queryFn: () => Promise.all(
-      seeds.map(async (item): Promise<MarketQuote> => {
-        try {
-          const response = await apiClient.fetchStockPrice(item.ticker);
-          const quote = parseQuotePayload(response?.data ?? response);
-          return { label: item.label, flag: item.flag, price: quote.price, changePct: quote.changePct, loading: false };
-        } catch {
-          return { label: item.label, flag: item.flag, loading: false };
-        }
-      }),
-    ),
-    staleTime: 5_000,
-    refetchInterval: 60_000,
+  const results = useQueries({ queries: seeds.map(({ ticker }) => ({
+    ...quoteQuery(ticker), staleTime: 5000, refetchInterval: 60_000,
+  })) });
+  const quotes = seeds.map(({ label, flag }, index): MarketQuote => {
+    const result = results[index];
+    const { price, changePct } = parseQuotePayload(result.data?.data);
+    return { label, flag, price, changePct, loading: result.isLoading };
   });
-  const { data, refetch: refetchQuery } = query;
-
-  const refresh = useCallback(async () => {
-    await refetchQuery();
-  }, [refetchQuery]);
-
-  const quotes: MarketQuote[] = data
-    ?? seeds.map((item): MarketQuote => ({ label: item.label, flag: item.flag, loading: true }));
-
+  const refresh = async () => { await Promise.all(results.map((result) => result.refetch())); };
   return { quotes, refresh };
 }

@@ -36,6 +36,27 @@ async def test_dashboard_singleflight_deduplicates_same_key():
 
 
 @pytest.mark.asyncio
+async def test_cancelling_one_dashboard_preserves_shared_fetch():
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def fetch():
+        started.set()
+        await finish.wait()
+        return 42
+
+    first = asyncio.create_task(dashboard_router_module._singleflight_call("shared", fetch))
+    await started.wait()
+    second = asyncio.create_task(dashboard_router_module._singleflight_call("shared", fetch))
+    await asyncio.sleep(0)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    finish.set()
+    assert await second == 42
+    assert "shared" not in dashboard_router_module._singleflight_tasks
+
+
+@pytest.mark.asyncio
 async def test_dashboard_g2_payloads_publish_provenance_meta(monkeypatch):
     cache = DashboardCache()
     monkeypatch.setattr(dashboard_router_module, "dashboard_cache", cache)

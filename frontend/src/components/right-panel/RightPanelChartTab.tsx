@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChartNoAxesCombined, Loader2, Maximize2, TrendingUp, X } from 'lucide-react';
 
-import { apiClient } from '../../api/client';
+import { useDailyHistory } from '../../hooks/useDailyHistory';
+import { isCandle } from '../../api/dailyHistory';
 import { useDashboardStore } from '../../store/dashboardStore';
 import { useStore } from '../../store/useStore';
-import type { KlineData } from '../../types';
 import {
   buildKlineSmartChartData,
   SmartChartRenderer,
   type SmartChartBlock,
-  type SmartChartData,
 } from '../SmartChart';
 import { Dialog } from '../ui/Dialog';
 import { EmptyState } from '../ui/EmptyState';
@@ -22,10 +21,14 @@ export function RightPanelChartTab({ symbol: selectedSymbol }: { symbol?: string
   const activeSymbol = useDashboardStore((state) => state.activeAsset?.symbol);
   const currentTicker = useStore((state) => state.currentTicker);
   const symbol = (selectedSymbol || currentTicker || activeSymbol || '').trim().toUpperCase();
-  const [marketSeries, setMarketSeries] = useState<SmartChartData | null>(null);
-  const [source, setSource] = useState<string>('market_chart');
-  const [asOf, setAsOf] = useState<string | undefined>();
-  const [loading, setLoading] = useState(false);
+  const history = useDailyHistory(symbol);
+  const marketSeries = useMemo(() => {
+    const rows = history.data?.points.filter(isCandle);
+    return rows?.length ? buildKlineSmartChartData(rows) : null;
+  }, [history.data]);
+  const source = history.data?.meta.provider ?? 'market_chart';
+  const asOf = history.data?.meta.as_of ?? undefined;
+  const loading = history.isLoading;
   const [range, setRange] = useState<ChartRange>('3m');
 
   useEffect(() => {
@@ -61,34 +64,6 @@ export function RightPanelChartTab({ symbol: selectedSymbol }: { symbol?: string
       previousFocus?.focus();
     };
   }, [isChartMaximized]);
-
-  useEffect(() => {
-    if (!symbol) {
-      setMarketSeries(null);
-      return;
-    }
-    let cancelled = false;
-    setMarketSeries(null);
-    setLoading(true);
-    apiClient.fetchKline(symbol, '1y', '1d')
-      .then((response) => {
-        if (cancelled) return;
-        const payload = response?.data;
-        const rows = Array.isArray(payload?.kline_data) ? payload.kline_data as KlineData[] : [];
-        setMarketSeries(rows.length > 0 ? buildKlineSmartChartData(rows) : null);
-        setSource(typeof payload?.source === 'string' ? payload.source : 'market_chart');
-        setAsOf(typeof payload?.as_of === 'string' ? payload.as_of : undefined);
-      })
-      .catch(() => {
-        if (!cancelled) setMarketSeries(null);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [symbol]);
 
   const block = useMemo<SmartChartBlock>(() => ({
     mode: 'ref',

@@ -20,6 +20,12 @@ export function isResearchReview(value: unknown): value is ResearchReview {
 
 export { researchFailure, researchFailureMessage } from '../utils/researchFailure';
 
+/** 实时交付和恢复消息使用同一份最终质量结论，忽略过程中已恢复的失败。 */
+export function hasMissingSources(quality: unknown): boolean {
+  if (!quality || typeof quality !== 'object' || !('reasons' in quality) || !Array.isArray(quality.reasons)) return false;
+  return quality.reasons.some((reason) => reason?.code === 'partial_tool_failure' || reason?.code === 'missing_citations');
+}
+
 export function researchQualityMessage(meta?: Record<string, unknown>): string {
   const reasons = [meta?.quality, meta?.report_quality].flatMap((quality) => quality && typeof quality === 'object'
     && Array.isArray((quality as Record<string, unknown>).reasons) ? (quality as { reasons: unknown[] }).reasons : []);

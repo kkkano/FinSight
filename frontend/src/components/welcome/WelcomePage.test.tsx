@@ -37,11 +37,14 @@ describe('WelcomePage', () => {
   it('offers authenticated login and read-only market access', () => {
     const text = renderWelcomeText('/welcome?from=/chat');
 
-    expect(text).toContain('先逛逛，行情和战绩不用登录也能看');
-    expect(text).toContain('正在加载登录方式');
-    expect(text).not.toContain('使用 GitHub 登录');
-    expect(text).toContain('示例');
-    expect(text).not.toContain('示意');
+    expect(text).toContain('直接看行情');
+    expect(text).toContain('使用 GitHub 登录');
+    expect(text).toContain('邮箱验证码登录');
+    expect(text).not.toContain('股价走势');
+    expect(text).not.toContain('选择股票');
+    expect(text).not.toContain('GOOGL');
+    expect(text).toContain('示例数据');
+    expect(text).toContain('NVDA · NVIDIA');
   });
 
   it('does not advertise removed product surfaces', () => {

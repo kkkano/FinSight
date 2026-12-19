@@ -16,6 +16,7 @@ import type { NewsItem, SelectionItem, NewsTagGroup } from '../../../types/dashb
 import { NEWS_TAG_GROUP_MAP } from '../../../types/dashboard';
 import {
   computeNewsTags,
+  isCurrentNewsSample,
   filterByTimeRange,
   filterBreakingNews,
   deduplicateNews,
@@ -78,8 +79,8 @@ export function NewsTab() {
   const toggleSelection = useDashboardStore((s) => s.toggleSelection);
   const handoffToChat = useChatHandoff();
   const ticker = activeAsset?.symbol ?? null;
-  const newsMeta = dashboardData?.meta?.news_impact;
-  const sourceUnavailable = ['error', 'missing', 'degraded'].includes(newsMeta?.status ?? '');
+  const newsMeta = dashboardData?.meta?.[newsSubTab === 'market' ? 'news_market' : 'news_impact'];
+  const sourceUnavailable = ['error', 'missing', 'degraded'].includes(newsMeta?.status ?? '') && newsMeta?.source_type !== 'discovery';
 
   // --- Raw data arrays ---
   const marketNews = useMemo(() => deduplicateNews(dashboardData?.news?.market ?? []), [dashboardData]);
@@ -94,6 +95,7 @@ export function NewsTab() {
     () => filterByTimeRange(allCombined, newsTimeRange),
     [allCombined, newsTimeRange],
   );
+  const hasReports = overviewNews.some((item) => isCurrentNewsSample(item));
   const breakingAll = useMemo(() => filterBreakingNews(allCombined), [allCombined]);
   const counts = useMemo(() => ({
     stock: impactNews.length,
@@ -148,7 +150,7 @@ export function NewsTab() {
   if (!dashboardData) {
     return (
       <div className="flex items-center justify-center h-64 text-fin-muted text-sm">
-        暂无数据，请先选择资产
+        {ticker ? '正在读取新闻…' : '请选择资产'}
       </div>
     );
   }
@@ -156,11 +158,11 @@ export function NewsTab() {
   // --- Render ---
   return (
     <div className="space-y-4">
-      <NewsSentimentOverview
+      {hasReports && <NewsSentimentOverview
         news={overviewNews}
         timeRange={newsTimeRange}
         ticker={ticker ?? undefined}
-      />
+      />}
 
       {/* Sub-tabs: stock / market / breaking */}
       <NewsSubTabs
@@ -171,7 +173,7 @@ export function NewsTab() {
       />
 
       {/* Filters: tag chips + time range (same row) */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <NewsTagChips
           activeTag={newsTagFilter}
           onTagChange={setNewsTagFilter}
@@ -184,7 +186,10 @@ export function NewsTab() {
       </div>
 
       {/* Sentiment stats bar */}
-      <SentimentStatsBar news={timeFiltered} />
+      {timeFiltered.some((item) => isCurrentNewsSample(item)) && <SentimentStatsBar news={timeFiltered} />}
+      {newsMeta?.source_type === 'discovery' && timeFiltered.length > 0 && (
+        <p className="design-caption">TickerTick 检索线索 · 点击标题查看原文，待核实后再判断影响。</p>
+      )}
 
       {/* Results header */}
       <div className="flex items-center justify-between">

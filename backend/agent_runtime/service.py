@@ -49,7 +49,18 @@ async def run_agent_pipeline(*, deps, query, thread_id, run_id, run_context, ui_
                 async with runtime.limiter.slot("root", run_context.owner,
                         max(1, int(os.getenv("FINSIGHT_AGENT_MAX_ACTIVE_RUNS", "2"))),
                         owner_max=1, timeout=1, ttl=run_context.remaining_seconds + 30):
-                    result = await initial_answer(runtime)
+                    if ui.get("retry_review_only"):
+                        # 路由已核对原运行、原消息、核查记录及正文摘要，只复查原文。
+                        answer = ui["review_revision"]["answer"]
+                        runtime.query = ui["review_query"]
+                        runtime.accepting_instructions = False
+                        runtime._answer_parts.append((answer, "stop"))
+                        await runtime.emit("content.delta", {"block_id": "answer", "delta": answer, "content_phase": "answer"})
+                        await runtime.emit("content.block_finished", {"block_id": "answer", "content_phase": "answer",
+                                                                      "finish_reason": "stop", "completion_status": "complete"})
+                        result = {"summary": answer, "stopped": "completed"}
+                    else:
+                        result = await initial_answer(runtime)
                     event = await completed_event(runtime, result, sink, deps)
             except asyncio.CancelledError:
                 event = {**sink.snapshot(), "type": "cancelled", "run_id": run_id, "session_id": thread_id,

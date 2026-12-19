@@ -97,7 +97,7 @@ function buildRows(technicals: TechnicalData | null | undefined): OscRow[] {
     signal: wr == null ? 'neutral' : wr < -80 ? 'buy' : wr > -20 ? 'sell' : 'neutral',
   });
 
-  return rows;
+  return rows.filter((row) => row.value != null);
 }
 
 // --- Component ---

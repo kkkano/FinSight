@@ -105,7 +105,8 @@ def test_same_period_balance_calculation(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cache_roundtrip_preserves_failure_and_source_metadata(monkeypatch):
+@pytest.mark.parametrize("as_of", [None, "2026-01-01T00:00:00Z"])
+async def test_cache_roundtrip_preserves_failure_and_source_metadata(monkeypatch, as_of):
     cache = DashboardCache()
     monkeypatch.setattr(snapshot, "dashboard_cache", cache)
     calls = 0
@@ -117,7 +118,7 @@ async def test_cache_roundtrip_preserves_failure_and_source_metadata(monkeypatch
             "fetch_snapshot": None,
             "fetch_market_chart": [{"time": 1_700_000_000, "close": 100, "currency": "HKD"}],
             "fetch_news": {"market": [], "impact": []},
-            "fetch_macro_snapshot": {"status": "unavailable", "as_of": "2026-01-01T00:00:00Z"},
+            "fetch_macro_snapshot": {"status": "unavailable", "as_of": as_of},
         }.get(name, [])
 
     monkeypatch.setattr(snapshot, "_run_blocking", fetch)
