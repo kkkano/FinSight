@@ -1,17 +1,23 @@
 # FinSight 生产发布 Runbook
 
-更新：2026-12-19。发布身份与本次验证范围以首表为准。
+更新：2026-12-23。发布身份与本次验证范围以首表为准。
 
-## 当前发布状态（2026-12-19）
+## 当前发布状态（2026-12-23）
 
 | 范围 | 当前事实 |
 |---|---|
-| 生产版本 | `welcome-dashboard-20261219-1e569b00`，应用提交 `1e569b00`。后端 `89c16ef72b45`、前端 `85ad88ebc2a3`。UTC 13:47:42 完成切换并复核，`finsight-current` 与公网构建号一致。回执为 `finsight-shared/rollout-welcome-dashboard-20261219-1e569b00.json` |
-| 立即回滚 | 上一目录 `runtime-20261217-d4091e5d`（后端 `bf6cfa4d1d34`、前端 `3d5505b7dede`）及更早基线 `modular-20261215-c111e710`（需显式 `BACKEND_IMAGE_TAG=rollback-20261217-351eb6ebe74c`）完整保留在 `/home/ubuntu/finsight-releases/`，可随时切换回滚 |
-| 本地检查 | 后端 `dashboard / runtime / research / execution` 43 个测试文件 674 通过、26 跳过、0 失败；前端 82 个文件共 578 项单测通过，`tsc -b && vite build` 生产构建通过 |
-| 发布核验 | 以线上运行镜像 `runtime-20261217-d4091e5d` 为基底离线组装复制层（零依赖/迁移变动），后端采用 `git archive 1e569b00 backend`（排除 `backend/tests/`），前端使用线上 `VITE_*` 配置与 `FRONTEND_BUILD_ID` 本地编译并清空旧静态目录。独立容器模块导入与产物内容校验通过，数据库版本维持 `20261003_0006`，其他服务（`finsight-postgres`、`finsight-prediction-watchdog-1`、`finsight-compute-dispatcher-1`）保持原状 |
-| 线上验收 | 直连 `/livez`、`/readyz`、`/health` 及公网 `https://finsight-ai.chat/app-version.json`（命中 `welcome-dashboard-20261219-1e569b00`）、`/welcome`、`https://api.finsight-ai.chat/readyz`、`/api/auth/providers`（`github=true, email=true`）、`/api/stock/price/AAPL` 均返回 200；匿名访问 `/api/skills`、`/api/conversations`、`POST /api/execute` 均返回 401；两容器均 `healthy`，重启次数为 0 |
-| 验收范围 | 本次记录覆盖切换后即时观测与公网探针；线上登录态端到端研究流与 24 小时持续观察仍待按需补采 |
+| 生产版本 | `visual-open-data-20261223-65a5ed38`，应用提交 `65a5ed38`。后端 `14d6b35e4742`、前端 `79e86593a083`。UTC 16:18 完成切换并复核，`finsight-current` 与公网构建号一致。回执为 `finsight-shared/rollout-visual-open-data-20261223-65a5ed38.json` |
+| 立即回滚 | 上一目录 `welcome-dashboard-20261219-1e569b00`（后端 `89c16ef72b45`、前端 `85ad88ebc2a3`）及更早基线 `runtime-20261217-d4091e5d` 完整保留在 `/home/ubuntu/finsight-releases/`，可随时切换回滚 |
+| 本地检查 | 后端新增 `test_open_catalog_and_enhancements.py` 与 `test_runtime_neutral_contracts.py` 19/19 通过，受影响 runtime/research/dashboard/indicator 套件 800+ 通过（本地 Windows 宿主缺 `pandas_market_calendars` 的 5 项在 Linux 镜像依赖中齐备）；前端 84 个文件 627 项单测通过，`tsc -b && vite build` 生产构建通过；清理 6 个后端死模块、9 个前端死文件及 4 个过时归档文档目录后文档相对链接 0 断裂 |
+| 发布核验 | 以 `welcome-dashboard-20261219-1e569b00` 镜像为基底构建薄层镜像：后端安装 `defusedxml==0.7.1` 并清空重拷 `git archive 65a5ed38 backend`（排除 `backend/tests/`），前端使用线上 `VITE_*` 与 `FRONTEND_BUILD_ID=visual-open-data-20261223-65a5ed38` 本地编译并清空旧静态目录；隔离容器预检（`defusedxml 0.7.1`、`open_catalog`、`technical` 及死文件已移除）通过；数据库版本维持 `20261003_0006`，其他服务保持原状 |
+| 线上验收 | 直连 `/livez`、`/readyz`（`failed_components=[]`）、`/health` 及公网 `https://finsight-ai.chat/app-version.json`（命中 `visual-open-data-20261223-65a5ed38`）、`/welcome`、`https://api.finsight-ai.chat/readyz`、`/api/auth/providers`（`github=true, email=true`）、`/api/stock/price/AAPL`（`twelve_data`）均返回 200；匿名 `/api/skills`、`/api/conversations`、`POST /api/execute` 均返回 401；两容器 `healthy`、重启 0 次；容器内实测 `sanitize_svg`、Wilder RSI 及 `ustreasury` / `nyfed` / `frankfurter` / `binance` / `alternativeme` 均成功返回实时数据（`worldbank` 自国内云主机 12s 超时）；真实浏览器复检 `/welcome`（新版 Logo 与三栏 SVG 能力图解）、`/dashboard/AAPL`（曲线/K 线切换正常、Twelve Data/兜底源出数）及 `/track-record`（公开基准/我的预测双标签、API 200）均零控制台错误、零 5xx |
+| 验收范围 | 本次记录覆盖切换后公网探针、容器内新能力实测与匿名页面验收；线上登录态完整 SSE 研究流与 24 小时持续观察仍待按需补采 |
+
+### 历史生产发布（2026-12-19）
+
+| 范围 | 事实 |
+|---|---|
+| 历史版本 | `welcome-dashboard-20261219-1e569b00`（提交 `1e569b00`，后端 `89c16ef72b45`、前端 `85ad88ebc2a3`，回执 `finsight-shared/rollout-welcome-dashboard-20261219-1e569b00.json`），现保留为即时回滚点 |
 
 下列记录是其标注日期的历史事实。当前发布身份和验收状态以本表及最终回执为准。
 
