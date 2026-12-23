@@ -43,6 +43,8 @@ TOOL_TITLES = {
 _ERRORS = {
     "context_window_exhausted": ("资料太多，模型暂时处理不下。", "可以先聚焦一个问题，已查到的数据会保留。"),
     "model_context_budget_invalid": ("模型配置还不完整。", "检查模型的上下文和输出额度设置。"),
+    "model_http_400": ("模型服务拒绝了本次请求（可能未开通订阅或参数不兼容）。", "请切换到默认可用模型，或检查模型账号配置后重试。"),
+    "model_http_402": ("当前模型账号额度不足或未充值。", "请切换到其他可用模型，或充值后重试。"),
     "model_http_429": ("模型服务暂时限流了。", "稍后再试，已查到的数据会保留。"),
     "provider_local_quota_exhausted": ("模型的短时调用额度用完了。", "等额度恢复后再试，不用重新查已有的数据。"),
     "model_timeout": ("模型响应超时了。", "可以稍后重试，或先聚焦一个问题。"),
@@ -59,6 +61,7 @@ _ERRORS = {
     "analysis_worker_failed": ("这次计算没完成。", "可以稍后重试。"),
     "analysis_memory_limit": ("这次计算需要的内存较多。", "可以减少数据量，或分批计算。"),
     "analysis_timeout": ("这次计算超时了。", "可以减少数据量，或分批计算。"),
+    "analysis_result_missing": ("计算代码已执行，但未将输出赋给 result 变量。", "请将计算结果赋值给 result 后重试。"),
     "dataset_has_no_rows": ("这份资料没有可直接计算的表格。", "可以换一张数据表再算。"),
     "dataset_table_required": ("资料里有多张表，需要先选一张。", "按返回的表名选择需要的数据。"),
     "tool_not_allowed": ("这项工具当前不可用。", "可以换一种查询方式。"),
@@ -78,6 +81,7 @@ _ERRORS = {
     "no_kline_data": ("当前时间范围内缺少可用行情。", "可更换查询区间或行情来源。"),
     "report_persistence_failed": ("报告已生成，但保存失败了。", "先保留当前页面，稍后再试。"),
     "research_capacity_exhausted": ("已有研究正在进行。", "等当前研究完成后再发送新问题。"),
+    "root_capacity_exhausted": ("已有研究正在进行。", "等当前研究完成后再发送新问题。"),
     "model_empty_response": ("模型未返回可展示的回答。", "请重试本次问题。"),
     "tool_timeout": ("数据源未在本次限时内返回结果。", "可以换用其他来源，或稍后重试此项查询。"),
     "market_data_unavailable": ("行情来源暂时不可用。", "稍后重试，或选择其他来源。"),
@@ -93,6 +97,7 @@ _ERRORS = {
     "ytd_requires_daily_baseline": ("年初至今比较需要日线基准。", "请使用日线数据获取年末基准收盘价。"),
     "analysis_operation_unsupported": ("当前基础计算尚不支持这项操作。", "选择已有计算方式或可用的隔离计算服务。"),
     "dataset_column_not_found": ("资料中没有所选字段。", "先查看实际数据列再计算。"),
+    "invalid_table_spec": ("表格列配置与数据表不匹配。", "请先核对资料的实际字段名后再生成表格。"),
     "open_data_endpoint_not_found": ("未找到指定的开放数据接口。", "先调用 data_api_search 查找可用接口名。"),
     "open_data_source_disabled": ("该开放数据源已被禁用。", "请改用其他已启用的数据源。"),
 }

@@ -416,6 +416,10 @@ class ToolRegistry:
         self._require_handles([handle])
         if table:
             rows = data.rows(handle, table=args.get("table"))
+            if not rows and not args.get("table"):
+                raw_output = data.records[handle].get("output")
+                if isinstance(raw_output, dict) and raw_output:
+                    rows = [raw_output]
             columns = args["columns"]
             if not rows or len(rows) > 5000 or any(not any(column in row for row in rows) for column in columns):
                 raise ValueError("invalid_table_spec")

@@ -5,7 +5,7 @@ import remarkGfm from 'remark-gfm';
 import { AlertTriangle, ChevronDown, ChevronUp, Diamond } from 'lucide-react';
 import type { ReportIR, Sentiment, CoreViewpoint, Citation } from '../../types/index';
 import type { BadgeInfo } from './ReportUtils';
-import { normalizeMarkdown } from '../../utils/markdown';
+import { normalizeMarkdown, remarkFixCjkStrong } from '../../utils/markdown';
 import { SynthesisReportBlock } from './ReportCharts';
 import { getReportPresentation } from './ReportPresentation';
 import { QualityBadge } from './QualityBadge';
@@ -90,7 +90,7 @@ const ViewpointRow: React.FC<{ vp: CoreViewpoint }> = ({ vp }) => {
         <div className="mt-2.5 pt-2.5 border-t border-fin-border">
           <div className="prose prose-sm dark:prose-invert max-w-none text-xs leading-relaxed text-fin-text-secondary prose-headings:text-fin-text prose-headings:text-[13px] prose-headings:font-semibold prose-headings:mt-2 prose-headings:mb-1 prose-strong:text-fin-text prose-p:my-1.5 prose-li:my-0.5 prose-ol:my-1 prose-ul:my-1 prose-a:text-fin-primary">
             <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
+              remarkPlugins={[remarkGfm, remarkFixCjkStrong]}
               components={{
                 /* 移动端：markdown 表格加横向滚动容器，避免窄屏溢出 */
                 table: ({ children }) => (

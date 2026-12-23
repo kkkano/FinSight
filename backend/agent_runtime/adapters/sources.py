@@ -90,3 +90,59 @@ def web_search(arguments):
             failures.append({"provider": "duckduckgo", "exception_type": type(exc).__name__})
     return {"status": "error" if failures else "empty", "results": [],
             "error_code": "tool_provider_error" if failures else None, "provider_failures": failures}
+
+
+def market_sentiment(arguments):
+    """结构化获取 CNN Fear & Greed Index，避免字符串返回触发 unsupported_payload。"""
+    from backend.tools.http import _http_get
+
+    url = "https://production.dataviz.cnn.io/index/fearandgreed/graphdata"
+    source_url = "https://www.cnn.com/markets/fear-and-greed"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": source_url,
+        "Origin": "https://www.cnn.com",
+    }
+    failures = []
+    try:
+        response = _http_get(url, headers=headers, timeout=10)
+        response.raise_for_status()
+        payload = response.json()
+        fg = payload.get("fear_and_greed") if isinstance(payload, dict) else None
+        if isinstance(fg, dict) and fg.get("score") is not None:
+            score = round(float(fg["score"]), 2)
+            rating = str(fg.get("rating") or "").strip() or "unknown"
+            as_of = fg.get("timestamp") or datetime.now(timezone.utc).isoformat()
+            row = {
+                "indicator": "CNN Fear & Greed Index",
+                "score": score,
+                "rating": rating,
+                "previous_close": round(float(fg["previous_close"]), 2) if fg.get("previous_close") is not None else None,
+                "previous_1_week": round(float(fg["previous_1_week"]), 2) if fg.get("previous_1_week") is not None else None,
+                "previous_1_month": round(float(fg["previous_1_month"]), 2) if fg.get("previous_1_month") is not None else None,
+                "previous_1_year": round(float(fg["previous_1_year"]), 2) if fg.get("previous_1_year") is not None else None,
+                "as_of": as_of,
+            }
+            return {
+                "status": "ok",
+                "source": "cnn_fear_greed",
+                "source_url": source_url,
+                "as_of": as_of,
+                "retrieved_at": datetime.now(timezone.utc).isoformat(),
+                "score": score,
+                "rating": rating,
+                "summary": f"CNN Fear & Greed Index: {score:.1f} ({rating})",
+                "rows": [row],
+            }
+        failures.append({"provider": "cnn_fear_greed", "reason": "missing_score"})
+    except Exception as exc:
+        failures.append({"provider": "cnn_fear_greed", "exception_type": type(exc).__name__})
+    return {
+        "status": "unavailable",
+        "error_code": "tool_provider_error",
+        "source": "cnn_fear_greed",
+        "source_url": source_url,
+        "provider_failures": failures,
+    }

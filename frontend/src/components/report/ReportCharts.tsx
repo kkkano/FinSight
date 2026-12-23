@@ -1,12 +1,12 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { normalizeMarkdown } from '../../utils/markdown';
+import { normalizeMarkdown, remarkFixCjkStrong } from '../../utils/markdown';
 import type { ReportIR, Citation } from '../../types/index';
 import { ChevronDown, ChevronUp, ExternalLink, AlertTriangle, BarChart2, FileText, TrendingUp } from 'lucide-react';
 import { countContentChars } from './ReportUtils';
 
-const markdownPlugins = [remarkGfm];
+const markdownPlugins = [remarkGfm, remarkFixCjkStrong];
 
 /* ------------------------------------------------------------------ */
 /*  ConfidenceMeter                                                    */

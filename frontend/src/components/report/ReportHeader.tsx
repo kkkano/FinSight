@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { normalizeMarkdown } from '../../utils/markdown';
+import { normalizeMarkdown, remarkFixCjkStrong } from '../../utils/markdown';
 import type { ReportIR, Sentiment, CoreViewpoint } from '../../types/index';
 import { TrendingUp, ChevronDown, ChevronUp } from 'lucide-react';
 import type { BadgeInfo, ReportHints } from './ReportUtils';
@@ -52,7 +52,7 @@ const RecommendationBadge: React.FC<{ recommendation: string }> = ({ recommendat
 /*  Markdown plugins (shared constant)                                 */
 /* ------------------------------------------------------------------ */
 
-const markdownPlugins = [remarkGfm];
+const markdownPlugins = [remarkGfm, remarkFixCjkStrong];
 
 /* ------------------------------------------------------------------ */
 /*  Agent color map for viewpoint cards                                */

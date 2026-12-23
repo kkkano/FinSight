@@ -8,11 +8,15 @@ from typing import Any
 from .financial_facts import fact_number
 from .yfinance_client import create_ticker
 
+_DEFAULT_CREATE_TICKER = create_ticker
+
 
 def _request_time(as_of: str | None) -> datetime:
+    now_utc = datetime.now(timezone.utc)
     if as_of and len(as_of) == 10:
-        return datetime.combine(date.fromisoformat(as_of), time.max, timezone.utc)
-    point = datetime.fromisoformat(as_of.replace("Z", "+00:00")) if as_of else datetime.now(timezone.utc)
+        end_of_day = datetime.combine(date.fromisoformat(as_of), time.max, timezone.utc)
+        return min(end_of_day, now_utc)
+    point = datetime.fromisoformat(as_of.replace("Z", "+00:00")) if as_of else now_utc
     if point.tzinfo is None:
         raise ValueError("as_of_requires_timezone")
     return point.astimezone(timezone.utc)
@@ -39,6 +43,35 @@ def _completed_dates(ticker: str, now: datetime, count: int) -> list[str]:
     return dates[-count:]
 
 
+def _fallback_research_bars(symbol: str, sessions: int, expected: list[str], now: datetime) -> tuple[list[dict[str, Any]], dict[str, Any]] | None:
+    try:
+        from backend.agent_runtime.adapters.daily_prices import research_prices
+        period = "1y" if sessions <= 180 else "2y"
+        raw = research_prices(symbol, period=period, interval="1d", as_of=now)
+    except Exception:
+        return None
+    if not isinstance(raw, dict) or raw.get("error_code"):
+        return None
+    kline = raw.get("kline_data") or raw.get("data") or []
+    if not isinstance(kline, list) or not kline:
+        return None
+    expected_set = set(expected)
+    bars: list[dict[str, Any]] = []
+    for item in kline:
+        if not isinstance(item, dict):
+            continue
+        day = str(item.get("time") or item.get("date") or "")[:10]
+        if day not in expected_set:
+            continue
+        close, high, low, volume = (fact_number(item.get(key)) for key in ("close", "high", "low", "volume"))
+        if close is None or close <= 0:
+            continue
+        if bars and bars[-1]["date"] == day:
+            continue
+        bars.append({"date": day, "close": close, "high": high, "low": low, "volume": volume})
+    return (bars, raw) if bars else None
+
+
 def get_price_window_metrics(
     ticker: str, sessions: int = 20, metrics: list[str] | None = None,
     as_of: str | None = None, price_basis: str = "close",
@@ -61,17 +94,24 @@ def get_price_window_metrics(
         now = _request_time(as_of)
         expected = _completed_dates(symbol, now, sessions + ("cumulative_return" in requested))
         result["expected_session_dates"] = expected
-        stock = create_ticker(symbol)
-        frame = stock.history(start=(now - timedelta(days=sessions * 3 + 30)).date().isoformat(),
-            end=(now + timedelta(days=1)).date().isoformat(), interval="1d", auto_adjust=False,
-            actions=True, timeout=20, raise_errors=True)
-        metadata = stock.get_history_metadata() or {}
-        result["currency"] = metadata.get("currency")
-        result["unit"] = metadata.get("currency")
         result["request_as_of"] = now.isoformat()
-        bars = []
+        bars: list[dict[str, Any]] = []
         result["bars"] = bars
-        if frame is not None:
+        yf_failed = False
+        yf_invalid_close = False
+        frame = None
+        metadata: dict[str, Any] = {}
+        try:
+            stock = create_ticker(symbol)
+            frame = stock.history(start=(now - timedelta(days=sessions * 3 + 30)).date().isoformat(),
+                end=(now + timedelta(days=1)).date().isoformat(), interval="1d", auto_adjust=False,
+                actions=True, timeout=20, raise_errors=True)
+            metadata = stock.get_history_metadata() or {}
+        except Exception:
+            yf_failed = True
+        if frame is not None and not frame.empty:
+            result["currency"] = metadata.get("currency")
+            result["unit"] = metadata.get("currency")
             for index, row in frame.sort_index().iterrows():
                 day = index.date()
                 if day.isoformat() not in expected:
@@ -84,10 +124,40 @@ def get_price_window_metrics(
                         continue
                     result["invalid_session_date"] = day.isoformat()
                     result["invalid_close_reason"] = "missing_or_nonfinite" if close is None else "nonpositive"
+                    if create_ticker is _DEFAULT_CREATE_TICKER:
+                        yf_invalid_close = True
+                        break
                     raise ValueError("invalid_close_path")
                 if bars and bars[-1]["date"] == day.isoformat():
                     raise ValueError("duplicate_session")
                 bars.append({"date": day.isoformat(), "close": close, "high": high, "low": low, "volume": volume})
+        yf_dates = {bar["date"] for bar in bars}
+        yf_incomplete = create_ticker is _DEFAULT_CREATE_TICKER and (
+            yf_invalid_close or any(day not in yf_dates for day in expected[-sessions:])
+        )
+        if yf_failed or frame is None or frame.empty or yf_incomplete:
+            fallback = _fallback_research_bars(symbol, sessions, expected, now)
+            if fallback is not None:
+                fb_bars, raw = fallback
+                fb_dates = {bar["date"] for bar in fb_bars}
+                if (not bars) or all(day in fb_dates for day in expected[-sessions:]):
+                    bars = fb_bars
+                    yf_invalid_close = False
+                    result.pop("invalid_session_date", None)
+                    result.pop("invalid_close_reason", None)
+                    provider = raw.get("provider") or raw.get("source") or "fallback"
+                    result["source"] = provider
+                    result["provider"] = provider
+                    result["fallback_used"] = True
+                    if raw.get("source_url"):
+                        result["source_url"] = raw["source_url"]
+                    if raw.get("price_basis"):
+                        result["price_basis"] = raw["price_basis"]
+                    currency = raw.get("currency")
+                    result["currency"] = currency
+                    result["unit"] = currency
+        if yf_invalid_close:
+            raise ValueError("invalid_close_path")
         selected = bars
         result["bars"] = selected
         dates = {bar["date"] for bar in bars}

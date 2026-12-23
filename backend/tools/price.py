@@ -1543,6 +1543,13 @@ def get_performance_comparison_data(tickers: Union[dict, list]) -> dict:
     # 兼容 list 输入：将 list 转换为 dict 格式
     if isinstance(tickers, list):
         tickers = {t: t for t in tickers}
+    elif isinstance(tickers, dict) and tickers:
+        # 兼容调用方传入 {ticker: label}（如 {"AAPL": "Apple", "MSFT": "Microsoft"}）的情况
+        ticker_pat = re.compile(r"^(?:\^?[A-Z]{1,6}(?:[.-][A-Z0-9]{1,4})?|\d{4,6}\.(?:HK|SS|SZ|BJ))$")
+        keys_look_like_tickers = all(isinstance(k, str) and bool(ticker_pat.fullmatch(k.strip())) for k in tickers)
+        vals_look_like_tickers = all(isinstance(v, str) and bool(ticker_pat.fullmatch(v.strip())) for v in tickers.values())
+        if keys_look_like_tickers and not vals_look_like_tickers:
+            tickers = {str(v).strip() or k: k.strip() for k, v in tickers.items()}
 
     rows = []
     notes: List[str] = []
@@ -1620,6 +1627,11 @@ def get_performance_comparison_data(tickers: Union[dict, list]) -> dict:
                 fallback = get_stock_historical_data(ticker, period="2y", interval="1d")
                 kline = fallback.get("kline_data") if isinstance(fallback, dict) else None
                 perf = _calc_from_kline(kline or [])
+                if perf is None:
+                    from backend.agent_runtime.adapters.daily_prices import research_prices
+                    rp = research_prices(ticker, period="2y", interval="1d")
+                    rp_kline = (rp.get("kline_data") or rp.get("data")) if isinstance(rp, dict) and not rp.get("error_code") else None
+                    perf = _calc_from_kline(rp_kline or [])
                 fallback_used = perf is not None
                 if not perf and isinstance(fallback, dict) and fallback.get("error"):
                     error_note = fallback.get("error")

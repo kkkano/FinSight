@@ -185,10 +185,16 @@ def model_capabilities(model: str, base_url: str = "") -> dict[str, Any]:
     }
 
 
+def _disabled_model_ids() -> set[str]:
+    raw = os.getenv("FINSIGHT_DISABLED_MODELS", "")
+    return {item.strip() for item in raw.split(",") if item.strip()}
+
+
 def system_models() -> list[dict[str, Any]]:
+    disabled = _disabled_model_ids()
     models = [{
         "id": STEP_MODEL_ID, "model": STEP_MODEL, **model_capabilities(STEP_MODEL),
-        "available": bool(os.getenv("STEPFUN_API_KEY", "").strip()),
+        "available": bool(os.getenv("STEPFUN_API_KEY", "").strip()) and STEP_MODEL_ID not in disabled,
     }]
     if default_model_id() == SERVER_DEFAULT_MODEL_ID:
         try:
@@ -198,7 +204,7 @@ def system_models() -> list[dict[str, Any]]:
         models.insert(0, {
             "id": SERVER_DEFAULT_MODEL_ID, "model": configured.model,
             **model_capabilities(configured.model), "label": configured.model,
-            "provider": "system", "available": True,
+            "provider": "system", "available": SERVER_DEFAULT_MODEL_ID not in disabled,
         })
     return models
 
@@ -229,6 +235,8 @@ async def resolve_selection(payload: Any) -> SelectedModel:
     if source == "system":
         if set(payload) - {"source", "model_id", "effort"}:
             raise ModelSelectionError("系统模型不接受自定义地址或密钥")
+        if payload.get("model_id") in _disabled_model_ids():
+            raise ModelSelectionError("此系统模型暂时不可用，请切换到默认模型或使用自定义接入")
         if payload.get("model_id") == SERVER_DEFAULT_MODEL_ID and default_model_id() == SERVER_DEFAULT_MODEL_ID:
             configured = resolve_default_model()
             key, base, model, endpoint = configured.api_key, configured.base_url, configured.model, configured.endpoint_name

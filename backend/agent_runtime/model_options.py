@@ -47,6 +47,7 @@ def model_capabilities(model: str, base_url: str = "") -> dict:
 
 
 def system_models() -> list[dict]:
+    disabled = legacy._disabled_model_ids()
     models = legacy.system_models()
     for item in models:
         capabilities = model_capabilities(item["model"])
@@ -55,12 +56,12 @@ def system_models() -> list[dict]:
     if configured is not None:
         models.append({"id": STEP_API_MODEL_ID, "model": configured.model,
                        **model_capabilities(configured.model, configured.base_url),
-                       "label": "Step 5 Preview（按量）", "available": True})
+                       "label": "Step 5 Preview（按量）", "available": STEP_API_MODEL_ID not in disabled})
     configured = qwen_research_model()
     if configured is not None:
         models.append({"id": QWEN_API_MODEL_ID, "model": configured.model,
                        **model_capabilities(configured.model, configured.base_url),
-                       "label": "qwen3.8-flash", "available": True})
+                       "label": "qwen3.8-flash", "available": QWEN_API_MODEL_ID not in disabled})
     return models
 
 
@@ -91,6 +92,8 @@ async def resolve_selection(payload) -> legacy.SelectedModel:
         base = {key: value for key, value in payload.items() if key != "effort"}
         selected = await legacy.resolve_selection(base)
     else:
+        if payload.get("model_id") in legacy._disabled_model_ids():
+            raise legacy.ModelSelectionError("此系统模型暂时不可用，请切换到默认模型或使用自定义接入")
         if set(payload) - {"source", "model_id", "effort"}:
             raise legacy.ModelSelectionError("系统模型不接受自定义地址或密钥")
         selected = legacy.SelectedModel("system", configured.model, configured.base_url, configured.api_key,

@@ -33,6 +33,15 @@ async def lifespan(_app: FastAPI):
 
     run_startup_checks()
 
+    try:
+        from backend.agent_runtime.limits import LeaseLimiter
+
+        cleared = LeaseLimiter().clear_leases()
+        if cleared:
+            logger.info("[Runtime] 启动时已清理 %d 条残留运行租约", cleared)
+    except Exception as exc:
+        logger.warning("[Runtime] 启动清理运行租约失败：%s", exc)
+
     # 检查独立推理 worker 的实际状态；API 进程不加载模型。
     try:
         from backend.api.app_factory import _is_production_runtime, warm_rag_readiness_probe

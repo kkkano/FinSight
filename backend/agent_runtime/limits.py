@@ -39,6 +39,22 @@ class LeaseLimiter:
         with sqlite3.connect(self.path, timeout=3) as conn:
             conn.execute("DELETE FROM runtime_leases WHERE id=?", (lease,))
 
+    def clear_leases(self, bucket: str | None = None) -> int:
+        """清除残留运行租约（例如进程异常退出或容器重启后）。"""
+        if not self.path.exists():
+            return 0
+        with sqlite3.connect(self.path, timeout=3) as conn:
+            exists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtime_leases'"
+            ).fetchone()
+            if not exists:
+                return 0
+            if bucket is None:
+                cur = conn.execute("DELETE FROM runtime_leases")
+            else:
+                cur = conn.execute("DELETE FROM runtime_leases WHERE bucket=?", (bucket,))
+            return int(cur.rowcount or 0)
+
     def reserve_window(self, bucket: str, amount: int, *, maximum: int,
                        requests: int, window: float = 60) -> str | None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

@@ -45,10 +45,16 @@ def _economic_events(arguments):
     return economic_events()
 
 
+def _market_sentiment(arguments):
+    from .sources import market_sentiment
+    return market_sentiment(arguments)
+
+
 _DEFAULT_PROVIDERS = {
     "get_stock_price": _quote, "get_quote": _quote,
     "get_technical_snapshot": _technical,
     "get_economic_events": _economic_events,
+    "get_market_sentiment": _market_sentiment,
     "get_performance_comparison": _performance,
     "get_company_info": _profile, "get_company_profile": _profile,
     "search": _search, "web_search": _search,

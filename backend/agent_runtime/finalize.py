@@ -221,12 +221,20 @@ async def completed_event(runtime, result, sink, deps):
             key = str(value)
             if key in runtime.data.sources:
                 selected.add(key)
-    # 同一工具、同一参数的后续成功可以补齐前一次失败，历史尝试仍留在事件流中。
+    # 同一工具、同一参数的后续成功可以补齐前一次失败；本地计算/渲染工具的重试成功也视为已解决。
+    retryable_local_tools = {"run_python", "run_analysis_code", "render_table", "render_chart", "render_svg"}
+    succeeded_local = {
+        row.get("name") for row in runtime.registry.attempts
+        if row.get("status") != "error" and row.get("name") in retryable_local_tools
+    }
     latest_attempts = {}
     for row in runtime.registry.attempts:
         key = (row.get("name"), json.dumps(row.get("inputs"), sort_keys=True, default=str))
         latest_attempts[key] = row
-    errors = [row for row in latest_attempts.values() if row.get("status") == "error"]
+    errors = [
+        row for row in latest_attempts.values()
+        if row.get("status") == "error" and row.get("name") not in succeeded_local
+    ]
     reasons = []
     if runtime.unknown_artifact_refs:
         reasons.append({"code": "unknown_artifact_refs", "severity": "warn",

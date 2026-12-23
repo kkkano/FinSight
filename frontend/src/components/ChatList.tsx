@@ -24,6 +24,7 @@ import styles from './chat/ChatDesign.module.css';
 import { ResearchDrawer } from './chat/ResearchDrawer';
 import { publicNotice, publicResearchText, sourceEntries } from './source/EvidenceSources.utils';
 import { bindResearchCitations, citationId } from '../utils/researchCitations';
+import { normalizeMarkdown, remarkFixCjkStrong } from '../utils/markdown';
 import { sourceDisplayName, sourceTitleDisplayName } from '../utils/sourceDisplayName';
 import { EvidenceSources } from './source/EvidenceSources';
 import { SourceIcons } from './source/SourceIcon';
@@ -143,8 +144,8 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
     if (block.kind === 'text') {
       if (block.content_phase === 'progress') return expanded && publicNotice(block.content)
         ? <div key={block.id} data-block-id={block.id} data-testid="research-progress" className={styles.progressText} aria-label="过程说明">
-          <ReactMarkdown remarkPlugins={[remarkGfm, publicMarkdownText]} components={{ a: ({ href, children }) => <SourceLink href={href || ''} label={children} /> }}>
-            {bindResearchCitations(block.content, sources)}
+          <ReactMarkdown remarkPlugins={[remarkGfm, remarkFixCjkStrong, publicMarkdownText]} components={{ a: ({ href, children }) => <SourceLink href={href || ''} label={children} /> }}>
+            {bindResearchCitations(normalizeMarkdown(block.content), sources)}
           </ReactMarkdown>
         </div> : null;
       return textMatches && !showReportCard ? <div key={block.id} data-block-id={block.id}><MessageBody content={block.content} /></div> : null;
@@ -370,8 +371,8 @@ const MessageMarkdown: React.FC<{ content: string; tickerCandidates?: string[] }
   const evidence = React.useContext(MessageEvidenceContext);
   const tickers = useMemo(() => tickerCandidates ?? extractTickers(content), [content, tickerCandidates]);
   const tickerLinkPlugin = useMemo(() => createTickerLinkPlugin(tickers), [tickers]);
-  const renderedContent = bindResearchCitations(content, evidence.sources);
-  return <ReactMarkdown remarkPlugins={[remarkGfm, publicMarkdownText, tickerLinkPlugin]} components={{
+  const renderedContent = bindResearchCitations(normalizeMarkdown(content), evidence.sources);
+  return <ReactMarkdown remarkPlugins={[remarkGfm, remarkFixCjkStrong, publicMarkdownText, tickerLinkPlugin]} components={{
     a: ({ href, children }) => {
       const ticker = tickerFromDashboardHref(href);
       return ticker ? <TickerLink ticker={ticker}>{children}</TickerLink> : <SourceLink href={href || ''} label={children} />;

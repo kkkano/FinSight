@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { normalizeMarkdown } from '../../utils/markdown';
+import { normalizeMarkdown, remarkFixCjkStrong } from '../../utils/markdown';
 import type { ReportSection as ReportSectionType, ReportContent, Citation } from '../../types/index';
 import { ChevronDown, ChevronUp, BarChart2 } from 'lucide-react';
 import ReactECharts from '../charts/EChart';
@@ -9,7 +9,7 @@ import type { ChartTheme } from '../../hooks/useChartTheme';
 import { useChartTheme } from '../../hooks/useChartTheme';
 import { buildChartOption } from './ReportUtils';
 
-const markdownPlugins = [remarkGfm];
+const markdownPlugins = [remarkGfm, remarkFixCjkStrong];
 
 const patchAxisTheme = (axis: any, chartTheme: ChartTheme): any => {
   if (!axis) return axis;
