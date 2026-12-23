@@ -22,7 +22,7 @@ def _technical(arguments):
     from backend.langchain_tools import technical_snapshot_from_history
     from .daily_prices import research_prices
     ticker = arguments["ticker"]
-    return technical_snapshot_from_history(ticker, research_prices(ticker, period="6mo"))
+    return technical_snapshot_from_history(ticker, research_prices(ticker, period="1y"))
 
 
 def _performance(arguments):

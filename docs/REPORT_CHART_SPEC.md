@@ -113,7 +113,7 @@ ReportIR 包含 report_id、title、sections、citations、report_quality 与 me
 
 数据与表格逐值一致、引用可解析、权限、严格字段、缺失、真实计算、版本恢复和浏览器显示分别验证。单位测试及布局 fixture 不等于真实金融答案通过；报告发布需正文、产物、核查与保存闭环。
 
-历史真实图表证据保留在 [REAL_CHARTS](reports/2026-11-07_chat_design_alignment/REAL_CHARTS.md)，不改判历史失败。当前 M3/M4 评测、48 项产品验收和部署后真实会话状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+当前评测、产品验收与部署后真实会话状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 行情放大与键盘恢复
 

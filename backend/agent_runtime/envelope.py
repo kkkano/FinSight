@@ -87,6 +87,53 @@ def _cell(value: Any) -> str:
     return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
 
 
+_MAX_TABLE_COLUMNS = 10
+_DATE_LIKE_COLUMNS = frozenset({"date", "time", "timestamp", "datetime", "period", "period_start", "period_end", "year"})
+
+
+def _shape_columns(rows: list[dict], columns: list[str], priority: list[str] | None = None):
+    """按数据形状裁剪宽表列：剔除全空列、上提多行公共文本列、按预算保留列并明示省略项。"""
+    def _blank(val: Any) -> bool:
+        return val is None or (isinstance(val, str) and not val.strip())
+
+    empty_cols = [col for col in columns if all(_blank(row.get(col)) for row in rows)]
+    filled_cols = [col for col in columns if col not in empty_cols]
+    if not filled_cols:
+        return columns, [], [], []
+
+    common_cols: list[tuple[str, Any]] = []
+    varying_cols: list[str] = []
+    if len(rows) >= 2:
+        for col in filled_cols:
+            first = rows[0].get(col)
+            if (isinstance(first, str) and first.strip()
+                    and col.lower() not in _DATE_LIKE_COLUMNS
+                    and all(row.get(col) == first for row in rows[1:])):
+                common_cols.append((col, first))
+            else:
+                varying_cols.append(col)
+    else:
+        varying_cols = list(filled_cols)
+
+    if not varying_cols:
+        varying_cols = list(filled_cols)
+        common_cols = []
+
+    if len(varying_cols) > _MAX_TABLE_COLUMNS:
+        if isinstance(priority, list) and priority:
+            rank = {col: idx for idx, col in enumerate(priority) if isinstance(col, str)}
+            ordered = sorted(range(len(varying_cols)), key=lambda i: (rank.get(varying_cols[i], 10_000), i))
+            kept_idx = set(ordered[:_MAX_TABLE_COLUMNS])
+            kept_cols = [col for i, col in enumerate(varying_cols) if i in kept_idx]
+        else:
+            kept_cols = varying_cols[:_MAX_TABLE_COLUMNS]
+        omitted_cols = [col for col in varying_cols if col not in kept_cols]
+    else:
+        kept_cols = varying_cols
+        omitted_cols = []
+    return kept_cols, common_cols, omitted_cols, empty_cols
+
+
 def _table(rows: list[dict], columns: list[str], units=None) -> str:
     if not columns:
         return ""
@@ -180,7 +227,9 @@ def to_model(result: ToolResult | dict, budget: int, handle=None, source_ids=Non
         return _document_page(data, lead, budget)
     if rows:
         # 分项申报元数据保存在完整资料；不把整份元数据塞成每行的一个巨型单元格。
-        columns = list(dict.fromkeys(key for row in rows for key in row if key != "fact_metadata"))
+        raw_columns = list(dict.fromkeys(key for row in rows for key in row if key != "fact_metadata"))
+        priority = data.get("column_priority") if isinstance(data, dict) else None
+        columns, common_cols, omitted_cols, empty_cols = _shape_columns(rows, raw_columns, priority)
         units = dict(data.get("column_units") or {}) if isinstance(data, dict) else {}
         if isinstance(data, dict):
             for field, details in (data.get("derived_fields") or {}).items():
@@ -195,11 +244,20 @@ def to_model(result: ToolResult | dict, budget: int, handle=None, source_ids=Non
         total = len(rows)
         if isinstance(data, dict) and type(data.get("row_count")) is int:
             total = max(total, data["row_count"])
+        common_line = ("公共列：" + " · ".join(f"{col}={_cell(val)}" for col, val in common_cols)) if common_cols else ""
+        extra_notes: list[str] = []
+        if omitted_cols:
+            extra_notes.append(f"已省略 {len(omitted_cols)} 列：" + "、".join(omitted_cols)
+                               + (f"（可用 read_data(handle={handle!r}, columns=...) 读取）" if handle is not None else ""))
+        if empty_cols and len(raw_columns) > len(columns):
+            extra_notes.append("空列：" + "、".join(empty_cols[:8]) + (" 等" if len(empty_cols) > 8 else ""))
         def render(count):
             note = f"共 {total} 行，已显示 {count} 行"
             if count < total and handle is not None:
                 note += f"，句柄 {handle}，可用 read_data 读取其余部分"
-            return "\n\n".join(filter(None, [lead, _table(rows[:count], columns, units), note]))
+            if extra_notes:
+                note += "；" + "；".join(extra_notes)
+            return "\n\n".join(filter(None, [lead, common_line, _table(rows[:count], columns, units), note]))
         low, high = 0, len(rows)
         while low < high:
             middle = (low + high + 1) // 2
@@ -266,7 +324,7 @@ def to_ui(result: ToolResult | dict, name=None, arguments=None) -> dict:
     else:
         ui_status = "done"
     asset = data.get("asset") if isinstance(data.get("asset"), dict) else {}
-    target = arguments.get("ticker") or arguments.get("symbol") or data.get("ticker") or asset.get("symbol")
+    target = arguments.get("ticker") or arguments.get("symbol") or arguments.get("endpoint") or data.get("ticker") or asset.get("symbol")
     target = clean_text(str(target or arguments.get("query") or arguments.get("indicator") or "当前研究资料"), 100)
     title = TOOL_LABELS.get(name) or TOOL_TITLES.get(TOOL_LABEL_ALIASES.get(name, name), "研究资料")
     summary = result.error.user_message if result.error is not None else "" if result.data is None else tool_summary(result.data)

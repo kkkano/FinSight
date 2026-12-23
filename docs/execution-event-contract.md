@@ -218,7 +218,7 @@ stateDiagram-v2
 
 后端生产者为 `events.py/loop.py/registry.py/verifier.py/finalize.py/service.py`，持久接线为执行 Router 和 research_run_store。前端消费为 `researchStream.ts/useChatStream.ts/ChatList.tsx/ResearchReview.tsx`。类型、事件回放、重复核查、保留原文、按钮真实请求和云恢复需同步验证。
 
-旧图的 pipeline_stage/plan_ready 等仅供历史消息兼容，历史契约见[LangGraph 历史定位](archive/2026-11-13_documentation_refresh/LANGGRAPH_FLOW.md)。当前核查检出率/误报率、真实浏览器和 48 项最终验收仍需独立证据，不以 protocol fixture 或构建成功代替。
+旧图的 pipeline_stage/plan_ready 等仅供历史消息兼容。当前核查检出率/误报率、真实浏览器和最终验收仍需独立证据，不以 protocol fixture 或构建成功代替。
 
 ## 缓存淘汰与读取失败
 

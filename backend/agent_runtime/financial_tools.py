@@ -131,12 +131,30 @@ def _registered_tools():
 def provider_names() -> set[str]:
     from .adapters import TOOL_KINDS
     names = {tool.name for tool in _registered_tools()}
-    names.update({"get_stock_historical_data", "get_us_extended_hours", "get_finra_otc_activity"})
+    names.update({"get_stock_historical_data", "get_us_extended_hours", "get_finra_otc_activity", "data_api_call"})
     return {name for name in names if name in TOOL_KINDS and TOOL_KINDS[name] != "control"}
+
+
+def _is_credential_available(tool_name: str, providers: dict) -> bool:
+    """对无免 Key 兜底且缺少必要凭证的工具按凭证动态裁剪，避免模型无效试错。"""
+    if tool_name in providers:
+        return True
+    if tool_name == "get_fred_data":
+        import os
+        from backend.tools import env as tool_env
+        return bool((os.getenv("FRED_API_KEY") or tool_env.FRED_API_KEY or "").strip())
+    return True
 
 
 def financial_tools() -> dict[str, ToolSpec]:
     from langchain_core.utils.function_calling import convert_to_openai_tool
+    from backend.tools.open_catalog import (
+        call_open_data,
+        describe_open_data,
+        disabled_items,
+        enabled_source_summary,
+        search_open_data,
+    )
 
     tools = {}
     for tool in _registered_tools():
@@ -159,8 +177,45 @@ def financial_tools() -> dict[str, ToolSpec]:
         "读取FINRA公布的美股ATS/非ATS场外周成交股数与笔数，官方延迟2或4周；并非暗盘即时报价或资金净流入。rows的ats_share_volume/non_ats_share_volume可直接画周柱状图。",
         schema({"ticker": {"type": "string"}, "weeks": {"type": "integer", "minimum": 1, "maximum": 26}}, ["ticker"]),
         lambda args: get_finra_otc_activity(**args), financial=True)
+
+    open_sources = enabled_source_summary()
+    if open_sources != "无可用开放源":
+        tools["data_api_search"] = ToolSpec(
+            "data_api_search",
+            f"按中文或英文关键词检索免 Key 官方与公开金融数据接口（当前已启用：{open_sources}）。返回接口名、简介、必填参数与调用示例。",
+            schema({
+                "query": {"type": "string", "minLength": 1, "maxLength": 200, "description": "要查的数据描述，如 美债收益率、美联储利率、美元人民币汇率、各国GDP、比特币K线"},
+                "category": {"type": "string", "maxLength": 60, "description": "可选分类过滤，如 美国利率与国债、全球宏观、外汇、加密资产"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 12},
+            }, ["query"]),
+            lambda args: search_open_data(args["query"], category=args.get("category"), limit=args.get("limit", 6)),
+            financial=True,
+        )
+        tools["data_api_describe"] = ToolSpec(
+            "data_api_describe",
+            "查看 data_api_search 返回的某个免 Key 开放数据接口的完整参数 schema 与示例。",
+            schema({"endpoint": {"type": "string", "minLength": 1, "maxLength": 120}}, ["endpoint"]),
+            lambda args: describe_open_data(args["endpoint"]),
+            financial=True,
+        )
+        tools["data_api_call"] = ToolSpec(
+            "data_api_call",
+            "调用指定的免 Key 只读开放数据接口（如 ustreasury.yield_curve、nyfed.reference_rates、worldbank.indicator、frankfurter.rates、binance.klines），返回结构化行与官方来源，句柄可直接交给 render_chart / render_table / run_python。",
+            schema({
+                "endpoint": {"type": "string", "minLength": 1, "maxLength": 120},
+                "params": {"type": "object", "additionalProperties": True},
+            }, ["endpoint"]),
+            lambda args: call_open_data(args["endpoint"], args.get("params")),
+            financial=True,
+        )
+
     missing = set(tools) - ADAPTERS.keys()
     if missing:
         raise ValueError("tool_adapter_not_registered:" + ",".join(sorted(missing)))
     providers = provider_snapshot()
-    return {name: _bind_provider(spec, providers) for name, spec in tools.items()}
+    disabled = disabled_items()
+    return {
+        name: _bind_provider(spec, providers)
+        for name, spec in tools.items()
+        if name.lower() not in disabled and _is_credential_available(name, providers)
+    }

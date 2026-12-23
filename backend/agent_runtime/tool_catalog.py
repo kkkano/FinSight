@@ -21,7 +21,9 @@ SELECTION_TOOLS = frozenset({
 def available_tools(registry: ToolRegistry, agent_id: str, role: str, depth: int) -> dict[str, ToolSpec]:
     root = agent_id == "root" and depth == 0
     profile = AGENT_PROFILES.get(role) or AGENT_PROFILES.get(role + "_agent")
-    allowed = profile.tools if profile else ()
+    allowed = set(profile.tools) if profile else set()
+    if profile and profile.key in {"macro_agent", "price_agent"}:
+        allowed.update({"data_api_search", "data_api_describe", "data_api_call"})
     available = {name: spec for name, spec in registry.runtime.base_tools.items() if root or name in allowed}
     string = {"type": "string", "minLength": 1}
     strings = {"type": "array", "items": string}

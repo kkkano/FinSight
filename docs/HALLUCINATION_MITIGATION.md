@@ -97,7 +97,7 @@ flowchart LR
 
 `tests/agent_eval/` 以固定工具回放数据比较运行预算、引用、产物、答案质量和耗时；独立评分模型按原题及 must/must_not 判分。核查员注错集覆盖改数字、反转方向、错绑来源等，未注错样本用于误报率。fixture、HTTP 200、非空正文、图表成功或核查员自报 pass 均不能独自作为真实验收依据。
 
-历史 before 的原始失败、模型调用与实际 usage 保持原记录，见[冻结基线](reports/2026-11-07_natural_response_compute/BEFORE.md)。case6 图表正确但路径描述错误、case2 均值正确但最终交付缺失，不因新实现而改判。历史 Claim/六节点图规则见[历史说明](archive/2026-11-13_documentation_refresh/LANGGRAPH_FLOW.md)，不作为当前研究循环的隐藏后处理。
+历史 before/after 评测记录以 Git 历史和运行手册为准；历史 Claim/六节点图规则已退役，不作为当前研究循环的隐藏后处理。
 
 核查评测分别报告注错检出、未注错误报、核查未完成及附带过度要求，不得只保留检出率。完整研究评测记录 must/must_not、实际答案、工具回放、数据产物、独立评分和失败原因；本轮按用户要求使用 `latency_policy=report_only`，只将耗时退步作为观察项，质量与完整性门槛保持，评分模型须与被测模型区分。传输失败不能当作语义通过，修复后新跑批次不能覆盖原始失败。
 

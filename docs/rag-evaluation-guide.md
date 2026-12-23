@@ -90,4 +90,4 @@ python tests/retrieval_eval/run_retrieval_eval.py --backend postgres --postgres-
 - [ ] 真实 worker 推理或硬件导致的明确未验证结论有记录。
 - [ ] 受保护的运维查询、日志与评估产物通过 scope 隔离和脱敏检查。
 
-2026-10-03 的历史外部验证状态保留在[原发布归档](archive/2026-10-03-foundation-refactor/README.md)；当前实施与待验项见[运行手册](11_PRODUCTION_RUNBOOK.md)，不预填未完成的生产/数据库/语义验证结果。
+当前实施与待验项统一见[运行手册](11_PRODUCTION_RUNBOOK.md)，不预填未完成的生产/数据库/语义验证结果。

@@ -35,6 +35,9 @@ TOOL_TITLES = {
     "get_sec_capital_allocation": "读取资本配置", "get_sec_filings": "读取监管文件",
     "get_sec_material_events": "读取重大事件", "get_sec_risk_factors": "读取风险披露",
     "score_news_source_reliability": "核验新闻来源",
+    "data_api_search": "检索开放数据源",
+    "data_api_describe": "查看数据接口参数",
+    "data_api_call": "调用开放数据接口",
 }
 
 _ERRORS = {
@@ -90,6 +93,8 @@ _ERRORS = {
     "ytd_requires_daily_baseline": ("年初至今比较需要日线基准。", "请使用日线数据获取年末基准收盘价。"),
     "analysis_operation_unsupported": ("当前基础计算尚不支持这项操作。", "选择已有计算方式或可用的隔离计算服务。"),
     "dataset_column_not_found": ("资料中没有所选字段。", "先查看实际数据列再计算。"),
+    "open_data_endpoint_not_found": ("未找到指定的开放数据接口。", "先调用 data_api_search 查找可用接口名。"),
+    "open_data_source_disabled": ("该开放数据源已被禁用。", "请改用其他已启用的数据源。"),
 }
 
 

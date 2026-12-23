@@ -1,6 +1,6 @@
 # FinSight RAG 架构
 
-当前接线校准：2026-11-14。本文以当前 `backend/rag/` 和原生工具注册表为准，区分源码默认、显式托管配置和实际索引状态。聊天模型切换不修改 RAG 模型、向量身份或既有知识库；当前发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。历史真实检索与迁移结果保留在[原实施记录](reports/2026-11-07_agent_runtime_implementation.md)，不能代替当前评估。
+当前接线校准：2026-12-23。本文以当前 `backend/rag/` 和原生工具注册表为准，区分源码默认、显式托管配置和实际索引状态。聊天模型切换不修改 RAG 模型、向量身份或既有知识库；当前发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 1. 默认运行与可选语义能力
 
@@ -199,4 +199,4 @@ Compose 默认不运行 rag-inference，API 不挂 model_cache。需要自建模
 | 生产存量烟测 | 8语义hit、3重排、原文回读一致，0.686秒；无生产测试文档插入，不是生产规模压力测试 |
 | 回滚 | 真实PG TEMP目标恢复2409原记录、只删363迁移片段，保留无关新增且幂等；验证事务回滚，生产整套回滚未执行 |
 
-证据为本地`.omx/live-vector/`、`.omx/rag-migration/`、生产存量烟测与[实施记录](reports/2026-11-07_agent_runtime_implementation.md)。最终`design-production-check.json`确认新发布RAG full_ready/2228 semantic_ready/pending0；观察期仍待补，不以mock或旧probe替代。评估规范见 [rag-evaluation-guide.md](rag-evaluation-guide.md)。
+最终确认生产 RAG 索引状态与向量身份一致；观察期仍待补，不以 mock 或旧 probe 替代。评估规范见 [rag-evaluation-guide.md](rag-evaluation-guide.md)。

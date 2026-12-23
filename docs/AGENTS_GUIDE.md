@@ -149,7 +149,7 @@ adapters.set_providers({
 
 用户显式模型优先于研究配置，核查与专业角色不能静默借用另一用户或端点的密钥。供应商原始推理按账户设置与私有消息合同处理，单 run 展示上限 20,000 字符，不进入金融证据、普通复制或公开报告。
 
-用户 Prediction/Outcome 与固定 US20 公开评估分别存储和评分。研究角色与旧 collector 类不是同一运行入口；27 个冻结预测依赖保留原合同，已退役的旧图/Agent 代码仅供测试参考。详见[模型选择](MODEL_SELECTION.md)、[公开预测账本](PREDICTION_TRACK_RECORD.md)及[历史图说明](archive/2026-11-13_documentation_refresh/LANGGRAPH_FLOW.md)。
+用户 Prediction/Outcome 与固定 US20 公开评估分别存储和评分。研究角色与旧 collector 类不是同一运行入口；27 个冻结预测依赖保留原合同，已退役的旧图/Agent 代码仅供测试参考。详见[模型选择](MODEL_SELECTION.md)及[公开预测账本](PREDICTION_TRACK_RECORD.md)。
 
 ## 验收状态
 

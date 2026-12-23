@@ -26,6 +26,7 @@ TOOL_KINDS = {
     "run_analysis_code": "computation", "run_python_compute": "computation", "run_python": "computation",
     "render_chart": "chart", "render_table": "table", "render_svg": "visual", "inspect_dataset": "table",
     "get_current_datetime": "control", "discover_tools": "control", "enable_tools": "control",
+    "data_api_search": "control", "data_api_describe": "control", "data_api_call": "table",
     "discover_skills": "control", "use_skill": "control", "load_skill": "control", "update_plan": "control",
     "delegate_research": "control", "await_agent_results": "control", "send_agent_message": "control",
     "spawn_agents": "control", "propose_action": "control", "mark_report": "control", "submit_review": "control",

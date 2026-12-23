@@ -32,7 +32,7 @@
 | 最新本地前端 | image `b10d5da1…`，build `agentic-20261114t060323z-c8929a-882c2a91e5`；包含真实保存失败的 SSE 终态修复 |
 | 最新本地 compute | job `3cf08121…` / `agentic-dataframe-20261114`，支持 DataFrame records；dispatcher `e955027f…` 代码不变。真实 Docker 合成作业验证值、嵌套类型、非有限与大小拒绝及无残留 |
 | 发布清单 | 最终 `agentic-20261115-terra-persistfix-e`，canonical SHA-256 `239fdd7425a0d024e3c9e510cc7ab2f7458fda68b937b4179556d7027c4225b0`，base `agentic-20261114-terra-apikl-final`。上一版 `agentic-20261114-terra-apikl-final`（`1de88f87…`）复用 `terra-quality-acceptance` 镜像。DeepSeek 候选仅 validate 未切换 |
-| 自动验证 | [CI 43574089889](https://github.com/kkkano/FinSight/actions/runs/43574089889) 对应 `913da509`，全 8 阶段成功：后端 2341 passed / 45 skipped、前端单测 563 passed、E2E 119 直接通过 / 3 重试后通过；[安全收据](reports/2026-11-13_ci_e2e/ci-proof-913da509.json)。重试日志为 Playwright 连接错误，不写成 0 flaky。评分工具提交 `d9ab11a4` 的 [CI 43601915852](https://github.com/kkkano/FinSight/actions/runs/43601915852) 同样 8 阶段成功：后端 2372 passed / 45 skipped、前端单测 563 passed、E2E 119 直接通过 / 3 重试后通过；[安全收据](reports/2026-11-13_ci_e2e/ci-proof-d9ab11a4.json) |
+| 自动验证 | [CI 43574089889](https://github.com/kkkano/FinSight/actions/runs/43574089889) 对应 `913da509`，全 8 阶段成功：后端 2341 passed / 45 skipped、前端单测 563 passed、E2E 119 直接通过 / 3 重试后通过。评分工具提交 `d9ab11a4` 的 [CI 43601915852](https://github.com/kkkano/FinSight/actions/runs/43601915852) 同样 8 阶段成功：后端 2372 passed / 45 skipped、前端单测 563 passed、E2E 119 直接通过 / 3 重试后通过 |
 | 当前已部署 | **`delivery-refactor-20261213-9013762cf9`（2026-12-13，`deployed_healthy`）**。后端 `80a3053ef42e`（`finsight-backend:delivery-refactor-20261213-9013762cf9`，基于 `9013762cf9` 源码，`requirements-runtime.txt` 与前版 100% 一致，5 份核心交付/持久化源码 SHA-256 与镜像内完全一致），前端 `01c1cbe372f9`（build `delivery-refactor-20261213-9013762cf9`）。立即回滚点为 `history-budget-20261119-af301fe978`（后端 `ac3afeb11b5f`、前端 `8c7334466c1e`）。本次只更新前后端，数据库 schema（零迁移）、卷、`finsight-postgres`、`finsight-compute-dispatcher-1` 与 `finsight-prediction-watchdog-1` 未变 |
 | 2026-12-13 上线验收 | 本地门禁：后端 640 passed / 15 skipped、真实 PG16 非超级用户 FORCE RLS 集成测试 12/12 passed、OpenAPI snapshot & `schema.d.ts` 一致、前端单测 81 文件 / 565 passed、ESLint 0 错误、Playwright 核心 9 套件 45/45 passed。线上实测：公网 `https://finsight-ai.chat/app-version.json` 命中 `delivery-refactor-20261213-9013762cf9`、`https://api.finsight-ai.chat/readyz` 全绿（含 RAG `BAAI/bge-m3` 2304 文档 `pending=0`）、匿名 `/api/conversations?summary_only=true` 返回 401；真实 QA 账号线上走通 `POST /api/conversations` -> `POST /api/execute` 真实 NVDA SSE 流（`persistence_status="saved"`）-> 同 `run_id` 2.4s 幂等零重算回放 -> `GET /api/execute/runs/{run_id}` `completed` -> `summary_only=true` 纯 SQL 轻投影 -> `DELETE /api/conversations/{id}` 原子清理与 404 二次确认；真实 Chrome 浏览器深/浅色全站复检（Welcome、Chat 新建 2×2 启动卡、`/` 技能菜单、历史会话回放 + 右侧行情卡片、研究报告全屏/导出页脚、History 计数与状态胶囊、Dashboard 8 宫格指标卡与“技术面”`规则计算`、Today、`⌘K` 标的速达、TrackRecord）零控制台错误、零 5xx。生产回执：`finsight-shared/rollout-delivery-refactor-20261213-9013762cf9.json` |
 | 2026-11-19 历史回滚基线 | `history-budget-20261119-af301fe978`（后端 `ac3afeb11b5f`、前端 `8c7334466c1e`，生产回执 `finsight-shared/rollout-history-budget-20261119-af301fe978.json`）；作为当前即时回滚点保留 |
@@ -56,11 +56,11 @@ flowchart TD
 
 发布脚本支持显式 provider，后续阶段读取清单中的 model_provider；旧 Vectide 清单不能临时换 APIKL 配置。研究模型字段从指定评测配置映射，不覆盖 OPENAI_COMPATIBLE、Step Plan 或固定 US20 的原模型。模型/driver/runtime 摘要变化必须重新 prepare，不能绕过 stale guard。
 
-文档、图片和报告不是密钥载体；发布源码和镜像分别扫描安全配置，不上传本机 env、评测资料库或测试参考包。文档归档见[归档说明](archive/2026-11-13_documentation_refresh/README.md)，当前文档完整检查见[审查记录](reports/2026-11-13_documentation_refresh/README.md)。
+文档、图片和报告不是密钥载体；发布源码和镜像分别扫描安全配置，不上传本机 env、评测资料库或测试参考包。
 
 ## 历史生产发布记录（2026-11-11）
 
-本文是当前唯一生产运维规范。最近保存的 2026-11-11 发布记录中，后端为 `step5-api-20261111-a147e695613e`，在既有 `agent-20261110-2a5de207900b` 镜像上仅增加 Step 5 按量模型选项的五个 Python 文件变更。前端与预测 watchdog 仍为 `agent-20261110-2a5de207900b`，独立 compute 仍为 `python-20261107-a0b8e1d70e82`；这些容器未重建。既有运行内容 SHA-256 为 `2a5de207900baa850bb19fbaf0092ea54ec5bd0fd9294a96d8b2c4c92b980ea9`，原修复见[回答核验截断验收](archive/2026-11-10_answer_completion/README.md)。该次 Step 5 增量通过 `BACKEND_IMAGE_TAG` 独立指定，研究默认模型未变，不包含当前 Agentic 重构；当时未执行数据库迁移，冻结预测代码及参数保持。
+本文是当前唯一生产运维规范。最近保存的 2026-11-11 发布记录中，后端为 `step5-api-20261111-a147e695613e`，在既有 `agent-20261110-2a5de207900b` 镜像上仅增加 Step 5 按量模型选项的五个 Python 文件变更。前端与预测 watchdog 仍为 `agent-20261110-2a5de207900b`，独立 compute 仍为 `python-20261107-a0b8e1d70e82`；这些容器未重建。既有运行内容 SHA-256 为 `2a5de207900baa850bb19fbaf0092ea54ec5bd0fd9294a96d8b2c4c92b980ea9`。该次 Step 5 增量通过 `BACKEND_IMAGE_TAG` 独立指定，研究默认模型未变，不包含当前 Agentic 重构；当时未执行数据库迁移，冻结预测代码及参数保持。
 
 该次发布给研究模型目录新增 `stepfun-api:step-5-preview`，显示为“Step 5 Preview（按量）”，使用官方 `https://api.stepfun.com/v1`。密钥只通过安全配置 `FINSIGHT_AGENT_STEPFUN_API_KEY` 提供；原 `STEPFUN_API_KEY` 和 Step Plan 入口保留。显式选择后的模型上下文为 1M、运行输出预算为 16384，支持 low/medium/high 推理档位。默认模型未变，公开模型目录不返回凭据；该次记录已验证鉴权选择、同源目录及服务器原生工具调用，立即回滚点为上一发布目录。
 
@@ -175,9 +175,9 @@ compute `/health` 分别报告 `ready/error/available_memory_mb/job_memory_mb/ca
 
 需要返回的结果必须赋给 `result`；只 print 返回 `analysis_result_missing`，应查看日志并修改代码后再按剩余预算尝试。编码器将 NumPy 标量经 `item()` 转为原生值、将 `pd.Timestamp` 转为 ISO 时间字符串，再形成原生 JSON 结果；DataFrame 通过 `to_dict(orient="records")` 转为原始行记录，默认不带索引；有意义的索引先 `reset_index()`。Series/数组仍需显式转为 JSON 列表或记录。严格 JSON、1 MiB 结果及日志上限不变，NaN/Infinity、超大结果或错误 shape 仍拒绝，不自动补零或静默改为空值。给 `render_chart` 的表格建议为 `{"rows": [...], "summary": "..."}`，多表明确选择。容量不足、OOM、超时、代码错误和日志应分开记录。
 
-`python-20261107-a0b8e1d70e82` 已独立部署 healthy；本机、真实 Docker、生产任务和主应用联调各自保留验证范围与结果，见[本次复验](reports/2026-11-07_natural_response_compute/README.md)。实际分配额度和任务成功不能仅由健康状态推断。
+`python-20261107-a0b8e1d70e82` 已独立部署 healthy；本机、真实 Docker、生产任务和主应用联调各自保留验证范围与结果。实际分配额度和任务成功不能仅由健康状态推断。
 
-该版本已有原失败代码/原 SEC 数据不变的生产重放证据：两段小作业都在 256 MiB 分配、128 MiB 保留下返回正确季度收入差额及变化率，见[受限验证记录](reports/2026-11-07_natural_response_compute/production-sec-replay.json)。这证明相同输入的数据适配与计算通道修复，不代表任意 Python 容量或主模型多会话答案已经通过。
+该版本已有原失败代码/原 SEC 数据不变的生产重放证据：两段小作业都在 256 MiB 分配、128 MiB 保留下返回正确季度收入差额及变化率。这证明相同输入的数据适配与计算通道修复，不代表任意 Python 容量或主模型多会话答案已经通过。
 
 ### 原生预算与网络边界
 
@@ -201,7 +201,7 @@ Git 提交发布可用精确 commit SHA；用户明确授权发布未提交实�
 
 按受影响范围执行并记录：原生循环/信封/核查/权限/预算/交付聚焦、冻结预测与评测参考隔离、真实 PG 事务/RLS/checkpoint、RAG 身份/过滤/长文回读、计算隔离、OpenAPI/前端类型、单测、构建及关键浏览器交互。仅导入模块、HTTP 200、mock 供应商或 `done` 字符串不足以证明真实质量。检查不能访问私有配置或把密钥写入产物。
 
-验证分类至少包括前后端回归、真实 PostgreSQL、隔离 Docker、浏览器和真实模型任务；范围、跳过项、源码版本与结果记录在[复验报告](reports/2026-11-07_natural_response_compute/README.md)。测试数量有重叠时不相加，候选构建/export smoke 和服务器 prepared 状态不能代替正式启动或完整答案验收。
+验证分类至少包括前后端回归、真实 PostgreSQL、隔离 Docker、浏览器和真实模型任务。测试数量有重叠时不相加，候选构建/export smoke 和服务器 prepared 状态不能代替正式启动或完整答案验收。
 
 ## 4. 服务器目录、预检与清理
 
@@ -240,7 +240,7 @@ Alembic 迁移先在隔离库验证旧 revision 到镜像 head、事务失败回
 
 存量 RAG 变更先备份原文、metadata 与旧向量；在副本验证无损分块、权限/时间继承、过期记录不变、完整 identity、真向量与回读。生产事务按守卫 COPY/staging、白名单更新、精确片段插入、索引重建和 COMMIT 顺序执行。原文、owner、父哈希或已有片段变化须整批拒绝，不能静默覆盖并发写入。
 
-迁移验收分别记录原始记录、父原文、可索引片段、semantic_ready 与 pending 数量；父原文不是向量单元，不能把总行数当作向量数。优先用存量文档验证生产检索，不为只读探针插入测试记录。已完成迁移的具体数量和证据保留在[原实施报告](reports/2026-11-07_agent_runtime_implementation.md)，不把旧快照当作当前计数。
+迁移验收分别记录原始记录、父原文、可索引片段、semantic_ready 与 pending 数量；父原文不是向量单元，不能把总行数当作向量数。优先用存量文档验证生产检索，不为只读探针插入测试记录。
 
 下一严格设计发布不再次执行上述已提交迁移。先确认 schema、索引与回滚包仍匹配，只处理该次实际需要且已授权的变更，不因新镜像自动重跑旧数据包。
 
@@ -277,7 +277,7 @@ Alembic 迁移先在隔离库验证旧 revision 到镜像 head、事务失败回
 
 没有支持内容或保存失败时只保留失败预览，不宣称可恢复或已回答。报告归档、publishable 与执行完成各自检查，不能只 grep `done`。
 
-普通 GitHub 用户的欢迎页进入、身份核验和 token 自动刷新已有实际预检证据；这不等于新发布的 HTTP 研究、SSE 保存与恢复已通过。新运行时切换后的真实用户交付状态以首表对应证据为准。历史生产容器内部调用只验证当时代码/供应商连接，不代表 JWT/HTTP SSE/持久化用户会话验收。此前匿名401与缺少验收身份的记录保留在[旧边界证据](reports/2026-11-07_natural_response_compute/production-protected-canary.json)。
+普通 GitHub 用户的欢迎页进入、身份核验和 token 自动刷新已有实际预检证据；这不等于新发布的 HTTP 研究、SSE 保存与恢复已通过。新运行时切换后的真实用户交付状态以首表对应证据为准。历史生产容器内部调用只验证当时代码/供应商连接，不代表 JWT/HTTP SSE/持久化用户会话验收。
 
 ## 8. 前端与观察期
 

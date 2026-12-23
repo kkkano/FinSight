@@ -31,21 +31,48 @@ def _calc_ema(series: pd.Series, span: int) -> Optional[float]:
     return safe_float(series.ewm(span=span, adjust=False).mean().iloc[-1])
 
 
+def _calc_rsi_series(series: pd.Series, window: int = 14) -> pd.Series:
+    """Relative Strength Index series using Wilder's RMA smoothing (alpha=1/window).
+
+    首值取前 window 个涨跌额的算术平均，后续按 Wilder 递推平滑；
+    无波动（平均涨幅与平均跌幅同为 0）返回中性值 50.0。
+    """
+    n = len(series)
+    result = pd.Series(np.nan, index=series.index, dtype=float)
+    if n < window + 1:
+        return result
+    values = series.astype(float).to_numpy()
+    diffs = np.diff(values)
+    gains = np.where(diffs > 0, diffs, 0.0)
+    losses = np.where(diffs < 0, -diffs, 0.0)
+
+    avg_gain = float(np.mean(gains[:window]))
+    avg_loss = float(np.mean(losses[:window]))
+
+    def _rsi_from_avgs(g: float, l_val: float) -> float:
+        if g == 0.0 and l_val == 0.0:
+            return 50.0
+        if l_val == 0.0:
+            return 100.0
+        if g == 0.0:
+            return 0.0
+        rs = g / l_val
+        return 100.0 - (100.0 / (1.0 + rs))
+
+    out = np.full(n, np.nan, dtype=float)
+    out[window] = _rsi_from_avgs(avg_gain, avg_loss)
+    for i in range(window, len(diffs)):
+        avg_gain = (avg_gain * (window - 1) + gains[i]) / window
+        avg_loss = (avg_loss * (window - 1) + losses[i]) / window
+        out[i + 1] = _rsi_from_avgs(avg_gain, avg_loss)
+    return pd.Series(out, index=series.index, dtype=float)
+
+
 def _calc_rsi(series: pd.Series, window: int = 14) -> Optional[float]:
     """Relative Strength Index (Wilder smoothing)."""
     if len(series) < window + 1:
         return None
-    delta = series.diff()
-    gains = delta.where(delta > 0, 0.0)
-    losses = -delta.where(delta < 0, 0.0)
-    avg_gain = gains.rolling(window=window, min_periods=window).mean()
-    avg_loss = losses.rolling(window=window, min_periods=window).mean()
-    last_gain = float(avg_gain.iloc[-1]) if not pd.isna(avg_gain.iloc[-1]) else 0.0
-    last_loss = float(avg_loss.iloc[-1]) if not pd.isna(avg_loss.iloc[-1]) else 0.0
-    if last_loss == 0:
-        return 100.0
-    rs = last_gain / last_loss
-    return 100.0 - (100.0 / (1.0 + rs))
+    return safe_float(_calc_rsi_series(series, window=window).iloc[-1])
 
 
 def _calc_macd(
@@ -188,10 +215,25 @@ def calculate_kdj(
     # 起始无波动区间用 50 兜底，避免 NaN 污染递推
     rsv = rsv.fillna(50.0)
 
-    # 经典 KDJ 递推平滑（等价于 alpha=1/3 的 EMA，alpha=1/m1）
-    k_series = rsv.ewm(alpha=1.0 / m1, adjust=False).mean()
-    d_series = k_series.ewm(alpha=1.0 / m2, adjust=False).mean()
-    j_series = 3.0 * k_series - 2.0 * d_series
+    # 经典 KDJ 递推平滑（K/D 初值 50，K_t = ((m1-1)*K_{t-1} + RSV_t)/m1）
+    k_vals: list[float] = []
+    d_vals: list[float] = []
+    j_vals: list[float] = []
+    k_prev = 50.0
+    d_prev = 50.0
+    for rsv_val in rsv.to_numpy():
+        k_cur = ((m1 - 1) * k_prev + float(rsv_val)) / m1
+        d_cur = ((m2 - 1) * d_prev + k_cur) / m2
+        j_cur = 3.0 * k_cur - 2.0 * d_cur
+        k_vals.append(k_cur)
+        d_vals.append(d_cur)
+        j_vals.append(j_cur)
+        k_prev = k_cur
+        d_prev = d_cur
+
+    k_series = pd.Series(k_vals, index=close.index, dtype=float)
+    d_series = pd.Series(d_vals, index=close.index, dtype=float)
+    j_series = pd.Series(j_vals, index=close.index, dtype=float)
 
     def _to_list(s: pd.Series) -> list[float | None]:
         return [safe_float(v) if not pd.isna(v) else None for v in s]
@@ -455,6 +497,14 @@ def compute_technical_indicators(df: pd.DataFrame) -> dict[str, Any]:
         "resistance_levels": resistance_levels,
         # Volume
         "avg_volume": avg_volume,
+        # 口径元数据，供模型与前端准确标注指标定义
+        "indicator_method": {
+            "rsi": "wilder_rma(window=14, flat=50)",
+            "macd_hist": "dif_minus_dea(12,26,9)",
+            "kdj": "classic_init_50(9,3,3)",
+            "bollinger_std": "sample_ddof_1(20,2)",
+            "bars_used": int(len(close)),
+        },
     }
 
 
@@ -475,14 +525,8 @@ def compute_indicator_series(df: pd.DataFrame, n_days: int = 120) -> dict[str, A
 
     close = df["Close"].astype(float)
 
-    # --- RSI series ---
-    delta = close.diff()
-    gains = delta.where(delta > 0, 0.0)
-    losses = -delta.where(delta < 0, 0.0)
-    avg_gain = gains.rolling(window=14, min_periods=14).mean()
-    avg_loss = losses.rolling(window=14, min_periods=14).mean()
-    rs = avg_gain / avg_loss.replace(0, np.nan)
-    rsi_series = 100.0 - (100.0 / (1.0 + rs))
+    # --- RSI series (Wilder RMA) ---
+    rsi_series = _calc_rsi_series(close, window=14)
 
     # --- MACD series ---
     ema_fast = close.ewm(span=12, adjust=False).mean()

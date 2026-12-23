@@ -178,4 +178,4 @@ PostgreSQL schema 由 Alembic 管理，应用启动只验证 revision，2026-12-
 
 本轮已确认的生产服务仍是旧 backend、frontend、watchdog 与计算镜像组合。最新源码候选已在本机完成依赖、冻结预测文件和镜像核验；早期候选有远端预验证记录，但在后续代码变更后已过时，不能用于切换。当前源码对应的正式质量对照、发布清单及部署后验收状态集中在运行手册。服务 healthy 与新模型探针均不能替代完整研究质量、认证浏览器和发布后验收。
 
-完整质量对比、核查检出/误报、48 项验收、真实登录与部署观察分别留证。旧图仅保留[历史定位](archive/2026-11-13_documentation_refresh/LANGGRAPH_FLOW.md)，新功能不能恢复其生产路由。发布、迁移、备份和回滚统一见[生产运行手册](11_PRODUCTION_RUNBOOK.md)；研究、检索、数值与事件细节分别见 [Agent 指南](AGENTS_GUIDE.md)、[RAG 架构](05_RAG_ARCHITECTURE.md)、[图表合同](REPORT_CHART_SPEC.md)和[事件合同](execution-event-contract.md)。
+完整质量对比、核查检出/误报、验收、真实登录与部署观察分别留证。旧图已退役，新功能不能恢复其生产路由。发布、迁移、备份和回滚统一见[生产运行手册](11_PRODUCTION_RUNBOOK.md)；研究、检索、数值与事件细节分别见 [Agent 指南](AGENTS_GUIDE.md)、[RAG 架构](05_RAG_ARCHITECTURE.md)、[图表合同](REPORT_CHART_SPEC.md)和[事件合同](execution-event-contract.md)。
