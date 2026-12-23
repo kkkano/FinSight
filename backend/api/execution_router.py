@@ -76,6 +76,17 @@ class ReviewRevision(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class ChartRangeExtendRequest(BaseModel):
+    """图表超快照周期按需只读补数请求；严格锚定原 Artifact 的 as_of 与复权口径。"""
+    ticker: str = Field(..., min_length=1, max_length=24, pattern=r"^[A-Za-z0-9._^-]+$")
+    period: Literal["1mo", "3mo", "6mo", "1y", "2y", "5y"] = "1y"
+    as_of: str | None = Field(None, max_length=40)
+    source: str | None = Field(None, max_length=64)
+    price_basis: str | None = Field(None, max_length=64)
+    indicators: list[str] = Field(default_factory=list, max_length=8)
+    model_config = {"extra": "forbid"}
+
+
 class ExecuteRequest(BaseModel):
     """Chat、Dashboard handoff 与报告生成共用的执行请求。"""
 
@@ -709,6 +720,90 @@ def create_execution_router(deps: ExecutionRouterDeps) -> APIRouter:
             return await confirm_action(owner, normalized, action_id, payload.payload_hash, payload.confirmed)
         except ValueError:
             raise HTTPException(404, detail={"code": "action_not_found", "message": "操作不存在、已过期或不属于当前用户。"}) from None
+
+    @router.post("/api/execute/chart-range")
+    async def extend_chart_range(payload: ChartRangeExtendRequest, http_request: Request):
+        """受鉴权只读图表周期扩展：按原 as_of 截至日补取更长预热历史并复算均线。"""
+        _request_user_id(http_request)
+        from backend.agent_runtime.adapters.daily_prices import research_prices
+        from backend.analysis_worker import finsight
+        from backend.services.market_history_view import clip_history_period
+        import pandas as pd
+
+        ma_windows = sorted({
+            int(item[2:]) for item in payload.indicators
+            if isinstance(item, str) and re.fullmatch(r"ma\d{1,3}", item.lower()) and 2 <= int(item[2:]) <= 250
+        })
+        warmup_bars = max(ma_windows) + 10 if ma_windows else 0
+        anchor_now = None
+        if payload.as_of:
+            try:
+                anchor_dt = datetime.fromisoformat(payload.as_of.replace("Z", "+00:00"))
+                anchor_now = anchor_dt if anchor_dt.tzinfo else anchor_dt.replace(tzinfo=datetime.now().astimezone().tzinfo)
+            except ValueError:
+                try:
+                    d = date.fromisoformat(payload.as_of[:10])
+                    anchor_now = datetime.combine(d, dt_time(23, 59, 59), tzinfo=datetime.now().astimezone().tzinfo)
+                except ValueError:
+                    anchor_now = None
+
+        raw = await asyncio.to_thread(
+            research_prices,
+            payload.ticker.strip().upper(),
+            period=payload.period,
+            interval="1d",
+            warmup_bars=warmup_bars,
+            as_of=anchor_now,
+        )
+        if not isinstance(raw, dict) or raw.get("error_code"):
+            raise HTTPException(503, detail={"code": "chart_range_unavailable", "message": "暂无法获取扩展周期行情，已保留原快照。"})
+
+        # 严格校验来源与复权口径冲突（已知且不一致时拒绝覆盖原口径）
+        returned_basis = raw.get("price_basis")
+        if (payload.price_basis and payload.price_basis != "unknown"
+                and returned_basis and returned_basis != "unknown"
+                and returned_basis != payload.price_basis):
+            raise HTTPException(409, detail={"code": "chart_basis_mismatch", "message": "扩展数据复权口径与原图表不一致，已保留原快照。"})
+
+        clipped = clip_history_period(raw, payload.period, now=anchor_now, warmup_bars=warmup_bars)
+        points = clipped.get("data") or clipped.get("kline_data") or []
+        if not points:
+            raise HTTPException(404, detail={"code": "chart_range_empty", "message": "原截点之前暂无可用扩展行情。"})
+
+        display_start = clipped.get("display_start")
+        rows = [
+            {"date": str(row.get("time") or row.get("date") or "")[:10], "close": row.get("close"),
+             "open": row.get("open"), "high": row.get("high"), "low": row.get("low"), "volume": row.get("volume")}
+            for row in points if isinstance(row, dict)
+        ]
+        if ma_windows:
+            frame = pd.DataFrame(rows)
+            ma_result = finsight.moving_averages(frame, windows=tuple(ma_windows), value="close", date="date", display_start=display_start)
+            ma_by_date = {r["date"][:10]: r for r in ma_result["rows"]}
+            for row in rows:
+                extra = ma_by_date.get(row["date"], {})
+                for w in ma_windows:
+                    row[f"ma{w}"] = extra.get(f"ma{w}")
+
+        if display_start:
+            rows = [row for row in rows if row["date"] >= display_start[:10]]
+        if payload.as_of:
+            rows = [row for row in rows if row["date"] <= payload.as_of[:10]]
+
+        warning = None
+        actual_provider = raw.get("provider") or raw.get("source")
+        if payload.source and actual_provider and str(actual_provider) != str(payload.source):
+            warning = f"扩展区间由 {actual_provider} 提供，已按原截点 {payload.as_of[:10] if payload.as_of else ''} 对齐。"
+        return {
+            "ticker": payload.ticker.strip().upper(),
+            "period": payload.period,
+            "as_of": payload.as_of or clipped.get("data_end"),
+            "source": actual_provider,
+            "price_basis": returned_basis or payload.price_basis or "unknown",
+            "display_start": display_start,
+            "rows": rows,
+            "warning": warning,
+        }
 
     return router
 

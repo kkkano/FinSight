@@ -95,7 +95,8 @@ test('account report directory includes both sessions and retries the failed sel
   await expect(page.getByTestId('report-history-item')).toContainText('第二会话报告');
   await page.screenshot({ path: testInfo.outputPath('report-history-desktop.png') });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByTestId('sidebar')).toHaveCSS('width', '56px');
+  await expect(page.getByTestId('sidebar')).toBeHidden();
+  await expect(page.getByTestId('mobile-sidebar-toggle')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('report-history-mobile.png') });
 });

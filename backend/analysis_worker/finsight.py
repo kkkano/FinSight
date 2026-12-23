@@ -84,8 +84,8 @@ def series_statistics(frame: pd.DataFrame, *, value: str = "close", date: str = 
 
 
 def moving_averages(frame: pd.DataFrame, *, windows=(20, 50, 200), value: str = "close",
-                    date: str = "date", unit: str = "unknown") -> dict:
-    """简单移动均线需要完整窗口，窗口不足或其中缺值均返回 null。"""
+                    date: str = "date", unit: str = "unknown", display_start: str | None = None) -> dict:
+    """简单移动均线需要完整窗口，窗口不足或其中缺值均返回 null；支持传入 display_start 校验预热覆盖。"""
     windows = list(windows)
     if not windows or any(type(window) is not int or window < 1 for window in windows) or len(set(windows)) != len(windows):
         raise ValueError("moving_average_windows_invalid")
@@ -93,9 +93,20 @@ def moving_averages(frame: pd.DataFrame, *, windows=(20, 50, 200), value: str = 
     result = pd.DataFrame({"date": series.index, value: series.to_numpy()})
     for window in windows:
         result[f"ma{window}"] = series.rolling(window=window, min_periods=window).mean().to_numpy()
-    return {"rows": _rows(result), "units": dict.fromkeys([value, *(f"ma{window}" for window in windows)], unit),
+    all_rows = _rows(result)
+    data_start = all_rows[0]["date"][:10] if all_rows else None
+    data_end = all_rows[-1]["date"][:10] if all_rows else None
+    effective_display_start = display_start[:10] if isinstance(display_start, str) and len(display_start) >= 10 else data_start
+    first_display_row = next((row for row in all_rows if row["date"][:10] >= (effective_display_start or "")), None) if all_rows else None
+    warmup_satisfied = {
+        f"ma{window}": bool(first_display_row is not None and first_display_row.get(f"ma{window}") is not None)
+        for window in windows
+    }
+    return {"rows": all_rows, "units": dict.fromkeys([value, *(f"ma{window}" for window in windows)], unit),
             "method": {"kind": "simple_moving_averages", "field": value, "windows": windows,
                        "window_unit": "observations", "min_periods": "full_window",
+                       "data_start": data_start, "display_start": effective_display_start, "data_end": data_end,
+                       "warmup_satisfied": warmup_satisfied,
                        "missing_values": int(series.isna().sum()), "missing_policy": "preserve_without_imputation"}}
 
 
@@ -267,3 +278,71 @@ def compare_series(frames: Mapping[str, pd.DataFrame], *, value: str = "close", 
                        "unit": "%", "missing_policy": "common_valid_dates_without_imputation",
                        "crossover_definition": "领先方交换；基准日首次分离不计，中间持平不重置原领先方。", **basis},
             "limitations": ["只比较所提供价格的涨跌，未知的复权或股息口径不当作总回报。"]}
+
+
+def return_distribution(frame: pd.DataFrame, *, value: str = "close", date: str = "date", bins: int = 20) -> dict:
+    """计算收益率直方图分布与均值/分位统计，缺失观测不补算。"""
+    if type(bins) is not int or not (5 <= bins <= 60):
+        raise ValueError("distribution_bins_invalid")
+    series = _series(frame, value, date).where(lambda values: values > 0)
+    returns = (series.pct_change(fill_method=None) * 100.0).dropna()
+    if len(returns) < 2:
+        raise ValueError("series_has_no_valid_observations")
+    counts, edges = np.histogram(returns.to_numpy(), bins=bins)
+    rows = [
+        {"bin": f"{edges[idx]:.2f}%~{edges[idx + 1]:.2f}%", "midpoint": float((edges[idx] + edges[idx + 1]) / 2),
+         "count": int(counts[idx]), "frequency": float(counts[idx] / len(returns))}
+        for idx in range(len(counts))
+    ]
+    return {
+        "rows": rows,
+        "units": {"midpoint": "%", "count": "count", "frequency": "ratio"},
+        "stats": {
+            "observations": int(len(returns)),
+            "mean_pct": float(returns.mean()),
+            "median_pct": float(returns.median()),
+            "std_pct": float(returns.std(ddof=1)),
+            "p05_pct": float(np.percentile(returns, 5)),
+            "p95_pct": float(np.percentile(returns, 95)),
+        },
+        "method": {"kind": "return_distribution", "field": value, "bins": bins,
+                   "missing_policy": "exclude_missing_observations_without_imputation"},
+    }
+
+
+def option_payoff(*, strike: float, premium: float, option_type: str = "call", side: str = "long",
+                  contracts: int = 1, multiplier: int = 100, spot_min: float | None = None,
+                  spot_max: float | None = None, steps: int = 41, currency: str = "USD") -> dict:
+    """计算单腿欧式期权到期损益曲线与盈亏平衡点。"""
+    strike_val, prem_val = fact_number(strike), fact_number(premium)
+    if strike_val is None or strike_val <= 0 or prem_val is None or prem_val < 0:
+        raise ValueError("invalid_option_payoff_parameters")
+    if option_type not in {"call", "put"} or side not in {"long", "short"}:
+        raise ValueError("invalid_option_payoff_parameters")
+    if type(contracts) is not int or contracts < 1 or type(steps) is not int or not (5 <= steps <= 201):
+        raise ValueError("invalid_option_payoff_parameters")
+    low = fact_number(spot_min) if spot_min is not None else max(0.0, strike_val * 0.7)
+    high = fact_number(spot_max) if spot_max is not None else strike_val * 1.3
+    if low is None or high is None or high <= low:
+        raise ValueError("invalid_option_payoff_parameters")
+    sign = 1.0 if side == "long" else -1.0
+    spots = np.linspace(low, high, steps)
+    rows = []
+    for spot in spots:
+        intrinsic = max(float(spot) - strike_val, 0.0) if option_type == "call" else max(strike_val - float(spot), 0.0)
+        pnl_per_share = sign * (intrinsic - prem_val)
+        rows.append({
+            "underlying_price": round(float(spot), 4),
+            "payoff_per_share": round(pnl_per_share, 4),
+            "total_payoff": round(pnl_per_share * contracts * multiplier, 2),
+        })
+    breakeven = strike_val + prem_val if option_type == "call" else max(0.0, strike_val - prem_val)
+    return {
+        "rows": rows,
+        "breakeven": round(breakeven, 4),
+        "units": {"underlying_price": currency, "payoff_per_share": currency, "total_payoff": currency},
+        "method": {"kind": "option_expiration_payoff", "option_type": option_type, "side": side,
+                   "strike": strike_val, "premium": prem_val, "contracts": contracts,
+                   "multiplier": multiplier, "currency": currency},
+        "limitations": ["仅反映到期日内在价值损益，不含提前行权、时间价值、手续费与保证金成本。"],
+    }

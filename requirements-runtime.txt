@@ -91,3 +91,6 @@ pypdf==4.2.0
 
 # Wikipedia (免费，无需 API key)
 wikipedia==1.4.0
+
+# 安全 XML/SVG 解析（render_svg 白名单重建消毒）
+defusedxml==0.7.1

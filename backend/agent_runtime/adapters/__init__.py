@@ -14,8 +14,15 @@ ADAPTERS = {name: partial(adapt_result, name) for name in TOOL_KINDS}
 
 
 def _quote(arguments):
-    from backend.services.market_data_gateway import get_market_data_gateway
-    return get_market_data_gateway().get_quote(arguments["ticker"])
+    from .daily_prices import research_prices
+    return research_prices(arguments["ticker"])
+
+
+def _technical(arguments):
+    from backend.langchain_tools import technical_snapshot_from_history
+    from .daily_prices import research_prices
+    ticker = arguments["ticker"]
+    return technical_snapshot_from_history(ticker, research_prices(ticker, period="6mo"))
 
 
 def _performance(arguments):
@@ -33,8 +40,15 @@ def _search(arguments):
     return web_search(arguments)
 
 
+def _economic_events(arguments):
+    from .economic_calendar import economic_events
+    return economic_events()
+
+
 _DEFAULT_PROVIDERS = {
     "get_stock_price": _quote, "get_quote": _quote,
+    "get_technical_snapshot": _technical,
+    "get_economic_events": _economic_events,
     "get_performance_comparison": _performance,
     "get_company_info": _profile, "get_company_profile": _profile,
     "search": _search, "web_search": _search,

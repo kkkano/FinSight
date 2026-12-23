@@ -135,3 +135,32 @@ def test_control_labels_and_quote_fields_are_public_chinese_labels():
     quote = to_ui(ToolResult(status="ok", kind="quote", data={"data": {"price": 12.5, "currency": "fixture-unit"}}), name="get_quote")
     assert quote["title"] == "获取行情"
     assert {item["label"] for item in quote["key_facts"]} == {"价格", "货币"}
+
+
+@pytest.mark.parametrize("status,extra,expected", [
+    ("error", {"error_code": "tool_provider_error", "partial": True}, "error"),
+    ("empty", {"missing_sources": ["BLS"]}, "empty"),
+    ("ok", {"partial": True}, "partial"),
+    ("ok", {"missing_sources": ["BLS", "", "BLS", None]}, "partial"),
+    ("ok", {}, "fallback"),
+])
+def test_ui_status_priority_keeps_independent_facts(status, extra, expected):
+    data = {"status": status, "provider": "stooq", "attempted_providers": ["yfinance", "stooq"],
+            "quality": "trusted", "degraded": True, "delay_seconds": 0, **extra}
+    display = to_ui(adapt_result("get_stock_price", data))
+    assert display["status"] == status and display["ui_status"] == expected
+    assert display["fallback_used"] is True and display["provider"] == "stooq"
+    assert display["degraded_quality"] is False
+    assert display["missing_sources"] == (["BLS"] if "missing_sources" in extra else [])
+
+
+@pytest.mark.parametrize("fields", [
+    {"degraded": True, "delay_seconds": 0}, {"quality": "degraded", "delay_seconds": 0},
+    {"data": {"price": 100, "delay_seconds": None}},
+    {"attempted_providers": ["tencent", "yfinance", "tencent"], "degraded": True},
+])
+def test_degraded_primary_never_implies_fallback(fields):
+    data = {"source": "tencent", "attempted_providers": ["tencent"], "summary": "查询失败，已切换来源", **fields}
+    display = to_ui(adapt_result("get_stock_price", data))
+    assert display["ui_status"] == "done" and display["degraded_quality"] is True
+    assert display["fallback_used"] is False and display["provider"] == "tencent"

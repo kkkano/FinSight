@@ -44,9 +44,9 @@ export default defineConfig({
       manifest: {
         name: 'FinSight AI',
         short_name: 'FinSight',
-        description: 'AI 驱动的金融研究与投资分析工作台',
-        theme_color: '#3b5bdb',
-        background_color: '#0e1014',
+        description: '原生多智能体自主金融研究与可视化工作台',
+        theme_color: '#000000',
+        background_color: '#000000',
         display: 'standalone',
         start_url: '/',
         scope: '/',

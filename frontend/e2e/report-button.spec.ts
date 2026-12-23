@@ -148,7 +148,7 @@ test('侧边栏只在当前产品路由间切换', async ({ page }) => {
   await page.getByTestId('sidebar-nav-dashboard').click();
   await expect(page).toHaveURL(/\/dashboard\/[A-Z0-9._-]+$/);
 
-  await page.getByTestId('dashboard-back-chat').click();
+  await page.getByTestId('sidebar-nav-chat').click();
   await expect(page).toHaveURL('/chat');
   await page.getByTestId('sidebar-nav-history').click();
   await expect(page).toHaveURL('/history');

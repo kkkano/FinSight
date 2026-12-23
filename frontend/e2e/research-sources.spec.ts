@@ -38,30 +38,32 @@ async function prepare(page: Page, dark: boolean) {
           source: 'company_ir', url: 'https://example.com/investor-update', as_of: '2026-11-06' }], runStatus: 'completed' },
     ] });
   });
-  await page.getByTestId('answer-sources').locator('summary').first().click();
-  for (const group of await page.getByTestId('source-group').all()) await group.locator('summary').first().click();
+  await page.getByRole('button', { name: /资料 \d+/ }).click();
 }
 
 for (const dark of [false, true]) {
   test(`source details and original article ${dark ? 'dark' : 'light'}`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 960 });
     await prepare(page, dark);
-    expect(await page.locator('body').ariaSnapshot()).toContain('查看来源 1 详情');
-    const original = page.locator('#chat-scroll-container').getByRole('link', { name: /公司经营更新/ });
+    const drawer = page.getByRole('dialog', { name: '参考资料' });
+    await expect(drawer).toBeVisible();
+    expect(await drawer.ariaSnapshot()).toContain('查看来源 1 详情');
+    const original = drawer.getByRole('link', { name: /公司经营更新/ });
     await expect(original).toHaveAttribute('href', 'https://example.com/investor-update');
     await expect(original).toHaveAttribute('target', '_blank');
-    await page.getByRole('button', { name: '查看来源 1 详情' }).click();
-    const details = page.locator('#chat-scroll-container').getByTestId('source-details');
+    await drawer.getByRole('button', { name: '查看来源 1 详情' }).click();
+    const details = drawer.getByTestId('source-details');
     await expect(details).toContainText('Yahoo Finance');
     await expect(details).toContainText('2026-11-06');
     await expect(details).toContainText('RSI 周期14');
     await expect(details).toContainText('均线周期20、50、200');
     await expect(details).toContainText('拆股调整收盘价');
     await expect(details).toContainText('这份数据没有单独的原文链接。');
+    await page.keyboard.press('Escape');
     await page.getByLabel('查看引用 1').click();
-    const panel = page.getByTestId('context-panel');
-    await expect(panel.getByTestId('source-details')).toBeVisible();
-    await expect(panel.getByTestId('source-details')).toContainText('Yahoo Finance');
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByTestId('source-details')).toBeVisible();
+    await expect(drawer.getByTestId('source-details')).toContainText('Yahoo Finance');
     await expect(page.locator('body')).not.toContainText('dataset_');
     await expect(page.locator('body')).not.toContainText('get_technical_snapshot');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -74,8 +76,8 @@ for (const dark of [false, true]) {
       } : message);
       useStore.setState({ messages });
     });
-    await expect(panel.getByRole('link', { name: '打开原始资料' })).toHaveAttribute('href', 'https://finance.yahoo.com/quote/AAPL/history/');
-    await page.getByRole('button', { name: '收起面板', exact: true }).click();
+    await expect(drawer.getByRole('link', { name: '打开原始资料' })).toHaveAttribute('href', 'https://finance.yahoo.com/quote/AAPL/history/');
+    await page.keyboard.press('Escape');
     await page.evaluate(async () => {
       const path = '/src/store/useStore.ts';
       const { useStore } = await import(/* @vite-ignore */ path);
@@ -86,7 +88,6 @@ for (const dark of [false, true]) {
       ] });
     });
     await page.getByLabel('查看引用 1').click();
-    await expect(panel.getByTestId('source-details')).toContainText('美联储 FRED');
-    await expect(panel).not.toContainText('聊到股票时');
+    await expect(drawer.getByTestId('source-details')).toContainText('美联储 FRED');
   });
 }

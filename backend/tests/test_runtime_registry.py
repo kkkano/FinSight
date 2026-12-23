@@ -108,7 +108,33 @@ async def test_read_data_pages_and_artifacts_preserve_stored_numbers(runtime):
         assert artifact.data["data"]["rows"][0]["close"] == 1.2345
         assert artifact.data["data"]["rows"][0]["volume"] is None
     assert runtime.data.records == original and len(runtime.data.sources) == 1
-    assert len([event for event in runtime.events if event[0] == "artifact.ready"]) == 2
+    assert [item["kind"] for item in runtime.data.fallback_stageable_artifacts()] == ["table", "chart"]
+    assert runtime.data.published_artifacts() == []
+    assert not any(kind == "artifact.ready" for kind, _, _ in runtime.events)
+
+
+@pytest.mark.asyncio
+async def test_render_svg_is_available_to_specialists_and_stages_only_clean_artifacts(runtime):
+    registry = ToolRegistry(runtime)
+    for strict in (False, True):
+        runtime.ui_context["strict_selection"] = strict
+        for agent_id, role, depth in [("root", "research_lead", 0), ("child", "risk_agent", 1)]:
+            tools = registry.available(agent_id, role, depth)
+            assert tools["render_svg"].max_args_bytes == 80_000
+            for name in ("render_table", "render_chart", "render_svg"):
+                assert tools[name].parameters["properties"]["replaces_artifact_id"]["type"] == "string"
+            assert tools["render_chart"].max_args_bytes == 24_000
+
+    args = {"title": "风险传导", "alt": "利率与估值", "svg": '<svg width="999" viewBox="0 0 320 200"/>'}
+    result = await registry.execute(call("render_svg", args), "child", "risk_agent", 1, turn_index=2, call_index=3)
+    assert result.status == "ok" and result.kind == "visual"
+    artifact, = runtime.data.fallback_stageable_artifacts("child")
+    assert 'width="999"' not in artifact["data"]["svg"]
+    assert runtime.data.artifact_meta[result.data["artifact_id"]] == {
+        "owner_agent_id": "child", "turn_index": 2, "call_index": 3, "lifecycle": "staged", "supersedes": None}
+    assert runtime.data.fallback_stageable_artifacts() == []
+    assert [kind for kind, _, _ in runtime.events] == ["tool.started", "tool.result"]
+    assert "<svg" not in json.dumps(runtime.events)
 
 
 @pytest.mark.asyncio

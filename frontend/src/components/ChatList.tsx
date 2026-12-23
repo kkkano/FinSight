@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Check, Copy, RefreshCcw, Trash2, Download, ExternalLink, Link2, ChartNoAxesCombined, ShieldCheck, BookOpen, CircleAlert } from 'lucide-react';
+import { Check, Copy, RefreshCcw, Trash2, Download, ExternalLink, Link2, ChartNoAxesCombined, ShieldCheck, CircleAlert } from 'lucide-react';
 import clsx from 'clsx';
 import { InlineChart } from './InlineChart';
 import {
@@ -11,23 +11,25 @@ import {
   parseSmartChartBlocks,
   resolveRealPriceChartRequest,
 } from './SmartChart';
-import { ActivityRows, TurnActivity } from './chat/TurnActivity';
+import { ActivityRows, ResearchPlan, TurnActivity } from './chat/TurnActivity';
+import researchMark from '../assets/finsight-research.svg';
 import { ResearchArtifactView } from './chat/ResearchArtifactView';
+import { SvgArtifactView } from './chat/SvgArtifactView';
 import { ActionConfirmationCard } from './chat/ActionConfirmationCard';
-import { answerForReview, researchFailureMessage, researchText } from '../store/researchStream';
+import { answerForReview, isRevisionBlock, matchesResearchText, researchFailureMessage } from '../store/researchStream';
 import { ReasoningBlock } from './chat/ReasoningBlock';
 import { ResearchReviewBlock } from "./chat/ResearchReview";
 import { buildMessageTimeline } from './chat/messageTimeline';
 import styles from './chat/ChatDesign.module.css';
 import { ResearchDrawer } from './chat/ResearchDrawer';
-import { sourceEntries } from './source/EvidenceSources.utils';
+import { publicNotice, publicResearchText, sourceEntries } from './source/EvidenceSources.utils';
 import { bindResearchCitations, citationId } from '../utils/researchCitations';
 import { sourceDisplayName, sourceTitleDisplayName } from '../utils/sourceDisplayName';
 import { EvidenceSources } from './source/EvidenceSources';
+import { SourceIcons } from './source/SourceIcon';
 import { ReportView } from './report';
 import { useStore } from '../store/useStore';
 import type { ChartType, ThinkingStep, ReportIR, EvidenceItem, Message } from '../types/index';
-import type { ResearchBlock } from '../types/runtime';
 import { useToast } from './ui/Toast';
 import {
   MESSAGE_ACTION_LABELS,
@@ -47,15 +49,27 @@ import { ReportArchiveLink } from './common/ReportArchiveLink';
 
 const MessageEvidenceContext = React.createContext<{ sources: EvidenceItem[]; entries: ReturnType<typeof sourceEntries>; openSource?: (id: string) => void }>({ sources: [], entries: [] });
 
+type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[] };
+
+// 先绑定旧版引用，再清理可见文字。链接目标和示例代码使用原始内容。
+function publicMarkdownText() {
+  function visit(node: MarkdownNode) {
+    if (node.type === 'text' && node.value) node.value = publicResearchText(node.value);
+    if (node.type === 'inlineCode' && node.value && /^(?:h_|dataset_)[a-zA-Z0-9_-]+$/.test(node.value)) node.value = '研究数据';
+    node.children?.forEach(visit);
+  }
+  return visit;
+}
+
 const DataOriginTag: React.FC<{ data_origin?: string; fallback_used?: boolean; as_of?: string | null; tried_sources?: string[] }> = ({
   data_origin, fallback_used, as_of, tried_sources,
 }) => {
-  if (!data_origin && !fallback_used) return null;
-  const sourceLabel = sourceDisplayName(data_origin || 'LLM');
+  if (data_origin === 'LLM' || (!data_origin && !fallback_used)) return null;
+  const sourceLabel = sourceDisplayName(data_origin);
   return (
     <div className="mt-2 text-[11px] text-fin-muted flex items-center gap-2">
-      <span className={`px-2 py-0.5 rounded-full border ${fallback_used ? 'border-amber-400/70 bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-200' : 'border-fin-border/60 bg-fin-bg/60'}`}>
-        {zh.chat.source}: {sourceLabel} {fallback_used ? `(${zh.chat.fallback})` : ''}
+      <span className={`px-2 py-0.5 rounded-full border border-t-border ${fallback_used ? 'text-t-accent' : ''}`}>
+        {zh.chat.source}: {sourceLabel} {fallback_used ? `(${zh.chat.toolStatus.fallback})` : ''}
       </span>
       {as_of && <span className="px-2 py-0.5 rounded-full border border-fin-border/60 bg-fin-bg/60">{zh.chat.asOf}: {as_of}</span>}
       {tried_sources && tried_sources.length > 0 && (
@@ -78,8 +92,7 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
   const blocks = (msg.blocks ?? []).filter((block) => block.kind !== 'reasoning' || block.reasoning_kind !== 'provider_raw' || showProviderReasoning);
   const reviews = blocks.filter((block) => block.kind === 'review');
   const supersededReviews = new Set(reviews.map((block) => block.review.supersedes_review_id).filter(Boolean));
-  const revisions = blocks.filter((block): block is Extract<ResearchBlock, { kind: 'text' }> => block.kind === 'text' && Boolean(block.revision_of?.length));
-  const supersededText = new Set(revisions.flatMap((block) => block.revision_of ?? []));
+  const revisions = blocks.filter(isRevisionBlock);
   const revisionRequest = msg.reviewRevision ?? msg.requestSnapshot?.reviewRevision;
   // 仅正式深度研报、显式修订及运行中的核查展示折叠核查条；普通对话（含历史记录）保持清爽正文。
   const showReviewBlocks = Boolean(
@@ -90,8 +103,9 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
     || revisions.length > 0
     || reviews.some((block) => block.review.status === 'running'),
   );
-  const textMatches = researchText(blocks) === msg.content;
-  const [drawer, setDrawer] = useState<'process' | 'sources' | 'review' | null>(null);
+  const textMatches = matchesResearchText(blocks, msg.content);
+  const [drawer, setDrawer] = useState<'sources' | 'review' | null>(null);
+  const [processOpen, setProcessOpen] = useState<'running' | 'finished' | null>(null);
   const [sourceId, setSourceId] = useState<string>();
   const [original, setOriginal] = useState(false);
   const sources = msg.evidence_pool ?? [];
@@ -110,33 +124,38 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
     && review?.status !== 'unavailable' && !msg.error;
   const reviewLabel = activeReview?.status === 'running' ? '核查中' : activeReview?.status === 'unavailable' ? '继续核查'
     : passed ? '已核查' : reviewCount ? `${reviewCount} 项待核对` : '查看核查';
-  const expanded = drawer === 'process';
-  const timeline = buildMessageTimeline(blocks.filter((block) => block.kind !== 'review'), msg.thinking ?? [], Boolean(msg.isLoading));
+  const phase = msg.isLoading && (!msg.runStatus || msg.runStatus === 'running') ? 'running' : 'finished';
+  const expanded = processOpen === phase;
+  const plan = blocks.find((block) => block.kind === 'plan')?.steps;
+  const timeline = buildMessageTimeline(blocks.filter((block) => block.kind !== 'review'), msg.thinking ?? [], Boolean(msg.isLoading), original);
   const hasProgress = blocks.some((block) => (block.kind === 'reasoning' && block.content.trim())
     || (block.kind === 'text' && block.content_phase === 'progress' && block.content.trim()));
-  const lastSeq = timeline.at(-1)?.seq;
+  const latest = timeline.at(-1);
+  const latestBlock = latest?.kind === 'block' ? latest.block : undefined;
+  const progressPreview = (latestBlock?.kind === 'text' && latestBlock.content_phase === 'progress')
+    || (latestBlock?.kind === 'reasoning' && latestBlock.reasoning_kind === 'summary')
+    ? latestBlock.content.trim() : '';
   const isProcessItem = (item: typeof timeline[number]) => item.kind === 'activity'
     || item.block.kind === 'reasoning' || (item.block.kind === 'text' && item.block.content_phase === 'progress');
   const renderItem = (item: typeof timeline[number]) => {
     if (item.kind === 'activity') return expanded ? <ActivityRows key={`activity:${item.rows[0].id}`} rows={item.rows} /> : null;
     const block = item.block;
     if (block.kind === 'text') {
-      if (block.content_phase === 'progress') return expanded && block.content.trim()
+      if (block.content_phase === 'progress') return expanded && publicNotice(block.content)
         ? <div key={block.id} data-block-id={block.id} data-testid="research-progress" className={styles.progressText} aria-label="过程说明">
-          <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => <SourceLink href={href || ''} label={children} /> }}>
-            {bindResearchCitations(block.content, msg.evidence_pool ?? [])}
+          <ReactMarkdown remarkPlugins={[remarkGfm, publicMarkdownText]} components={{ a: ({ href, children }) => <SourceLink href={href || ''} label={children} /> }}>
+            {bindResearchCitations(block.content, sources)}
           </ReactMarkdown>
         </div> : null;
-      if (supersededText.has(block.id)) return null;
-      if (original && block.revision_of?.length) {
-        return <MessageBody key={block.id} content={answerForReview(blocks, block.review_id ?? '', msg.content)} />;
-      }
       return textMatches && !showReportCard ? <div key={block.id} data-block-id={block.id}><MessageBody content={block.content} /></div> : null;
     }
-    if (block.kind === 'artifact') return <ResearchArtifactView key={block.id} artifact={block.artifact} sources={msg.evidence_pool} />;
+    if (block.kind === 'artifact') {
+      const ArtifactView = block.artifact.kind === 'svg' ? SvgArtifactView : ResearchArtifactView;
+      return <ArtifactView key={block.id} artifact={block.artifact} sources={msg.evidence_pool} />;
+    }
     if (block.kind === 'action') return <ActionConfirmationCard key={block.id} action={block.action} runId={msg.runId} />;
-    if (block.kind === 'review') return null;
-    return <ReasoningBlock key={block.id} block={block} live={Boolean(msg.isLoading && item.seq === lastSeq)} />;
+    if (block.kind === 'review' || block.kind === 'plan') return null;
+    return <ReasoningBlock key={block.id} block={{ ...block, content: publicNotice(block.content) }} live={Boolean(msg.isLoading && item === latest)} />;
   };
   // 原生报告已包含正文、产物和核查块，历史报告仍用完整报告视图。
   const showReportCard = Boolean(msg.report && (!textMatches || !blocks.some((block) => block.kind === 'text')));
@@ -144,16 +163,22 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
     {revisionRequest && <a className={styles.articleLink}
       href={`#message-${revisionRequest.source_message_id}`}>{zh.chat.review.originalAnswer}</a>}
     <div className={styles.researchBar}>
-      <TurnActivity thinking={msg.thinking} isLoading={msg.isLoading} startedAt={msg.timestamp} error={msg.error} runStatus={msg.runStatus}
-        summaryOnly expanded={expanded} onExpandedChange={(value) => setDrawer(value ? 'process' : null)} hasProgress={hasProgress} />
+      <TurnActivity thinking={msg.thinking} isLoading={msg.isLoading} startedAt={msg.timestamp} responseTime={msg.responseTime} error={msg.error} runStatus={msg.runStatus}
+        summaryOnly expanded={expanded} onExpandedChange={(value) => setProcessOpen(value ? phase : null)}
+        plan={plan} hasProgress={hasProgress} progressPreview={progressPreview} hasAnswer={Boolean(msg.content)} />
       <div className={styles.researchTools}>
-        {sourceCount > 0 && <button type="button" onClick={() => openSource()}><BookOpen size={14} />资料 {sourceCount}</button>}
+        {sourceCount > 0 && <button type="button" onClick={() => openSource()}><SourceIcons sources={sources} />资料 {sourceCount}</button>}
         {activeReview && <button type="button" onClick={() => setDrawer('review')} data-review-id={activeReview.review_id}
           className={passed ? 'text-t-success' : styles.pendingReview}>
           {passed ? <ShieldCheck size={14} /> : <CircleAlert size={14} />}{reviewLabel}
         </button>}
       </div>
     </div>
+    {expanded && <div className={styles.process}>
+      {plan && <ResearchPlan steps={plan} live={Boolean(msg.isLoading && (!msg.runStatus || msg.runStatus === 'running'))} />}
+      {timeline.filter(isProcessItem).map(renderItem)}
+      {!plan && !timeline.some(isProcessItem) && <p role="status">{msg.isLoading ? zh.chat.processingQuestion : zh.chat.noProcessRecords}</p>}
+    </div>}
     {revisions.length > 0 && <div className={styles.sourceFilters} role="group" aria-label="回答版本">
       <button type="button" onClick={() => setOriginal(false)} aria-pressed={!original}>修订版</button>
       <button type="button" onClick={() => setOriginal(true)} aria-pressed={original}>修订前的回答</button>
@@ -167,12 +192,8 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
     {canSupplement && <button type="button" className={styles.supplement} onClick={onSupplement} disabled={isChatLoading}>
       <RefreshCcw size={13} />补取缺失资料
     </button>}
-    {drawer && <ResearchDrawer title={drawer === 'process' ? '研究过程' : drawer === 'sources' ? '参考资料' : '核查详情'}
+    {drawer && <ResearchDrawer title={drawer === 'sources' ? '参考资料' : '核查详情'}
       onClose={() => setDrawer(null)}>
-      {drawer === 'process' && <div className={styles.process}>
-        {timeline.filter(isProcessItem).map(renderItem)}
-        {!timeline.some(isProcessItem) && <p role="status">{msg.isLoading ? zh.chat.processingQuestion : zh.chat.noProcessRecords}</p>}
-      </div>}
       {drawer === 'sources' && <EvidenceSources sources={sources} expanded focusId={sourceId} />}
       {drawer === 'review' && reviews.map((block) => {
         const superseded = supersededReviews.has(block.review.review_id);
@@ -196,14 +217,19 @@ const AssistantContent: React.FC<{
   onRevise: (reviewId: string) => void;
   onSupplement: () => void;
   actionsInline?: boolean;
-}> = ({ msg, onRetry, onDelete, onRevise, onSupplement, actionsInline }) => (
-  <>
+}> = ({ msg, onRetry, onDelete, onRevise, onSupplement, actionsInline }) => {
+  const errorStep = [...(msg.thinking ?? [])].reverse().find((step) => step.result?.error_code || step.result?.failure_detail);
+  const stepErrorCode = typeof errorStep?.result?.error_code === 'string' ? errorStep.result.error_code : undefined;
+  const failureTitle = msg.error ? researchFailureMessage({ error_code: stepErrorCode || msg.error }) : '';
+  const rawFailureDetail = typeof errorStep?.result?.failure_detail === 'string' && errorStep.result.failure_detail.trim()
+    ? errorStep.result.failure_detail
+    : msg.error || '';
+  const failureDetail = msg.error ? publicNotice(rawFailureDetail, stepErrorCode) : '';
+  return <>
     <MessageBlocks msg={msg} onRetry={onRetry} onRevise={onRevise} onSupplement={onSupplement} />
     {msg.error && <div className="mt-3 border-l-2 border-fin-danger/50 pl-3 text-sm text-fin-danger">
-      <p role="alert">{researchFailureMessage({ error_code: [...(msg.thinking ?? [])].reverse().find((step) => step.result?.error_code)?.result?.error_code || msg.error })}</p>
-      <details className="mt-1 text-xs text-t-text3"><summary>诊断详情</summary><pre className="whitespace-pre-wrap break-words">{[msg.error,
-        ...[...(msg.thinking ?? [])].reverse().filter((step) => step.stage === 'error').slice(0,1).flatMap((step) =>
-          [step.result?.error_code,step.result?.reason,step.result?.failure_detail].filter((value) => typeof value === 'string'))].join('\n')}</pre></details>
+      <p role="alert">{failureTitle}</p>
+      {failureDetail && failureDetail !== failureTitle && <p className="mt-1 text-xs text-t-text3">{failureDetail}</p>}
     </div>}
     <DataOriginTag
       data_origin={msg.data_origin}
@@ -220,8 +246,8 @@ const AssistantContent: React.FC<{
       onDelete={onDelete}
       inline={actionsInline}
     />}
-  </>
-);
+  </>;
+};
 
 const areMessagePropsEqual = (prev: { msg: MessagePayload }, next: { msg: MessagePayload }): boolean => prev.msg === next.msg;
 
@@ -248,7 +274,7 @@ const FlatMessageImpl: React.FC<{
   if (msg.id === 'welcome') {
     return (
       <section id={`message-${msg.id}`} className={`chat-message ${styles.welcomeCanvas}`} aria-label="研究助手欢迎页">
-        <img src="/logo.svg?v=8672cb27dc15" alt="" aria-hidden="true" className="h-11 w-11 rounded-2xl shadow-sm" />
+        <img src={researchMark} alt="" aria-hidden="true" className="h-11 w-11" />
         <h2 className="text-[20px] font-semibold tracking-tight text-t-text">今天想研究什么？</h2>
       </section>
     );
@@ -278,25 +304,58 @@ export const ChatList: React.FC = () => {
   const removeMessage = useStore((state) => state.removeMessage);
   const chatStream = useChatStream(sessionId);
   const containerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const lastTop = useRef(0);
+  const touchY = useRef(0);
+  const running = messages.some((message) => message.isLoading);
   const [showJump, setShowJump] = useState(false);
+  const pauseFollow = useCallback(() => {
+    pinned.current = false;
+    setShowJump(true);
+  }, []);
+  const followLatest = useCallback(() => {
+    const element = containerRef.current;
+    if (!pinned.current || !element) return;
+    element.scrollTop = element.scrollHeight;
+    lastTop.current = element.scrollTop;
+  }, []);
   const handleScroll = useCallback(() => {
     const element = containerRef.current;
     if (!element) return;
-    pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
-    setShowJump(!pinned.current);
-  }, []);
-  useEffect(() => {
-    if (pinned.current && containerRef.current) containerRef.current.scrollTo({ top: containerRef.current.scrollHeight });
-  }, [messages]);
+    const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
+    if (!atBottom && element.scrollTop < lastTop.current) pauseFollow();
+    if (atBottom && (element.scrollTop > lastTop.current || element.scrollHeight <= element.clientHeight)) {
+      pinned.current = true;
+      setShowJump(false);
+    }
+    lastTop.current = element.scrollTop;
+  }, [pauseFollow]);
   useEffect(() => { pinned.current = true; setShowJump(false); }, [sessionId]);
-  return <div id="chat-scroll-container" ref={containerRef} onScroll={handleScroll} className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-8 sm:px-6">
-    {visibleMessages.map((msg) => <FlatMessage key={msg.id} msg={msg}
+  useEffect(followLatest, [followLatest, messages, sessionId]);
+  useEffect(() => {
+    if (!running || !contentRef.current || !containerRef.current) return;
+    // 展开过程、工具详情或软键盘改变布局时，消息数组可能没有更新。
+    const observer = new ResizeObserver(followLatest);
+    observer.observe(contentRef.current);
+    observer.observe(containerRef.current);
+    return () => observer.disconnect();
+  }, [followLatest, running]);
+  return <div id="chat-scroll-container" ref={containerRef} onScroll={handleScroll}
+    onWheel={(event) => { if (event.deltaY < 0 && event.currentTarget.scrollTop > 0) pauseFollow(); }}
+    onTouchStart={(event) => { touchY.current = event.touches[0].clientY; }}
+    onTouchMove={(event) => {
+      const y = event.touches[0].clientY;
+      if (y > touchY.current && event.currentTarget.scrollTop > 0) pauseFollow();
+      touchY.current = y;
+    }}
+    className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-8 sm:px-6">
+    <div ref={contentRef} className="flow-root">{visibleMessages.map((msg) => <FlatMessage key={msg.id} msg={msg}
       onRetry={() => void chatStream.retry(msg.id)} onDelete={() => removeMessage(msg.id)}
       onSupplement={() => void chatStream.supplement(msg.id)}
-      onRevise={(reviewId) => void chatStream.revise(msg.id, reviewId)} />)}
+      onRevise={(reviewId) => void chatStream.revise(msg.id, reviewId)} />)}</div>
     {showJump && <div className={styles.jumpWrap}><button type="button" className={styles.jumpButton}
-      onClick={() => { pinned.current = true; setShowJump(false); containerRef.current?.scrollTo({ top: containerRef.current.scrollHeight, behavior: 'smooth' }); }}
+      onClick={() => { pinned.current = true; setShowJump(false); followLatest(); }}
       aria-label={zh.chat.backToLatest}>↓ {zh.chat.backToLatest}</button></div>}
   </div>;
 };
@@ -312,7 +371,7 @@ const MessageMarkdown: React.FC<{ content: string; tickerCandidates?: string[] }
   const tickers = useMemo(() => tickerCandidates ?? extractTickers(content), [content, tickerCandidates]);
   const tickerLinkPlugin = useMemo(() => createTickerLinkPlugin(tickers), [tickers]);
   const renderedContent = bindResearchCitations(content, evidence.sources);
-  return <ReactMarkdown remarkPlugins={[remarkGfm, tickerLinkPlugin]} components={{
+  return <ReactMarkdown remarkPlugins={[remarkGfm, publicMarkdownText, tickerLinkPlugin]} components={{
     a: ({ href, children }) => {
       const ticker = tickerFromDashboardHref(href);
       return ticker ? <TickerLink ticker={ticker}>{children}</TickerLink> : <SourceLink href={href || ''} label={children} />;
@@ -445,7 +504,7 @@ const SourceLink: React.FC<{ href: string; label: React.ReactNode }> = ({ href, 
   const id = sourceIndex >= 0 ? citationId(evidence.sources[sourceIndex], sourceIndex) : '';
   const displayIndex = evidence.entries.find((entry) => entry.ids.includes(id))?.index ?? sourceIndex;
   if (sourceIndex >= 0 && isCitation) return <a href={href} className={styles.citation}
-    title={sourceTitleDisplayName(evidence.sources[sourceIndex].title, evidence.sources[sourceIndex].source || displayText)} aria-label={`查看引用 ${displayIndex + 1}`}
+    title={publicResearchText(sourceTitleDisplayName(evidence.sources[sourceIndex].title, evidence.sources[sourceIndex].source || displayText))} aria-label={`查看引用 ${displayIndex + 1}`}
     onClick={(event) => {
       event.preventDefault();
       evidence.openSource?.(id);

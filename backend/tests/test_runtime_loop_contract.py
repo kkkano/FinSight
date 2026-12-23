@@ -400,6 +400,35 @@ def test_loop_stays_small_and_does_not_import_retired_answer_patches():
 
 
 @pytest.mark.asyncio
+async def test_last_turn_advertises_all_staged_artifact_markers(make_runtime):
+    chart = {"artifact_id": "chart_123456789abcdef0", "kind": "chart", "title": "走势"}
+    svg = {"artifact_id": "svg_123456789abcdef0", "kind": "svg", "title": "机制"}
+    runtime, model, _events = make_runtime([text_turn("完成")])
+    runtime.data.add_artifact(chart, owner_agent_id="root", turn_index=1, call_index=0)
+    runtime.data.add_artifact(svg, owner_agent_id="root", turn_index=1, call_index=1)
+
+    await runtime.run_agent(max_turns=1)
+
+    final_message = model.inputs[0]["messages"][-1]["content"]
+    assert "[[artifact:chart_123456789abcdef0]]" in final_message
+    assert "[[artifact:svg_123456789abcdef0]]" in final_message
+    assert final_message.index("chart_123456789abcdef0") < final_message.index("svg_123456789abcdef0")
+
+
+@pytest.mark.asyncio
+async def test_explicit_marker_excludes_earlier_and_later_unreferenced_drafts(make_runtime):
+    selected = {"artifact_id": "svg_123456789abcdef0", "kind": "svg"}
+    runtime, model, events = make_runtime([text_turn("开头。[[artifact:svg_123456789abcdef0]]结尾。")])
+    runtime.data.add_artifact({"artifact_id": "chart_123456789abcdef0"}, turn_index=2)
+    runtime.data.add_artifact(selected, turn_index=1)
+    runtime.data.add_artifact({"artifact_id": "table_123456789abcdef0"}, turn_index=0)
+    await runtime.run_agent()
+    assert model.inputs[0]["tools"] and "[[artifact:svg_123456789abcdef0]]" in model.inputs[0]["messages"][-1]["content"]
+    assert runtime.data.snapshot()["artifacts"] == [selected]
+    assert [payload["artifact"] for kind, payload, _ in events if kind == "artifact.ready"] == [selected]
+
+
+@pytest.mark.asyncio
 async def test_resumed_transcript_receives_queued_instruction_once(make_runtime):
     runtime, model, _events = make_runtime([text_turn("补充答复")])
     transcript = [{"role": "system", "content": "原始系统"}, {"role": "assistant", "content": "已交付正文"}]
@@ -435,3 +464,101 @@ async def test_terminal_turn_only_executes_the_advertised_submission(make_runtim
     assert [tool["function"]["name"] for tool in model.inputs[0]["tools"]] == ["submit_review"]
     assert invoked == ["done"]
     assert outcome["stopped"] == "completed"
+
+
+@pytest.mark.asyncio
+async def test_artifact_progress_rolls_back_and_length_continues_the_same_marker(make_runtime):
+    chart = {"artifact_id": "chart_123456789abcdef0", "kind": "chart", "title": "收盘价"}
+    marker = f"[[artifact:{chart['artifact_id']}]]"
+    progress = [text_turn("先看图" + marker)[0], *tool_turn(("plan", "update_plan", {"steps": []}))]
+    runtime, model, events = make_runtime([progress, text_turn("前段" + marker[:12], finish="length"),
+        text_turn(marker[12:] + "后段[[artifact:chart_1111111111111111]]")])
+    runtime.data.add_artifact(chart)
+    runtime.data.add_artifact({"artifact_id": "table_2222222222222222", "title": "未引用表"})
+    result = await runtime.run_agent()
+    assert result["summary"] == runtime.root_content == "前段\n\n后段"
+    assert runtime.unknown_artifact_refs == ["chart_1111111111111111"]
+    assert runtime.data.published_artifacts() == [chart]
+    assert model.inputs[2]["messages"][-2]["content"] == "前段" + marker[:12]
+    placements = [payload["block_id"] for kind, payload, _ in events if kind == "artifact.ready"]
+    finishes = [payload for kind, payload, _ in events if kind == "content.block_finished"]
+    assert len(set(placements)) == 2
+    assert [item["content_phase"] for item in finishes if item["block_id"] in placements] == ["progress", "answer"]
+    assert [item["content_phase"] for item in finishes] == ["progress", "progress", "answer", "answer", "answer"]
+
+
+@pytest.mark.asyncio
+async def test_no_marker_fallback_is_root_only_in_call_order_after_text(make_runtime, monkeypatch):
+    runtime, model, events = make_runtime([])
+    handle = runtime.data.record("run_analysis_code", {}, [{"date": "一月", "a": 1, "b": 2}])
+    runtime.data.add_artifact({"artifact_id": "table_2222222222222222"}, owner_agent_id="child")
+    chart = {"handle": handle, "chart_type": "line", "x": "date"}
+    model.turns = [tool_turn(*[(key, "render_chart", {**chart, "title": key, "series": [{"field": key}]})
+                               for key in ("a", "b")]), text_turn("对比结果")]
+    rendered = asyncio.Event()
+    render = runtime.registry._artifact
+
+    async def render_b_first(args, agent_id):
+        if args["title"] == "a":
+            await asyncio.wait_for(rendered.wait(), timeout=2)
+        result = await render(args, agent_id)
+        rendered.set()
+        return result
+
+    monkeypatch.setattr(runtime.registry, "_artifact", render_b_first)
+    await runtime.run_agent()
+    assert [item["title"] for item in runtime.data.artifacts[1:]] == ["b", "a"]
+    assert [item["title"] for item in runtime.data.published_artifacts()] == ["a", "b"]
+    assert [kind for kind, _, _ in events if kind in {"content.delta", "artifact.ready"}] == [
+        "content.delta", "artifact.ready", "artifact.ready"]
+    for kind, payload, _ in events:
+        if kind == "tool.result":
+            assert "data" not in payload["output_preview"] and payload["display"]["rows"] == []
+            assert payload["output_preview"]["artifact_id"] in str(model.inputs[1]["messages"])
+
+
+@pytest.mark.asyncio
+async def test_spawn_agents_returns_child_ids_for_root_placement_only(make_runtime):
+    runtime, model, events = make_runtime([])
+    handle = runtime.data.record("run_analysis_code", {}, [{"close": 42}])
+    model.turns = [tool_turn(("render", "render_table", {"handle": handle, "columns": ["close"], "title": "收盘价"})),
+                   text_turn("已生成表格")]
+    result = await runtime.registry._spawn_agents({"tasks": [
+        {"role": "technical_agent", "task": "制表", "handles": [handle]}]})
+    child = result.data["agents"][0]
+    artifact_id = runtime.data.artifacts[0]["artifact_id"]
+    assert result.data["artifact_ids"] == child["artifact_ids"] == [artifact_id]
+    assert artifact_id in runtime.registry.model_text(result, 1000)
+    assert runtime.data.artifact_meta[artifact_id]["owner_agent_id"] == child["agent_id"]
+    assert not any(kind == "artifact.ready" for kind, _, _ in events)
+    model.turns.append(text_turn(f"收盘价如下。[[artifact:{artifact_id}]]"))
+    await runtime.run_agent()
+    assert [owner for kind, _, owner in events if kind == "artifact.ready"] == ["root"]
+    assert runtime.data.published_artifacts() == runtime.data.artifacts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["timeout", "budget", "cancelled", "max_turns"])
+async def test_interrupted_partial_marker_is_flushed_and_finished(make_runtime, reason):
+    async def interrupt(_turn, index):
+        if index == 0 and reason != "max_turns":
+            raise {"timeout": TimeoutError(), "budget": CapacityExceeded("run_token_budget_exhausted"),
+                   "cancelled": asyncio.CancelledError()}[reason]
+
+    chart = {"artifact_id": "chart_123456789abcdef0", "kind": "chart", "title": "量价"}
+    prefix = f"正文[[artifact:{chart['artifact_id']}]]后段[[artif"
+    runtime, _, events = make_runtime([text_turn(prefix, finish="length")], after_chunk=interrupt)
+    runtime.data.add_artifact(chart)
+    if reason == "max_turns":
+        result = await runtime.run_agent(max_turns=1)
+        assert result["summary"] == runtime.root_content
+    else:
+        with pytest.raises((TimeoutError, CapacityExceeded, asyncio.CancelledError)):
+            await runtime.run_agent()
+    assert runtime.root_content == "正文\n\n后段[[artif"
+    assert runtime.data.published_artifacts() == [chart]
+    assert "".join(payload["delta"] for kind, payload, _ in events if kind == "content.delta") == "正文后段[[artif"
+    incomplete = {payload["block_id"] for kind, payload, _ in events
+                  if kind == "content.block_finished" and payload["completion_status"] == "incomplete"}
+    assert len(incomplete) == 3
+    assert events[-1][0] == "content.block_finished" and events[-1][1]["completion_status"] == "incomplete"

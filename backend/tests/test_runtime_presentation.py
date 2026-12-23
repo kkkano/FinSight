@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 import json
 import pytest
 
-from backend.agent_runtime.presentation import message_blocks
+from backend.agent_runtime.presentation import message_activities, message_blocks
 from backend.agent_runtime.diagnostics import display_tool
 from backend.agent_runtime.registry import financial_tools
 from backend.agent_runtime.adapters import ADAPTERS, TOOL_KINDS, adapt_result
@@ -45,6 +45,19 @@ def test_history_and_quote_rows_display_actual_values():
     row = to_ui(envelope, "get_stock_price", {"ticker": "INTC"})
     assert "56.28 USD" in row["result"] and row["as_of"] == "2026-11-06"
     assert {"label": "涨跌幅", "value": 7.71} in row["key_facts"] and envelope.data == raw
+
+
+def test_saved_tool_activity_preserves_recovery_even_with_large_previews():
+    display = display_tool("get_option_chain_metrics", {"ticker": "QQQ"}, {"error": "fetch_failed:YFRateLimitError"})
+    detail = {"tool_call_id": "chain", "name": "get_option_chain_metrics", "status": "error", "display": display,
+              "sources": [{"title": "甲" * 600, "snippet": "乙" * 600} for _ in range(5)],
+              "output_preview": ["丙" * 600] * 5, "duration_ms": 1320, "runtime_type": "tool.failed"}
+    restored = message_activities([{"result": detail}])[0]["result"]
+    assert restored["runtime_type"] == "tool.failed" and restored["duration_ms"] == 1320
+    assert restored["display"]["ui_status"] == "error"
+    assert restored["display"]["error"]["suggestion"] == display["error"]["suggestion"]
+    assert restored["display"]["recovery_links"] == display["recovery_links"]
+    assert len(json.dumps(restored, ensure_ascii=False)) <= 8000
 
 
 def test_text_projection_preserves_model_words_citations_urls_and_code():

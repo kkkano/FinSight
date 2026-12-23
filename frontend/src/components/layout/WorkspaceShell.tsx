@@ -1,7 +1,7 @@
 ﻿import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { MouseEvent } from 'react';
-import { AlertTriangle, WifiOff } from 'lucide-react';
+import { AlertTriangle, Menu, WifiOff } from 'lucide-react';
 import Sidebar from '../Sidebar';
 import { SettingsModal } from '../SettingsModal';
 import { useStore } from '../../store/useStore';
@@ -174,7 +174,23 @@ export function WorkspaceShell({
         onMobileClose={() => setIsSidebarOpen(false)}
       />
 
-      <div id="main-content" className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden max-lg:ml-14">
+      <div id="main-content" className="flex-1 min-w-0 flex flex-col min-h-0 overflow-hidden">
+        {view !== 'chat' && (
+          <header className="hidden h-14 shrink-0 items-center gap-2 border-b border-t-border bg-t-bg px-3 max-lg:flex">
+            <button
+              type="button"
+              data-testid="mobile-sidebar-toggle"
+              onClick={() => setIsSidebarOpen(true)}
+              aria-label="打开导航菜单"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-t-text2 hover:bg-t-hover hover:text-t-text"
+            >
+              <Menu size={20} />
+            </button>
+            <span className="truncate text-[14.5px] font-semibold tracking-tight text-t-text">
+              {view === 'dashboard' ? (dashboardSymbol || activeSymbol || '个股看板') : view === 'history' ? '研究历史' : '今日市场'}
+            </span>
+          </header>
+        )}
         <ApplicationUpdateBanner />
         {view === 'today' && <div className="mx-3 mt-3 shrink-0"><AiDisclaimer variant="banner" /></div>}
         {workspaceHealth && workspaceHealth.state !== 'ok' ? (
@@ -212,6 +228,7 @@ export function WorkspaceShell({
               theme={theme}
               onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
               onDashboardRequest={openDashboard}
+              onOpenSidebar={() => setIsSidebarOpen(true)}
               contextPanel={contextPanelProps}
               initialReportId={initialReportId}
               initialDraft={initialChatDraft}

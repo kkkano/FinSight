@@ -1,14 +1,19 @@
 """正式报告核查、显式修订、一次追加与普通对话跳过核查的真实服务合同。"""
+import asyncio
 from copy import deepcopy
 import hashlib
+import json
 
 import pytest
 
 from backend.agent_runtime.envelope import ToolResult
+from backend.agent_runtime.data import RunData
+from backend.agent_runtime.events import EventSink
+from backend.agent_runtime.finalize import completed_event
 from backend.agent_runtime.registry import ToolSpec, schema
 from backend.agent_runtime.presentation import message_blocks
 from backend.tests.test_runtime_event_contract import make_pipeline
-from backend.tests.test_runtime_loop_contract import runtime_environment, text_turn, tool_turn
+from backend.tests.test_runtime_loop_contract import make_runtime, runtime_environment, text_turn, tool_turn
 
 
 PASS = {"verdict": "pass", "findings": [], "coverage": [{"requirement": "说明价格", "met": True}]}
@@ -213,3 +218,123 @@ async def test_retry_unavailable_review_checks_saved_answer_without_regeneration
     assert final["response"] == "旧答案"
     assert final["reviews"][0]["answer_sha256"] == hashlib.sha256("旧答案".encode()).hexdigest()
     assert run.saved[-1]["blocks"] == message_blocks(final["blocks"])
+
+
+def _answer_order(blocks):
+    return [block["content"].strip() if block["kind"] == "text" else block["artifact"]["title"]
+            for block in blocks if block["kind"] in {"text", "artifact"} and block.get("content_phase") != "progress"]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_charts_checkpoint_reload_and_atomic_report_revision(make_runtime):
+    runtime, model, _ = make_runtime([])
+    runtime.report_title = "合成量价报告"
+    checkpoints, queue = [], asyncio.Queue()
+    sink = EventSink(queue, run_id=runtime.context.run_id, session_id=runtime.session_id, checkpoint=checkpoints.append)
+    sink.runtime = runtime
+    ids, b_finished = {}, asyncio.Event()
+    review = {**PASS, "verdict": "revise", "findings": [FINDING]}
+
+    async def emit(kind, payload, agent_id):
+        sink.last_checkpoint = 0
+        await sink.emit(kind, payload, agent_id)
+        if kind == "tool.started" and payload["tool_call_id"] == "A":
+            await asyncio.wait_for(b_finished.wait(), timeout=2)
+        if kind == "tool.result" and payload["name"] in {"render_chart", "render_table"}:
+            name = payload["tool_call_id"]
+            ids[name] = payload["output_preview"]["artifact_id"]
+            if name == "B":
+                b_finished.set()
+            if {"A", "B", "表"} <= ids.keys():
+                a, b, table = (f"[[artifact:{ids[key]}]]" for key in ("A", "B", "表"))
+                model.turns.extend([text_turn(f"{ANSWER}\n\n{a}\n\n第二段{b}第三段{table}第四段"),
+                    tool_turn(("review", "submit_review", review)),
+                    text_turn(f"修订一[1]{b}修订二{a[:10]}", finish="length"),
+                    text_turn(f"{a[10:]}修订三{table}修订四"), tool_turn(("check", "submit_review", PASS))])
+
+    runtime._emit = emit
+    rows = [{"date": "一月", "close": 42, "volume": 100}]
+    current = runtime.data.record("fixture", {}, {"source": "已引用", "rows": rows})
+    old = runtime.data.record("fixture", {}, {"source": "草稿来源", "rows": rows})
+    chart = {"handle": current, "chart_type": "line", "x": "date", "series": [{"field": "close"}]}
+    for title, field in (("废弃图", "close"), ("未引用图", "volume")):
+        call = tool_turn((title, "render_chart", {**chart, "title": title, "handle": old, "series": [{"field": field}]}))
+        await runtime.registry.execute(call[0]["choices"][0]["delta"]["tool_calls"][0], "root", "research_lead")
+    staged = RunData(runtime.context.owner, runtime.session_id, "while-staging", "检查续研快照")
+    assert staged.restore(runtime.context.run_id) and staged.prior_artifacts == []
+    model.turns.append(tool_turn(("A", "render_chart", {**chart, "title": "A", "replaces_artifact_id": ids["废弃图"]}),
+        ("B", "render_chart", {**chart, "title": "B", "series": [{"field": "volume"}]}),
+        ("表", "render_table", {"handle": current, "columns": ["close", "volume"], "title": "表"})))
+    result = await runtime.run_agent()
+    assert list(ids).index("B") < list(ids).index("A")
+    assert runtime.data.artifact_meta[ids["废弃图"]]["lifecycle"] == "superseded"
+    assert runtime.root_content == f"{ANSWER}\n\n第二段\n\n第三段\n\n第四段"
+    original = [ANSWER, "A", "第二段", "B", "第三段", "表", "第四段"]
+    revised = ["修订一[1]", "B", "修订二", "A", "修订三", "表", "修订四"]
+    before = sink.snapshot()
+    assert _answer_order(before["blocks"]) == original
+    assert [item["title"] for item in before["artifacts"]] == ["A", "B", "表"]
+    final = await completed_event(runtime, result, sink, None)
+    events = [queue.get_nowait() for _ in range(queue.qsize())]
+    assert [event["payload"]["artifact"]["title"] for event in events if event["type"] == "artifact.ready"] == ["A", "B", "表"]
+    assert not any("修订" in event.get("content", "") for event in events if event["type"] == "token")
+    commits = [event for event in events if event["type"] == "content.revised"]
+    assert len(commits) == 1 and _answer_order(commits[0]["payload"]["blocks"]) == revised
+    assert final["response"] == "修订一[1]\n\n修订二\n\n修订三\n\n修订四"
+    assert [artifact["title"] for artifact in final["report"]["meta"]["artifacts"]] == ["B", "A", "表"]
+    restored = RunData(runtime.context.owner, runtime.session_id, "next-run", "继续核查")
+    assert restored.restore(runtime.context.run_id)
+    assert [item["title"] for item in restored.prior_artifacts] == ["B", "A", "表"]
+    assert [source["source_id"] for source in final["evidence_pool"]] == ["1"]
+    for index in (2, 5):
+        task = json.loads(model.inputs[index]["messages"][-1]["content"])
+        assert {item["artifact_id"] for item in task["artifacts"]} == {ids["A"], ids["B"], ids["表"]}
+    for snapshot in [*checkpoints, final]:
+        blocks = message_blocks(json.loads(json.dumps(snapshot["blocks"])))
+        assert not any(ids[name] in str(blocks) for name in ("废弃图", "未引用图"))
+        versions = [block for block in blocks if block.get("revision_id")]
+        if snapshot["committed_seq"] < commits[0]["seq"]:
+            assert not versions and _answer_order(blocks) == original[:len(_answer_order(blocks))]
+            continue
+        assert _answer_order(versions) == revised
+        assert _answer_order([block for block in blocks if not block.get("revision_id")]) == original
+        assert len({block["id"] for block in blocks}) == len(blocks)
+        assert {block["revision_id"] for block in versions} == {final["report_revision"]["revision_id"]}
+        assert {block["review_id"] for block in versions} == {final["reviews"][0]["review_id"]}
+        assert all(block["revision_of"] == [item["id"] for item in before["blocks"]] for block in versions)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["timeout", "budget", "cancelled", "max_turns", "model_failure"])
+async def test_failed_revision_cannot_supersede_the_visible_chart_or_publish_partial_blocks(make_runtime, failure):
+    from backend.agent_runtime.limits import CapacityExceeded
+
+    async def interrupt(turn, chunk):
+        if turn == 3 and chunk == 0 and failure != "max_turns":
+            raise {"timeout": TimeoutError(), "budget": CapacityExceeded("run_token_budget_exhausted"),
+                   "cancelled": asyncio.CancelledError(), "model_failure": RuntimeError("model_failed")}[failure]
+
+    runtime, model, _ = make_runtime([], after_chunk=interrupt)
+    runtime.report_title = "原始报告"
+    sink = EventSink(asyncio.Queue(), run_id=runtime.context.run_id, session_id=runtime.session_id)
+    sink.runtime, runtime._emit = runtime, sink.emit
+    old = {"artifact_id": "chart_0123456789abcdef", "title": "原图", "kind": "chart"}
+    runtime.data.add_artifact(old)
+    handle = runtime.data.record("fixture", {}, {"rows": [{"close": 42}]})
+    review = {**PASS, "verdict": "revise", "findings": [FINDING]}
+    model.turns = [text_turn(f"{ANSWER}[[artifact:{old['artifact_id']}]]"), tool_turn(("review", "submit_review", review)),
+        tool_turn(("table", "render_table", {"handle": handle, "title": "新表", "columns": ["close"],
+            "replaces_artifact_id": old["artifact_id"]})), *[text_turn("修订前缀[[arti", finish="length") for _ in range(3)]]
+    original = await runtime.run_agent()
+    before = sink.snapshot()
+    if failure == "cancelled":
+        with pytest.raises(asyncio.CancelledError):
+            await completed_event(runtime, original, sink, None)
+    else:
+        final = await completed_event(runtime, original, sink, None)
+        assert final["response"] == ANSWER and final["report_revision"] is None
+        assert final["metrics"]["stopped"] == {"timeout": "revision_deadline", "budget": "revision_token_budget",
+            "max_turns": "max_turns", "model_failure": "revision_failed"}[failure]
+    assert [block for block in sink.blocks.values() if block["kind"] != "review"] == before["blocks"]
+    assert sink.snapshot()["artifacts"] == [old] == runtime.data.published_artifacts()
+    assert runtime.data.artifact_meta[old["artifact_id"]]["lifecycle"] == "published"

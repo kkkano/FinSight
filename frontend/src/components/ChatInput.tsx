@@ -313,7 +313,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
           )}
         </div>
       </div>
-      <div className={styles.composerFootnote}>
+      <div className={`${styles.composerFootnote} max-lg:hidden`}>
         <span>{isChatLoading ? 'Enter 追加要求 · Esc 停止' : 'Enter 发送 · Shift + Enter 换行 · / 选择技能'}</span>
         <AiDisclaimer variant="compact" />
       </div>

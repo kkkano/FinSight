@@ -104,7 +104,7 @@ function projectEvent(data: StreamEvent, callbacks: SSECallbacks): StreamEvent |
     callbacks.onToken?.(String(runtime.payload.delta ?? ''));
   }
   const terminal = ['done', 'error', 'cancelled'].includes(data.type);
-  if (!terminal && /^(content|reasoning|artifact|snapshot|review|answer)\./.test(runtime.type)) return null;
+  if (!terminal && /^(content|reasoning|artifact|snapshot|review|answer|plan)\./.test(runtime.type)) return null;
   const type = terminal ? data.type : legacyTypes.get(runtime.type) ?? runtime.type;
   const event = { ...data, ...runtime.payload, runtime_type: runtime.type, type };
   if (!terminal && (type.startsWith('activity.') || type.startsWith('skill.'))) {

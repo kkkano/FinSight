@@ -60,6 +60,32 @@ def test_checkpoint_rejects_cross_owner_and_foreign_worker(stores):
     assert runs.heartbeat("run-1", user_id="alice") is False
 
 
+def test_interleaved_versions_survive_checkpoint_and_conversation_reload(stores):
+    runs, conversations, _engine = stores
+    begin(runs)
+    artifacts = [{"artifact_id": key, "kind": kind, "title": title} for key, kind, title in (
+        ("chart_1111111111111111", "chart", "价格"), ("chart_2222222222222222", "chart", "成交量"),
+        ("table_3333333333333333", "table", "汇总"))]
+    original = []
+    for index, text in enumerate(("一", "二", "三", "四")):
+        original.append({"id": f"text-{index}", "kind": "text", "content": text, "content_phase": "answer"})
+        if index < len(artifacts):
+            original.append({"id": f"figure-{index}", "kind": "artifact", "artifact": artifacts[index], "content_phase": "answer"})
+    first = {**snapshot(20, "一\n\n二\n\n三\n\n四"), "blocks": original, "artifacts": artifacts}
+    runs.checkpoint("run-1", first, user_id="alice")
+    assert runs.get_checkpoint("run-1", user_id="alice")["blocks"] == original
+    revised = [{**item, "id": f"revision-{index}", "revision_id": "revision-1", "review_id": "review-1",
+                "revision_of": [block["id"] for block in original]} for index, item in enumerate(original)]
+    revised[0]["content"] = "修订一"
+    last = {**first, "committed_seq": 21, "blocks": original + revised, "response": "修订一\n\n二\n\n三\n\n四"}
+    runs.checkpoint("run-1", last, user_id="alice")
+    assert runs.get_checkpoint("run-1", user_id="alice")["blocks"] == last["blocks"]
+    runs.finish("run-1", {**last, "type": "done", "publishable": True}, user_id="alice")
+    saved = conversations.get("public:alice:thread", "alice")["messages"][1]
+    assert saved["blocks"] == last["blocks"] and saved["content"] == last["response"]
+    assert saved["artifacts"] == artifacts
+
+
 def test_checkpoint_and_final_race_freezes_whole_payload(stores):
     runs, conversations, _engine = stores
     begin(runs)

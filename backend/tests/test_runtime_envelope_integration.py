@@ -50,6 +50,13 @@ async def test_shared_financial_call_keeps_typed_data_and_source_refs(runtime):
         "name": spec.name, "arguments": {"ticker": "AAPL"}}}, "root", "research_lead") for index in range(2)))
     assert calls == [{"ticker": "AAPL"}]
     assert len([kind for kind, _ in events if kind == "tool.started"]) == 2
+    assert all("status" not in payload["display"] for kind, payload in events if kind == "tool.started")
+    for kind, payload in events:
+        if kind == "tool.result":
+            display = payload["display"]
+            assert display["ui_status"] == "done" and display["provider"] == "fixture"
+            assert display["degraded_quality"] and not display["fallback_used"]
+            assert display["missing_sources"] == []
     assert all(result.status == "ok" and result.kind == "quote" for result in results)
     assert rt.executor.metadata(results[0]) == rt.executor.metadata(results[1])
     projection = rt.executor.model_text(results[0], 600)
@@ -68,6 +75,7 @@ async def test_empty_data_is_not_a_provider_failure(runtime):
                                        "root", "research_lead")
     assert result.status == "empty" and result.error is None
     assert events[-1][0] == "tool.result" and rt.data.sources == {}
+    assert events[-1][1]["display"]["ui_status"] == "empty"
     assert rt.data.records[rt.executor.metadata(result)["handles"][0]]["status"] == "empty"
 
 

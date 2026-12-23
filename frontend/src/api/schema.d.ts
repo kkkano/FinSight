@@ -125,6 +125,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/execute/chart-range": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extend Chart Range
+         * @description 受鉴权只读图表周期扩展：按原 as_of 截至日补取更长预热历史并复算均线。
+         */
+        post: operations["extend_chart_range_api_execute_chart_range_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/execute/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -924,6 +944,28 @@ export interface components {
              * @default false
              */
             top_constituents: boolean;
+        };
+        /**
+         * ChartRangeExtendRequest
+         * @description 图表超快照周期按需只读补数请求；严格锚定原 Artifact 的 as_of 与复权口径。
+         */
+        ChartRangeExtendRequest: {
+            /** As Of */
+            as_of?: string | null;
+            /** Indicators */
+            indicators?: string[];
+            /**
+             * Period
+             * @default 1y
+             * @enum {string}
+             */
+            period: "1mo" | "3mo" | "6mo" | "1y" | "2y" | "5y";
+            /** Price Basis */
+            price_basis?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Ticker */
+            ticker: string;
         };
         /** ChatContext */
         ChatContext: {
@@ -2204,6 +2246,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ExecuteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extend_chart_range_api_execute_chart_range_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChartRangeExtendRequest"];
             };
         };
         responses: {

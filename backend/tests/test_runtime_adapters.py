@@ -79,9 +79,205 @@ def test_opaque_quote_is_explicitly_unsupported_and_never_parsed():
     assert result.data == text
 
 
+def test_research_calendar_distinguishes_empty_results_from_failed_attempts():
+    raw = {"error": "no_calendar_events", "discovery_candidates": [{"verification": "discovery_only"}]}
+    assert adapt_result("get_event_calendar", raw).status == "error"
+    checked = adapt_result("get_event_calendar", {**raw, "coverage_window": {"days_ahead": 30}})
+    assert checked.status == "empty" and checked.error is None
+    assert "暂无已确认事件" in to_ui(checked, "get_event_calendar")["result"]
+    limited = adapt_result("get_event_calendar", {**raw, "provider_failures": ["provider_rate_limited"]})
+    options = adapt_result("get_option_chain_metrics", {"error": "fetch_failed:YFRateLimitError"})
+    for result in (limited, options):
+        assert result.status == "error" and result.error.retryable
+        assert result.error.code == "provider_rate_limited" and "Yahoo" in result.error.user_message
+    assert adapt_result("get_company_news", {"status": "empty", "error_code": "news_no_matching_results"}).status == "empty"
+    assert adapt_result("get_fred_data", {"status": "data_unavailable", "indicator_metadata": {}}).error.code == "fred_data_unavailable"
+
+
+def test_economic_calendar_keeps_official_dates_and_discloses_unavailable_feeds(monkeypatch):
+    from datetime import datetime, timezone
+    from backend.agent_runtime.adapters import economic_calendar as calendar
+    from requests import HTTPError
+
+    def get(url, **kwargs):
+        if "bls.gov" in url:
+            raise HTTPError(response=SimpleNamespace(status_code=403))
+        text = """BEGIN:VCALENDAR
+BEGIN:VEVENT
+DTSTART;VALUE=DATE-TIME:20261223T133000Z
+SUMMARY:Personal Income\\, Novem
+ ber
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261223T110000Z
+SUMMARY:Earlier event
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261229T110000Z
+SUMMARY:Cancelled event
+STATUS:CANCELLED
+END:VEVENT
+END:VCALENDAR""" if "bea.gov" in url else """
+<div class="panel"><h4>2027 FOMC Meetings</h4><div class="fomc-meeting">
+<div class="fomc-meeting__month">January</div><div class="fomc-meeting__date">26-27*</div></div></div>"""
+        return SimpleNamespace(text=text, raise_for_status=lambda: None)
+
+    monkeypatch.setattr(calendar, "_http_get_no_retry", get)
+    now = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+    result = adapt_result("get_economic_events", calendar.economic_events(now=now))
+    assert result.status == "ok" and len(result.sources) == 2
+    release, meeting = result.data["rows"]
+    assert release["title"] == "Personal Income, November"
+    assert release["scheduled_at"] == "2026-12-23T08:30:00-05:00"
+    assert meeting["date"] == "2027-01-26" and meeting["end_date"] == "2027-01-27"
+    assert "美国劳工统计局" in result.notes[-1]
+    display = to_ui(result, "get_economic_events")
+    assert display["ui_status"] == "partial" and display["missing_sources"] == ["BLS"]
+    assert display["fallback_used"] is False and "限制了自动访问" in display["notes"][-1]
+    assert display["recovery_links"][0]["url"] == "https://www.bls.gov/schedule/"
+    monkeypatch.setattr(calendar, "_read_calendar", lambda url: [])
+    failed = invoke_adapter("get_economic_events", {}, lambda args: "")
+    assert failed.error.code == "economic_calendar_unavailable" and failed.error.retryable
+    assert len(to_ui(failed, "get_economic_events")["recovery_links"]) == 3
+
+
+def test_us_research_fallback_checks_identity_prices_freshness_and_period(monkeypatch):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from backend.agent_runtime.adapters import daily_prices as daily
+    from backend.services.market_data_gateway import MarketDataGateway
+
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    raw = {"capability": "kline", "error_code": "market_data_unavailable", "attempted_providers": ["yfinance", "stooq"]}
+    monkeypatch.setattr(daily, "_primary", lambda *args: raw)
+    code = "usQQQ.OQ"
+    quote = [None] * 36
+    quote[2], quote[35] = "QQQ.OQ", "USD"
+    rows = [[(today - timedelta(days=n)).isoformat(), "102", "100", "105", "98", "1200"] for n in (55, 4, 3)]
+    payload = {"code": 0, "data": {code: {"qt": {code: quote}, "day": rows}}}
+    monkeypatch.setattr(daily, "_http_get_no_retry", lambda *args, **kwargs: SimpleNamespace(
+        json=lambda: payload, raise_for_status=lambda: None))
+    monkeypatch.setattr(daily, "_daily", MarketDataGateway(providers={"tencent": daily._tencent_daily},
+                                                        primary_provider="tencent", cache_ttl_seconds=0))
+    assert daily.research_prices("QQQ", period="2y")["source"] == "tencent"
+    assert daily.research_prices("QQQ", interval="1wk") is raw
+    assert daily.research_prices("0700.HK") is raw
+    history = daily.research_prices("QQQ", period="1mo")
+    assert history["attempted_providers"] == ["yfinance", "stooq", "tencent"]
+    assert history["source"] == "tencent" and history["degraded"] and len(history["data"]) == 2
+    assert history["provider"] == "tencent" and history["fallback_used"] is True
+    assert to_ui(adapt_result("get_stock_historical_data", history))["ui_status"] == "fallback"
+    assert history["data"][-1]["close"] == 100.0 and history["data"][-1]["open"] == 102.0
+    quote[2] = "AAPL.OQ"
+    assert daily.research_prices("QQQ")["error_code"] == "market_data_unavailable"
+    quote[2] = "QQQ.OQ"
+    rows[-1][3] = "80"
+    assert daily.research_prices("QQQ")["provider_failures"] == ["invalid_provider_data"]
+    rows[-1][3] = "105"
+    rows[-2][0] = (today - timedelta(days=13)).isoformat()
+    rows[-1][0] = (today - timedelta(days=12)).isoformat()
+    assert daily.research_prices("QQQ")["error_code"] == "market_data_unavailable"
+
+
+def test_us_research_uses_nasdaq_for_ten_year_windows(monkeypatch):
+    from backend.agent_runtime.adapters import daily_prices as daily
+
+    rows = [
+        {"date": "12/22/2026", "close": "669.19", "volume": "38,047,270",
+         "open": "670.20", "high": "670.27", "low": "663.36"},
+        {"date": "12/21/2026", "close": "678.00", "volume": "1,000",
+         "open": "677.00", "high": "680.00", "low": "676.00"},
+    ]
+
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return {"data": {"tradesTable": {"rows": rows}}}
+
+    monkeypatch.setattr(daily, "_primary", lambda *args: {
+        "error_code": "market_data_unavailable",
+        "attempted_providers": ["yfinance", "stooq"],
+        "provider_failures": ["provider_rate_limited"],
+    })
+    monkeypatch.setattr(daily, "_http_get_no_retry", lambda *args, **kwargs: Response())
+
+    result = daily.research_prices("QQQ", period="10y")
+
+    assert result["provider"] == "nasdaq"
+    assert result["source"] == "nasdaq"
+    assert result["fallback_used"] is True
+    assert result["kline_data"][0]["time"] == "2026-12-21"
+    assert result["kline_data"][-1]["volume"] == 38047270.0
+
+
+def test_daily_backup_can_complete_while_primary_is_still_waiting(monkeypatch):
+    from datetime import date
+    from threading import Event
+    from backend.agent_runtime.adapters import daily_prices as daily
+
+    release = Event()
+
+    def slow_primary(*args):
+        release.wait(timeout=2)
+        return {"source": "slow_primary"}
+
+    monkeypatch.setattr(daily, "_primary", slow_primary)
+    monkeypatch.setattr(daily, "_BACKUP_AFTER_SECONDS", 0.02)
+    row = {"time": date.today().isoformat(), "close": 42}
+    monkeypatch.setattr(daily._daily, "get_kline", lambda *args, **kwargs: {
+        "source": "tencent", "kline_data": [row], "attempted_providers": ["tencent"],
+    })
+    try:
+        history = daily.research_prices("QQQ", period="1mo")
+        assert history["source"] == "tencent" and history["provider_failures"] == ["provider_timeout"]
+    finally:
+        release.set()
+
+
 def test_json_machine_payload_is_decoded_without_body_matching():
     raw = {"status": "ok", "revenue": 42.125, "currency": "fixture-unit", "summary": "错误一词属于资料正文"}
     assert adapt_result("get_company_info", json.dumps(raw)).data == raw
+
+
+def test_yahoo_limit_and_manual_checks_are_separate_from_citable_sources(monkeypatch):
+    from backend.agent_runtime.adapters import daily_prices as daily
+    from requests import HTTPError
+
+    def limited(*args):
+        raise HTTPError(response=SimpleNamespace(status_code=429))
+
+    monkeypatch.setattr(daily, "_primary", limited)
+    monkeypatch.setattr(daily._daily, "get_kline", lambda *args, **kwargs: {"error_code": "market_data_unavailable"})
+    for name, raw in [("get_stock_price", daily.research_prices("QQQ")),
+                      ("get_option_chain_metrics", {"status_code": 429}),
+                      ("get_event_calendar", {"error": "no_calendar_events", "provider_failures": ["YFRateLimitError"]})]:
+        result = adapt_result(name, raw)
+        assert result.error.code == "provider_rate_limited" and result.error.retryable
+        display = to_ui(result, name, {"ticker": "QQQ"})
+        assert display["ui_status"] == "error" and not display["fallback_used"]
+        assert display["recovery_links"][0]["url"].startswith("https://finance.yahoo.com/quote/QQQ/")
+        assert result.sources == []
+
+
+def test_calendar_with_verified_events_and_failed_lookup_is_partial():
+    raw = {"ticker": "QQQ", "earnings_events": [{"date": "2026-12-31"}], "dividend_events": [],
+           "provider_failures": ["provider_rate_limited"]}
+    display = to_ui(adapt_result("get_event_calendar", raw), "get_event_calendar")
+    assert display["ui_status"] == "partial" and display["missing_sources"] == ["Yahoo Finance"]
+    assert "财报 1 项" in display["result"] and display["recovery_links"]
+    chain = to_ui(adapt_result("get_option_chain_metrics", {"error": "empty_option_chain", "ticker": "QQQ"}),
+                  "get_option_chain_metrics")
+    assert chain["ui_status"] == "empty" and chain["notes"] and chain["recovery_links"]
+
+
+def test_recovered_option_chain_retains_metrics_after_yahoo_rate_limit():
+    raw = {"status": "ok", "ticker": "QQQ", "attempted_providers": ["yfinance", "cboe"], "provider": "cboe",
+           "provider_failures": ["provider_rate_limited"], "iv_atm": 0.235, "put_call_ratio_volume": 0.85}
+    display = to_ui(adapt_result("get_option_chain_metrics", raw), "get_option_chain_metrics")
+    assert display["ui_status"] == "fallback" and display["provider"] == "cboe"
+    assert display["result"] == "平值隐含波动率 23.50%"
+    assert {"label": "看跌/看涨成交量比", "value": 0.85} in display["key_facts"]
 
 
 def test_serialized_envelope_is_not_wrapped_a_second_time():

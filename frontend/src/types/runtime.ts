@@ -28,12 +28,21 @@ export interface RuntimeEvent {
   payload: Record<string, unknown>;
 }
 
+export type ToolUiStatus = 'running' | 'error' | 'empty' | 'partial' | 'fallback' | 'done';
+
 /** 面向用户的有界活动详情；输入与结果在服务端脱敏后发送。 */
 export interface RuntimeActivityDetails {
   display?: {
     target: string; result: string; title?: string;
-    kind?: 'quote' | 'series' | 'table' | 'news' | 'document' | 'computation' | 'chart' | 'control';
+    kind?: 'quote' | 'series' | 'table' | 'news' | 'document' | 'computation' | 'chart' | 'visual' | 'control';
     status?: 'ok' | 'empty' | 'error';
+    ui_status?: ToolUiStatus;
+    fallback_used?: boolean;
+    degraded_quality?: boolean;
+    partial?: boolean;
+    missing_sources?: string[];
+    provider?: string | null;
+    recovery_links?: Array<{ title: string; url: string }>;
     key_facts?: Array<{ label: string; value: unknown }>;
   };
   inputs?: unknown;
@@ -65,18 +74,39 @@ interface ResearchBlockPosition {
 
 export interface ResearchArtifact {
   artifact_id: string;
-  kind: 'chart' | 'table' | 'image';
+  kind: 'chart' | 'table' | 'image' | 'svg';
   title: string;
   dataset_refs?: string[];
   source_refs?: string[];
   spec?: {
     chart_type?: string;
     x?: string;
-    series?: Array<{ field: string; name?: string; unit?: string }>;
+    y?: string;
+    series?: Array<{
+      field: string;
+      name?: string;
+      unit?: string;
+      role?: 'primary' | 'indicator' | 'comparison' | 'benchmark' | 'reference';
+    }>;
     scale?: 'linear' | 'log';
+    default_range?: '1mo' | '3mo' | '6mo' | '1y' | 'all';
+    available_ranges?:
+      | string[]
+      | { covered_ranges?: string[]; extendable_ranges?: string[] };
+    renderer?: 'auto' | 'svg' | 'canvas';
     annotations?: Array<{ label?: string; start?: string | number; end?: string | number; value?: number }>;
   };
-  data?: { rows?: Array<Record<string, unknown>>; panels?: Array<{ title: string; rows: Array<Record<string, unknown>>; chart_type?: string; baseline_included?: boolean; periods?: number }> };
+  data?: {
+    rows?: Array<Record<string, unknown>>;
+    panels?: Array<{ title: string; rows: Array<Record<string, unknown>>; chart_type?: string; baseline_included?: boolean; periods?: number }>;
+    svg?: string;
+    alt?: string;
+    caption?: string;
+    view_box?: string;
+    node_count?: number;
+    svg_bytes?: number;
+  };
+  metadata?: Record<string, unknown>;
   method?: Record<string, unknown>;
   limitations?: string[];
 }
@@ -122,14 +152,31 @@ export interface ReviewRevisionRequest {
   coverage: ReviewCoverage[];
 }
 
+export interface ResearchPlanStep {
+  title: string;
+  status: 'pending' | 'in_progress' | 'completed';
+}
+
+export interface AnswerBlockMetadata {
+  turn_id?: string;
+  content_phase?: 'progress' | 'answer';
+  finish_reason?: string;
+  completion_status?: 'complete' | 'partial' | 'tool_pending' | 'incomplete';
+  revision_id?: string;
+  revision_of?: string[];
+  review_id?: string;
+}
+
+export type ResearchAnswerBlock = ResearchBlockPosition & AnswerBlockMetadata & (
+  | { id: string; kind: 'text'; content: string; revision: number; continuation?: boolean }
+  | { id: string; kind: 'artifact'; artifact: ResearchArtifact; revision: number });
+
 export type ResearchBlock = ResearchBlockPosition & (
-  | { id: string; kind: 'text'; content: string; revision: number; content_phase?: 'progress' | 'answer';
-      finish_reason?: string; completion_status?: 'complete' | 'tool_pending' | 'incomplete';
-      revision_of?: string[]; review_id?: string }
+  | ResearchAnswerBlock
   | { id: string; kind: 'reasoning'; content: string; provider?: string; revision: number;
       reasoning_kind?: string; truncated?: boolean; duration_ms?: number }
-  | { id: string; kind: 'artifact'; artifact: ResearchArtifact; revision: number }
   | { id: string; kind: 'action'; action: ResearchAction; revision: number }
+  | { id: 'research-plan'; kind: 'plan'; steps: ResearchPlanStep[]; revision: number }
   | { id: string; kind: 'review'; review: ResearchReview; revision: number });
 
 export interface ResearchStreamState {

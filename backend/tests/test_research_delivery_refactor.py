@@ -225,7 +225,7 @@ async def test_verifier_strips_artifact_data_and_maps_budget_and_context_errors(
         "source_refs": ["1"],
         "spec": {"chart_type": "line"},
         "data": {"rows": [{"x": i, "y": i * 2} for i in range(500)]},
-    })
+    }, lifecycle="published")
     res_budget = await verifier.review_answer(rt, "回答正文")
     assert res_budget["status"] == "unavailable"
     assert res_budget["error_code"] == "review_budget_exhausted"

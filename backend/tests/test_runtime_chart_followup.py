@@ -17,7 +17,7 @@ def test_context_estimate_counts_tokens_offline_instead_of_utf8_bytes(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_live_chart_instruction_produces_artifact_before_answer(tmp_path):
+async def test_live_chart_instruction_appends_unplaced_artifact_after_answer(tmp_path):
     rt, events = runtime(tmp_path, [])
     rt.query = "解释英特尔的价格走势"
     raw = {"rows": [{"time": "2026-10-01", "close": 80}, {"time": "2026-10-02", "close": 60}]}
@@ -30,7 +30,8 @@ async def test_live_chart_instruction_produces_artifact_before_answer(tmp_path):
         assert "已画出" in result["summary"] and result["stopped"] == "completed"
         assert any(message.get("content") == "画个图给我解释一下" for message in rt.model.inputs[0])
         assert len(rt.data.artifacts) == 1 and rt.data.artifacts[0]["data"]["rows"] == raw["rows"]
-        kinds = [kind for kind, _, _ in events]
-        assert kinds.index("artifact.ready") < kinds.index("content.delta")
+        assert rt.data.published_artifacts() == rt.data.artifacts
+        assert [kind for kind, _, _ in events if kind in {"content.delta", "artifact.ready"}] == [
+            "content.delta", "artifact.ready"]
     finally:
         await rt.close()

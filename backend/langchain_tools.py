@@ -437,7 +437,12 @@ def get_performance_comparison(tickers: Dict[str, str]) -> str:
 
 @tool("analyze_historical_drawdowns", args_schema=StockTickerInput, return_direct=False)
 def analyze_historical_drawdowns(ticker: str) -> str:
-    """Summarize the largest drawdowns in the last ~20 years with duration and recovery time."""
+    """Summarize the largest drawdowns in the last ~20 years with duration and recovery time.
+
+    This tool returns a textual summary. When the user asks how severe the drawdown was
+    or requests a visual analysis, also call get_stock_historical_data and render_chart
+    with chart_type='drawdown' so the answer includes a real data-bound chart.
+    """
 
     try:
         return _analyze_historical_drawdowns(ticker)
@@ -455,6 +460,14 @@ def get_technical_snapshot(ticker: str) -> str:
 
     try:
         data = _get_stock_historical_data(ticker, period="6mo", interval="1d")
+        return technical_snapshot_from_history(ticker, data)
+    except Exception as exc:  # pragma: no cover - runtime data issues
+        return json.dumps({"ticker": ticker, "error": "technical_snapshot_unavailable", "error_type": exc.__class__.__name__}, ensure_ascii=False)
+
+
+def technical_snapshot_from_history(ticker: str, data: dict) -> str:
+    """使用调用方已核验的日线计算指标，保留行情来源与取数限制。"""
+    try:
         if not isinstance(data, dict):
             return json.dumps({"ticker": ticker, "error": "invalid_kline_payload"}, ensure_ascii=False)
         if data.get("error"):
@@ -578,6 +591,9 @@ def get_technical_snapshot(ticker: str) -> str:
             "momentum": momentum,
             "trend": trend,
         }
+        for field in ("degraded", "attempted_providers", "provider_failures", "notes"):
+            if field in data:
+                payload[field] = data[field]
         payload["structured_data"] = dict(payload)
         return json.dumps(payload, ensure_ascii=False)
     except Exception as exc:  # pragma: no cover - runtime data issues

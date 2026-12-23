@@ -113,9 +113,13 @@ test('settled fixtures retain losing groups, unknown models and all failure stat
   for (const [label, count] of [['报对了', 0], ['虚惊', 1], ['正确放过', 3], ['漏报', 1]] as const) {
     await expect(confusion.locator('.track-record-cell').filter({ has: page.getByText(label, { exact: true }) }).locator('.num')).toHaveText(String(count));
   }
+  const pickFilter = async (filterName: string, value: string) => {
+    await page.getByRole('button', { name: filterName, exact: true }).click();
+    await page.getByRole('listbox', { name: filterName, exact: true }).locator(`button[data-value="${value}"]`).click();
+  };
   const rows = page.getByTestId('prediction-record-row');
   await expect(rows).toHaveCount(20);
-  await page.getByLabel('状态筛选', { exact: true }).selectOption('settled');
+  await pickFilter('状态筛选', 'settled');
   await expect(rows).toHaveCount(10);
   await expect(rows.filter({ hasText: /没猜中|虚惊|漏报/ })).toHaveCount(6);
   await expect(direction.getByText('25.0%', { exact: true })).toBeVisible();
@@ -125,18 +129,18 @@ test('settled fixtures retain losing groups, unknown models and all failure stat
   await expect(page.getByTestId('benchmark-record-detail')).toContainText('fixture-model-a');
   await rows.first().getByRole('button').click();
   for (const [status, count] of [['failed', 2], ['awaiting_data', 2], ['missed', 1], ['abstained', 1]] as const) {
-    await page.getByLabel('状态筛选', { exact: true }).selectOption(status);
+    await pickFilter('状态筛选', status);
     await expect(rows).toHaveCount(count);
   }
-  await page.getByLabel('状态筛选', { exact: true }).selectOption('failed');
+  await pickFilter('状态筛选', 'failed');
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText('发布失败，不计入');
   await rows.first().getByRole('button').click();
   await expect(page.getByTestId('benchmark-record-detail')).toContainText('这条没法评分');
   await rows.first().getByRole('button').click();
-  await page.getByLabel('状态筛选', { exact: true }).selectOption('');
-  await page.getByLabel('标的筛选', { exact: true }).selectOption('AAPL');
-  await page.getByLabel('预测类型筛选', { exact: true }).selectOption('drawdown');
+  await pickFilter('状态筛选', '');
+  await pickFilter('标的筛选', 'AAPL');
+  await pickFilter('预测类型筛选', 'drawdown');
   await expect(rows).toHaveCount(1);
   await expect(rows.first().getByRole('button', { name: 'AAPL', exact: true })).toBeVisible();
   await expect(rows.first()).toContainText('大跌预警');

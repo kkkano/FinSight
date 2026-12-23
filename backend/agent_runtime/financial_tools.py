@@ -36,15 +36,31 @@ def history_with_returns(output):
 
 
 def _historical(args):
-    from backend.tools.price import get_stock_historical_data
     from backend.services.market_history_view import clip_history_period
+    from .adapters.daily_prices import research_prices
+    import re as _re
     period, interval = args.get("period", "1y"), args.get("interval", "1d")
+    warmup_bars = args.get("warmup_bars", 0)
+    raw_indicators = args.get("indicators") or []
+    ma_windows = sorted({
+        int(item[2:]) for item in raw_indicators
+        if isinstance(item, str) and _re.fullmatch(r"ma\d{1,3}", item.lower()) and 2 <= int(item[2:]) <= 250
+    })
+    if type(warmup_bars) is not int or not (0 <= warmup_bars <= 250):
+        raise ValueError("unsupported_history_window")
+    if ma_windows:
+        warmup_bars = min(250, max(warmup_bars, max(ma_windows) + 10))
     if period not in HISTORY_PERIODS or interval not in HISTORY_INTERVALS:
         raise ValueError("unsupported_history_window")
     if period == "ytd" and interval != "1d":
         raise ValueError("ytd_requires_daily_baseline")
     window = "1y" if period == "ytd" else period
-    output = clip_history_period(get_stock_historical_data(args["ticker"], period=window, interval=interval), window)
+    raw = research_prices(args["ticker"], period=window, interval=interval, warmup_bars=warmup_bars)
+    # 若 research_prices 已带相同预热窗口裁剪则保留预热区，不再二次裁掉 display_start 之前的交易日。
+    if isinstance(raw, dict) and raw.get("warmup_bars_requested") == warmup_bars and raw.get("display_start"):
+        output = raw
+    else:
+        output = clip_history_period(raw, window, warmup_bars=warmup_bars)
     if period == "ytd" and isinstance(output, dict) and not output.get("error_code"):
         from datetime import datetime
         from zoneinfo import ZoneInfo
@@ -54,12 +70,47 @@ def _historical(args):
             return str(row.get("time") or row.get("date") or "")[:10]
         prior = [row for row in points if date_key(row) < start]
         current = [row for row in points if date_key(row) >= start]
-        selected = prior[-1:] + current
+        warmup_slice = prior[-(warmup_bars + 1):-1] if warmup_bars > 0 and len(prior) > 1 else []
+        selected = warmup_slice + prior[-1:] + current
         if not current or not prior:
             return {"status": "unavailable", "error": "ytd_baseline_unavailable", "summary": "缺少年初前最后一个交易日收盘价，无法准确计算年初至今涨跌幅。"}
         output = {**output, "period": "ytd", "data": selected, "kline_data": selected,
-                  "baseline_date": date_key(prior[-1]), "baseline_method": "previous_year_last_available_close"}
-    return history_with_returns(output)
+                  "baseline_date": date_key(prior[-1]), "baseline_method": "previous_year_last_available_close",
+                  "data_start": date_key(selected[0]), "display_start": date_key(prior[-1]),
+                  "data_end": date_key(selected[-1]),
+                  "warmup_bars_requested": warmup_bars, "warmup_bars_actual": len(warmup_slice)}
+    output = history_with_returns(output)
+    if ma_windows and isinstance(output, dict) and not output.get("error_code"):
+        from backend.analysis_worker import finsight
+        import pandas as pd
+        points = output.get("data") or output.get("kline_data") or []
+        if points:
+            frame = pd.DataFrame([
+                {"date": str(row.get("time") or row.get("date") or "")[:10], "close": row.get("close")}
+                for row in points if isinstance(row, dict)
+            ])
+            ma_res = finsight.moving_averages(
+                frame,
+                windows=tuple(ma_windows),
+                value="close",
+                date="date",
+                display_start=output.get("display_start"),
+            )
+            ma_by_date = {r["date"][:10]: r for r in ma_res["rows"]}
+            enriched = []
+            for row in points:
+                if not isinstance(row, dict):
+                    continue
+                dkey = str(row.get("time") or row.get("date") or "")[:10]
+                extra = ma_by_date.get(dkey, {})
+                enriched.append({**row, **{f"ma{w}": extra.get(f"ma{w}") for w in ma_windows}})
+            output = {
+                **output,
+                "data": enriched,
+                "kline_data": enriched,
+                "warmup_satisfied": ma_res["method"].get("warmup_satisfied", {}),
+            }
+    return output
 
 
 def _bind_provider(spec, providers):
@@ -92,9 +143,11 @@ def financial_tools() -> dict[str, ToolSpec]:
         entry = convert_to_openai_tool(tool)["function"]
         tools[tool.name] = ToolSpec(tool.name, entry.get("description", tool.name),
                                     entry.get("parameters", schema({}, [])), tool.invoke, financial=True)
-    tools["get_stock_historical_data"] = ToolSpec("get_stock_historical_data", "读取统一行情网关的真实历史OHLC，支持max历史和日/周/月周期；原始来源/时间/缺失必须保留。",
+    tools["get_stock_historical_data"] = ToolSpec("get_stock_historical_data", "读取统一行情网关的真实历史OHLC，支持max历史、日/周/月周期、预热交易日(warmup_bars)与确定性均线列(indicators 如 ['ma20','ma50'])；原始来源/时间/缺失必须保留，返回行可直接交给 render_chart。",
         schema({"ticker": {"type": "string"}, "period": {"type": "string", "enum": list(HISTORY_PERIODS)},
-                "interval": {"type": "string", "enum": list(HISTORY_INTERVALS)}}, ["ticker"]), _historical, financial=True)
+                "interval": {"type": "string", "enum": list(HISTORY_INTERVALS)},
+                "warmup_bars": {"type": "integer", "minimum": 0, "maximum": 250},
+                "indicators": {"type": "array", "maxItems": 6, "items": {"type": "string", "pattern": r"^ma\d{1,3}$"}}}, ["ticker"]), _historical, financial=True)
     from backend.tools.extended_market import get_us_extended_hours, get_finra_otc_activity
     tools["get_us_extended_hours"] = ToolSpec("get_us_extended_hours",
         "读取美股04:00–20:00纽约时间盘前/常规/盘后OHLCV，非24小时；延迟未知，不保证实时，volume不是资金净流入。rows可直接render_chart。",

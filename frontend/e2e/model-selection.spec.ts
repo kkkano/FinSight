@@ -214,7 +214,6 @@ test('custom model validates, requires testing, keeps a key-free preference on r
   await page.locator('#chat-input').fill('刷新后继续');
   await page.getByTestId('chat-send-btn').click();
   await expect(page.getByRole('alert').filter({ hasText: '当前模型需要重新配置。' }).first()).toBeVisible();
-  await page.getByText('诊断详情', { exact: true }).last().click();
   await expect(page.getByText('自带模型的密钥未保存。请在模型设置中重新填写 API Key、测试并应用，或明确选择内置模型。').first()).toBeVisible();
   expect(requests.chatModels).toHaveLength(countBeforeBlockedChat);
   await page.getByTestId('chat-model-switcher').click();
@@ -305,7 +304,6 @@ test('model preflight failure and empty completions show explicit retryable mess
   await page.locator('#chat-input').fill('你好');
   await page.getByTestId('chat-send-btn').click();
   await expect(page.getByRole('alert').filter({ hasText: '当前模型暂时不可用。' }).first()).toBeVisible();
-  await page.getByText('诊断详情', { exact: true }).last().click();
   await expect(page.getByText('Step 5 Preview 暂时不可用，请稍后重试。').first()).toBeVisible();
   await expect(page.getByRole('button', { name: '重新研究', exact: true }).last()).toBeVisible();
   await page.route('**/api/execute', (route) => route.fulfill({
@@ -313,7 +311,6 @@ test('model preflight failure and empty completions show explicit retryable mess
   }));
   await page.getByRole('button', { name: '重新研究', exact: true }).last().click();
   await expect(page.getByRole('alert').filter({ hasText: '研究没有完成，生成的内容已保留。' }).first()).toBeVisible();
-  await page.getByText('诊断详情', { exact: true }).last().click();
   await expect(page.getByText('模型没有返回有效内容。请检查模型设置后重试。').first()).toBeVisible();
   await expect(page.getByTestId('chat-send-btn')).toBeVisible();
 });
@@ -394,7 +391,6 @@ test('reopening an interrupted empty answer shows a visible retry state', async 
   });
   await page.reload();
   await expect(page.getByRole('alert').filter({ hasText: '研究没有完成，生成的内容已保留。' }).first()).toBeVisible();
-  await page.getByText('诊断详情', { exact: true }).last().click();
   await expect(page.locator('#chat-scroll-container').getByText('上次回答未完整保存，可以重新生成。', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '重新研究', exact: true }).last().click();
   await expect(page.locator('#chat-scroll-container').getByText('模型测试回复', { exact: true })).toBeVisible();

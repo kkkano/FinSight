@@ -359,7 +359,7 @@ test('B5 labels a logarithmic chart axis explicitly', async ({ page }) => {
   await finish(page, '以对数坐标显示隔离资料。', { evidence_pool: [source] });
   const figure = page.getByRole('figure', { name: '隔离图表验收' });
   await expect(figure.getByText('对数坐标', { exact: true })).toBeVisible();
-  await expect(figure.locator('canvas')).toBeVisible();
+  await expect(figure.locator('.echarts-for-react').first().locator('svg, canvas').first()).toBeVisible();
 });
 
 test('B6 expands chart data and downloads the same rows as CSV', async ({ page }, testInfo) => {
@@ -441,6 +441,9 @@ test('E3 sends and stops an answer with keyboard controls and a visible focus ri
 
 test('E3 expands process and follows a source citation using only keyboard activation', async ({ page }) => {
   await installControlledApp(page);
+  await page.route('https://www.sec.gov/favicon.ico?size=32', (route) => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><circle cx="8" cy="8" r="8"/></svg>',
+  }));
   await send(page);
   await emit(page, { type: 'tool.result', payload: { name: 'read_evidence', tool_call_id: 'read',
     display: { title: '读取资料', target: 'AAPL', status: 'ok' }, inputs: { ticker: 'AAPL' }, output_preview: '已读取现金流资料。' } });
@@ -454,21 +457,22 @@ test('E3 expands process and follows a source citation using only keyboard activ
   const citation = page.getByLabel('查看引用 1', { exact: true });
   await tabTo(page, citation);
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId('context-panel')).toBeVisible();
-  const highlightedSource = page.getByTestId('context-panel').locator('[data-source-id="Sabc123"]');
-  await expect(highlightedSource).toHaveClass(/highlight/);
+  const drawer = page.getByRole('dialog', { name: '参考资料' });
+  await expect(drawer).toBeVisible();
+  const highlightedSource = drawer.locator('[data-source-id="Sabc123"]');
+  await expect(highlightedSource).toHaveAttribute('data-focused', 'true');
   await expect(highlightedSource).toBeVisible();
-  expect(await page.evaluate(async () => {
-    const path = '/src/store/citationNavigation.ts';
-    const { useCitationNavigation } = await import(path);
-    return useCitationNavigation.getState().focus?.sourceId;
-  })).toBe('Sabc123');
+  await expect(highlightedSource.locator('img')).toHaveAttribute('src', 'https://www.sec.gov/favicon.ico?size=32');
+  await expect(highlightedSource.locator('a')).toHaveAttribute('href', source.url);
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveCount(0);
 });
 
 test('E4 aria-live changes for activity and completion without announcing body tokens', async ({ page }) => {
   await installControlledApp(page);
   await send(page);
-  await emit(page, { type: 'tool.started', payload: { name: 'get_company_news', tool_call_id: 'news', label: '读取公司新闻' } });
+  await emit(page, { type: 'tool.started', payload: { name: 'get_company_news', tool_call_id: 'news', label: '读取公司新闻',
+    display: { title: '读取公司新闻', kind: 'news', status: 'empty', target: 'AAPL' } } });
   const status = page.getByTestId('research-status');
   await expect(status).toHaveAttribute('aria-live', 'polite');
   await expect(status).toHaveAttribute('aria-atomic', 'true');
@@ -492,7 +496,10 @@ test('E5 reduced-motion still permits send stop and process disclosure', async (
   await send(page);
   await emit(page, { type: 'tool.started', payload: { name: 'get_stock_price', tool_call_id: 'quote', label: '获取行情' } });
   expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true);
-  expect(await page.locator('.turn-activity .animate-spin').evaluate((element) => parseFloat(getComputedStyle(element).animationDuration))).toBeLessThanOrEqual(0.001);
+  const mark = page.locator('.turn-activity-toggle img[data-active="true"]');
+  await expect(mark).toBeVisible();
+  await expect.poll(() => mark.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBeGreaterThan(0);
+  expect(await mark.evaluate((element) => parseFloat(getComputedStyle(element).animationDuration))).toBeLessThanOrEqual(0.001);
   const process = page.getByLabel('研究过程').getByRole('button').first();
   if (await process.getAttribute('aria-expanded') !== 'true') await process.click();
   await expect(page.locator('.tool-activity-row')).toHaveCount(1);
@@ -535,6 +542,10 @@ test('F3 switching controlled accounts replaces private prediction history', asy
 test('G1 completion duration and tool count agree with observed events', async ({ page }) => {
   await installControlledApp(page);
   await send(page);
+  const summary = page.getByLabel('研究过程').getByRole('button').first();
+  await expect(summary).toContainText('Thinking');
+  const mark = summary.locator('img');
+  await expect(mark).toHaveAttribute('data-active', 'true');
   for (const id of ['quote', 'news']) {
     await emit(page, { type: 'tool.started', payload: { name: id === 'quote' ? 'get_stock_price' : 'get_company_news', tool_call_id: id } });
     await emit(page, { type: 'tool.result', payload: { name: id === 'quote' ? 'get_stock_price' : 'get_company_news', tool_call_id: id, status: 'done' } });
@@ -543,7 +554,7 @@ test('G1 completion duration and tool count agree with observed events', async (
   const last = (await turnSnapshot(page)).last!;
   const terminal = last.thinking.at(-1);
   const seconds = Math.max(0, Math.round((Date.parse(terminal.timestamp) - last.timestamp) / 1000));
-  const summary = page.getByLabel('研究过程').getByRole('button').first();
+  await expect(mark).toHaveAttribute('data-active', 'false');
   await expect(summary).toHaveText(`已处理 ${seconds} 秒 · 2 次工具调用`);
   await expect(summary).toHaveAttribute('aria-expanded', 'false');
   await summary.click();
@@ -553,11 +564,20 @@ test('G1 completion duration and tool count agree with observed events', async (
 test('G4 public reasoning summary remains collapsed after completion', async ({ page }) => {
   await installControlledApp(page);
   await send(page);
-  await emit(page, { type: 'reasoning.delta', payload: { block_id: 'public-summary', kind: 'summary', delta: '先核对财期和现金流定义。' } });
+  const process = page.getByLabel('研究过程').getByRole('button').first();
+  await emit(page, { type: 'reasoning.delta', payload: { block_id: 'public-summary', kind: 'summary', delta: '先核对财期' } });
+  await expect(process.getByText('先核对财期', { exact: true })).toBeVisible();
+  await process.click();
+  await emit(page, { type: 'reasoning.delta', payload: { block_id: 'public-summary', kind: 'summary', delta: '和现金流定义。' } });
+  await expect(page.getByTestId('reasoning-content')).toHaveText('先核对财期和现金流定义。');
+  await expect(process).not.toContainText('先核对财期');
+  await process.click();
+  await expect(process.getByText('先核对财期和现金流定义。', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('research-status')).not.toContainText('先核对财期');
   await emit(page, { type: 'reasoning.finished', payload: { block_id: 'public-summary', kind: 'summary', duration_ms: 100 } });
   await finish(page, '财务口径已经核对。');
-  const process = page.getByLabel('研究过程').getByRole('button').first();
   await expect(process).toBeVisible();
+  await expect(process).not.toContainText('先核对财期');
   await process.click();
   const block = page.getByTestId('reasoning-block').filter({ has: page.locator('[aria-expanded="false"]') });
   await expect(block).toHaveCount(1);
@@ -566,10 +586,86 @@ test('G4 public reasoning summary remains collapsed after completion', async ({ 
   await expect(page.getByTestId('reasoning-content')).toHaveText('先核对财期和现金流定义。');
 });
 
+test('G4 live progress follows the stream until a tool or answer takes over', async ({ page }) => {
+  await installControlledApp(page);
+  await send(page);
+  const process = page.getByLabel('研究过程').getByRole('button').first();
+  await emit(page, { type: 'content.delta', payload: { block_id: 'check', content_phase: 'progress', delta: '正在核对' } });
+  await expect(process.getByText('正在核对', { exact: true })).toBeVisible();
+  await emit(page, { type: 'content.delta', payload: { block_id: 'check', delta: '收盘时间。' } });
+  await expect(process.getByText('正在核对收盘时间。', { exact: true })).toBeVisible();
+  await emit(page, { type: 'tool.started', payload: { name: 'get_stock_price', tool_call_id: 'quote' } });
+  await expect(process).toContainText('获取行情');
+  await expect(process).not.toContainText('正在核对');
+  await emit(page, { type: 'tool.result', payload: { name: 'get_stock_price', tool_call_id: 'quote', status: 'done' } });
+  await emit(page, { type: 'content.delta', payload: { block_id: 'answer', content_phase: 'answer', delta: '收盘时间已核实。' } });
+  await expect(page.getByText('收盘时间已核实。', { exact: true })).toBeVisible();
+  await expect(process).not.toContainText('收盘时间');
+  await process.click();
+  await expect(page.getByTestId('research-progress')).toHaveText('正在核对收盘时间。');
+  await finish(page, '收盘时间已核实。');
+});
+
+test('G4 an agent revises its plan in place and the saved turn restores only the latest list', async ({ page }) => {
+  await installControlledApp(page);
+  await send(page, '比较两家公司上季度的自由现金流');
+  const process = page.getByLabel('研究过程').getByRole('button').first();
+  const plan = page.getByRole('list', { name: '研究计划' });
+  const first = [{ title: '查两份季报的现金流量表', status: 'in_progress' }, { title: '比较资本开支', status: 'pending' }];
+  const revised = [{ ...first[0], status: 'completed' }, { title: '对齐两家公司的财年截止日', status: 'in_progress' }, first[1]];
+  const receipt = { name: 'update_plan', tool_call_id: 'plan-start', title: '更新研究计划' };
+  await emit(page, { type: 'tool.started', payload: receipt });
+  await emit(page, { type: 'plan.updated', agent_id: 'root', payload: { steps: first } });
+  await emit(page, { type: 'tool.result', payload: { ...receipt, status: 'ok' } });
+  await expect(process).toContainText(first[0].title);
+  await process.click();
+  await expect(plan.getByRole('listitem')).toHaveCount(2);
+  await expect(plan.getByRole('listitem').first()).toContainText('进行中');
+  await expect(plan.getByRole('listitem').last()).toContainText('待办');
+  await emit(page, { type: 'plan.updated', payload: { steps: revised } });
+  await expect(plan.getByRole('listitem')).toHaveCount(3);
+  await expect(plan.getByRole('listitem').nth(1)).toContainText(revised[1].title);
+  await expect(plan.getByRole('listitem').first()).toContainText('已完成');
+  await emit(page, { type: 'tool.result', payload: { name: 'read_data', tool_call_id: 'report', status: 'ok', title: '读取报表' } });
+  await expect(page.locator('.tool-activity-row')).toHaveCount(1);
+  await expect(page.locator('.tool-activity-row')).toContainText('读取报表');
+  await process.click();
+  await expect(process).toContainText(revised[1].title);
+  const completed = revised.map((step) => ({ ...step, status: 'completed' }));
+  await emit(page, { type: 'plan.updated', payload: { steps: completed } });
+  await finish(page, '现金流比较结果。');
+  await expect(process).toContainText('1 次工具调用');
+  await expect(plan).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText('现金流比较结果。', { exact: true })).toBeVisible();
+  await process.click();
+  await expect(plan).toHaveCount(1);
+  await expect(plan.getByRole('listitem')).toHaveText(completed.map((step) => step.title + '已完成'));
+});
+
+test('G4 a stopped turn retains an unfinished plan on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installControlledApp(page);
+  await send(page, '研究基金的跟踪误差');
+  const title = '逐日比较基金复权净值和基准指数收益，确认汇率与交易日差异对跟踪误差的影响';
+  await emit(page, { type: 'plan.updated', payload: { steps: [{ title, status: 'in_progress' }] } });
+  const process = page.getByLabel('研究过程').getByRole('button').first();
+  await expect(process).toContainText(title);
+  await page.getByTestId('chat-stop-btn').click();
+  await expect(process).toContainText('已停止');
+  await process.click();
+  const plan = page.getByRole('list', { name: '研究计划' });
+  await expect(plan).toContainText(title);
+  await expect(plan).toContainText('未确认完成');
+  await expect(plan).not.toContainText('进行中');
+  expect(await plan.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
 test('G4 provider raw reasoning requires the explicit account preference', async ({ page }) => {
   await installControlledApp(page);
   await send(page);
   await emit(page, { type: 'reasoning.delta', payload: { block_id: 'provider-raw', kind: 'provider_raw', delta: '供应商返回的隔离原始字段。' } });
+  await expect(page.getByLabel('研究过程')).not.toContainText('供应商返回的隔离原始字段。');
   await emit(page, { type: 'reasoning.finished', payload: { block_id: 'provider-raw', kind: 'provider_raw' } });
   await finish(page, '回答正文不受显示开关影响。');
   await expect(page.getByTestId('reasoning-block')).toHaveCount(0);

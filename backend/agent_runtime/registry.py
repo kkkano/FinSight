@@ -13,19 +13,55 @@ import uuid
 from backend.services.run_context import RunCancelledError, RunDeadlineExceeded
 
 from .actions import ActionStore
-from .adapters import adapt_result
+from .adapters import adapt_result, error_result
 from .adapters.catalog import TOOL_KINDS
 from .analysis import render_chart, run_analysis_code
 from .context import dumps, tokens
 from .data import DatasetRowsError
 from .selection import SelectionScope, normalize_url
-from .diagnostics import error_info, safe_preview
+from .diagnostics import clean_text, error_info, safe_preview, visual_text
 from .envelope import ToolError, ToolResult, to_model, to_ui
 from .financial_tools import financial_tools as financial_tools, history_with_returns as history_with_returns
 from .profiles import AGENT_PROFILES
+from .svg_sanitizer import resolve_svg_bindings, sanitize_svg
 from .tool_catalog import available_tools
 from .tool_spec import ToolSpec, parse_arguments, schema as schema
 from .skills import SkillCatalog
+
+_RENDER_TOOLS = {"render_chart", "render_table", "render_svg"}
+
+
+def _svg_handles(args: dict) -> list[str]:
+    refs = list(args.get("data_refs") or [])
+    refs.extend(binding["handle"] for binding in (args.get("bindings") or {}).values())
+    return list(dict.fromkeys(refs))
+
+
+def _svg_inputs(args: dict) -> dict:
+    # 仅在参数校验成功后生成。画布与节点数等到重建成功再展示，避免二次解析源码。
+    return {"title": visual_text(args["title"]), "alt": visual_text(args["alt"]),
+            "svg_bytes": len(args["svg"].encode("utf-8")),
+            "bindings_keys": sorted(visual_text(key) for key in args.get("bindings", {}) if isinstance(key, str))}
+
+
+def _svg_output(result: ToolResult, inputs: dict) -> dict:
+    if result.status == "ok":
+        return {**inputs, **{key: result.data[key] for key in ("view_box", "node_count", "svg_bytes")}}
+    if isinstance(result.data, dict) and result.data.get("violations"):
+        return {"violations": [{key: visual_text(value) for key, value in item.items()}
+                               for item in result.data["violations"]]}
+    return {}
+
+
+def _artifact_summary(result: ToolResult) -> ToolResult:
+    if (result.status != "ok" or result.kind not in {"chart", "table"}
+            or not isinstance(result.data, dict) or "artifact_id" not in result.data):
+        return result
+    summary = {key: result.data[key] for key in ("artifact_id", "kind", "dataset_refs", "source_refs")
+               if key in result.data}
+    summary["title"] = clean_text(str(result.data.get("title") or ""), 200)
+    summary["summary"] = "已生成" + ("图表" if result.kind == "chart" else "表格") + "「" + summary["title"] + "」"
+    return result.model_copy(update={"data": summary})
 
 
 def _tool_failure(exc: Exception, kind: str, spec: ToolSpec | None) -> ToolResult:
@@ -64,6 +100,12 @@ class ToolRegistry:
             return SelectionScope(self.runtime.ui_context, self.runtime.data, self._current_run_handles)
         return None
 
+    def _available_handles(self) -> list[str]:
+        """返回当前运行可供模型重试的资料句柄，不绕过选择范围。"""
+        scope = self._selection()
+        return [handle for handle, record in self.runtime.data.records.items()
+                if record["status"] == "success" and (scope is None or scope.allows(handle))][-16:]
+
     def _require_handles(self, handles):
         scope = self._selection()
         for handle in handles:
@@ -87,13 +129,19 @@ class ToolRegistry:
         self._results[id(result)] = (result, handles)
         self._agent_handles.setdefault(agent_id, set()).update(handles)
 
+    def _source_refs(self, handles):
+        return list(dict.fromkeys(sid for handle in handles for sid in self.runtime.data.source_refs(handle)))
+
     def metadata(self, result):
         handles = self._results.get(id(result), (None, []))[1]
-        return {"handles": handles, "source_refs": list(dict.fromkeys(
-            sid for handle in handles for sid in self.runtime.data.source_refs(handle)))}
+        return {"handles": handles, "source_refs": self._source_refs(handles)}
 
     def model_text(self, result, budget):
         meta = self.metadata(result)
+        result = _artifact_summary(result)
+        if isinstance(result.data, dict) and result.data.get("artifact_id"):
+            # 工具资料可能有大量来源；先让模型读到定位 ID，再展示精简来源索引。
+            return to_model(result, budget)
         prefix = dumps(meta) + "\n" if meta["handles"] else ""
         if tokens(prefix) >= budget and meta["handles"]:
             prefix = "handle: " + meta["handles"][0] + "\n"
@@ -183,6 +231,8 @@ class ToolRegistry:
         elif name in {"read_data", "render_chart", "render_table"}:
             # 读取或展示既有句柄并不会使它获得本轮新建资料的权限。
             return [args["handle"]]
+        elif name == "render_svg":
+            return _svg_handles(args) if result.status == "ok" else []
         elif name in {"run_python", "spawn_agents"} and isinstance(result.data, dict):
             handles = result.data.get("data_refs", [])
         else:
@@ -194,10 +244,27 @@ class ToolRegistry:
     def _document_args(args):
         return {"document_id": args["handle"], "offset": args.get("offset", 0), "max_chars": args.get("limit", 6000)}
 
-    async def execute(self, call: dict, agent_id: str, role: str, depth=0, *, permitted=None) -> ToolResult:
+    async def execute_group(self, spec, compactor, messages, calls, permitted, window, turn_index) -> bool:
+        self.runtime.stages[spec.agent_id] = "tool_execution"
+        results = await asyncio.gather(*(
+            self.execute(call, spec.agent_id, spec.role, spec.depth, permitted=permitted,
+                         turn_index=turn_index, call_index=index)
+            for index, call in enumerate(calls)
+        ))
+        submitted = False
+        for call, result in zip(calls, results):
+            compactor.bind(call["id"], self.metadata(result)["handles"], result)
+            messages.append({"role": "tool", "tool_call_id": call["id"],
+                             "content": self.model_text(result, min(8000, int(window * .06)))})
+            if call["function"]["name"] in spec.terminal_tools and result.status == "ok":
+                submitted = True
+        return submitted
+
+    async def execute(self, call: dict, agent_id: str, role: str, depth=0, *, permitted=None,
+                      turn_index=0, call_index=0) -> ToolResult:
         self._guard_active()
         self.runtime.tool_count += 1
-        started, name, args, call_id, kind, handles = time.monotonic(), "", {}, "", "control", []
+        started, name, inputs, call_id, kind, handles = time.monotonic(), "", {}, "", "control", []
         spec = None
         try:
             if not isinstance(call, dict) or not isinstance(call.get("id"), str) or call.get("type", "function") != "function":
@@ -208,19 +275,27 @@ class ToolRegistry:
                 raise ValueError("invalid_tool_call")
             name, raw = function["name"], function.get("arguments")
             args = parse_arguments(raw)
+            if name != "render_svg":
+                inputs = args
             spec = (permitted if permitted is not None else self.available(agent_id, role, depth)).get(name)
             if spec is None:
                 raise ValueError("tool_not_allowed")
             kind = TOOL_KINDS.get(name, "control")
             args = spec.validate(args)
+            if name == "render_svg":
+                inputs = _svg_inputs(args)
             if name == "fetch_url_content":
                 scope = self._selection()
                 if scope and normalize_url(args["url"]) not in scope.urls:
                     raise ValueError("selection_scope_violation")
-            display = to_ui(ToolResult(status="empty", kind=kind), name, args)
+            # 开始事件只有调用信息，尚未取得结果。
+            preview = to_ui(ToolResult(status="empty", kind=kind), name, inputs)
+            display = {key: preview[key] for key in ("kind", "title", "target")}
             await self.runtime.emit("tool.started", {"tool_call_id": call_id, "name": name,
-                "title": display["title"], "inputs": safe_preview(args), "display": display}, agent_id=agent_id)
-            result = await self._invoke(spec, args)
+                "title": display["title"], "inputs": safe_preview(inputs), "display": display}, agent_id=agent_id)
+            # 排序坐标由循环分配，模型参数和工具记录只保留公开字段。
+            invocation = {**args, "_position": (agent_id, turn_index, call_index)} if name in _RENDER_TOOLS else args
+            result = await self._invoke(spec, invocation)
             self._guard_active()
             handles = self._record_handles(spec, args, result)
             if handles and self.runtime.data.needs_save:
@@ -233,14 +308,16 @@ class ToolRegistry:
         except Exception as exc:
             result = _tool_failure(exc, kind, spec)
         self._remember(result, handles, agent_id)
-        self.attempts.append({"name": name, "inputs": args, "status": result.status,
+        self.attempts.append({"name": name, "inputs": inputs, "status": result.status,
                               "tool_call_id": call_id, "agent_id": agent_id, "data_refs": list(handles)})
         meta = self.metadata(result)
-        display = to_ui(result, name, args if isinstance(args, dict) else {})
+        preview = _artifact_summary(result) if name in _RENDER_TOOLS else result
+        display = to_ui(preview, name, inputs if isinstance(inputs, dict) else {})
+        output = _svg_output(result, inputs) if name == "render_svg" else preview.data
         sources = [self.runtime.data.sources[sid] for sid in meta["source_refs"]]
         await self.runtime.emit("tool.failed" if result.status == "error" else "tool.result", {
             "tool_call_id": call_id, "name": name, "title": display["title"], "status": result.status,
-            "inputs": safe_preview(args), "output_preview": safe_preview(result.data), "display": display,
+            "inputs": safe_preview(inputs), "output_preview": safe_preview(output), "display": display,
             "summary": display["result"], "data_refs": meta["handles"], "source_refs": meta["source_refs"],
             "evidence_refs": meta["source_refs"], "sources": sources, "duration_ms": int((time.monotonic() - started) * 1000)}, agent_id=agent_id)
         return result
@@ -326,9 +403,16 @@ class ToolRegistry:
         raw = await run_analysis_code(self.runtime.data, args["code"], args["handles"], timeout=self.runtime.context.timeout(60))
         return adapt_result("run_analysis_code", raw, args)
 
+    def _artifact_data(self):
+        revision = getattr(self.runtime, "revision_stream", None)
+        return revision.data if revision else self.runtime.data
+
     async def _artifact(self, args, agent_id, table=False):
         args = {**args, "table": args.get("table") or None}
-        data, handle = self.runtime.data, args["handle"]
+        agent_id, turn_index, call_index = args.pop("_position", (agent_id, 0, 0))
+        replaces = args.pop("replaces_artifact_id", None)
+        data = self._artifact_data()
+        handle = args["handle"]
         self._require_handles([handle])
         if table:
             rows = data.rows(handle, table=args.get("table"))
@@ -340,11 +424,81 @@ class ToolRegistry:
                 "version": 1, "kind": "table", "title": args["title"][:200], "dataset_refs": [handle],
                 "source_refs": data.source_refs(handle), "spec": spec,
                 "data": {"rows": [{column: deepcopy(row.get(column)) for column in columns} for row in rows]}}
-            data.add_artifact(artifact)
         else:
-            artifact = render_chart(data, dataset_ref=handle, **{key: value for key, value in args.items() if key != "handle"})
-        await self.runtime.emit("artifact.ready", {"artifact": artifact}, agent_id=agent_id)
+            # 旧绘图函数会自行登记，隔离其写入后统一按实际调用位置暂存。
+            artifact = render_chart(data.artifact_draft(), dataset_ref=handle,
+                                    **{key: value for key, value in args.items() if key != "handle"})
+        data.add_artifact(artifact, owner_agent_id=agent_id, turn_index=turn_index, call_index=call_index,
+                          lifecycle="staged", replaces_artifact_id=replaces)
         return ToolResult(status="ok", kind="table" if table else "chart", data=artifact)
+
+    async def _render_svg(self, args, agent_id, turn_index=0, call_index=0):
+        agent_id, turn_index, call_index = args.get("_position", (agent_id, turn_index, call_index))
+        data_refs = list(dict.fromkeys(args.get("data_refs") or []))
+        bindings = args.get("bindings") or {}
+        binding_handles = list(dict.fromkeys(binding["handle"] for binding in bindings.values()))
+
+        # bindings 参与真实数值读取，必须严格验证。data_refs 只用于出处声明，
+        # 失效时返回可恢复诊断，让模型删除失效出处后重试概念图。
+        self._require_handles(binding_handles)
+        records = self.runtime.data.records
+        self._require_handles(ref for ref in data_refs if ref in records)
+        if any(records[ref]["status"] != "success" for ref in binding_handles):
+            raise ValueError("dataset_not_found_in_this_run")
+        missing_data_refs = [ref for ref in data_refs if ref not in records or records[ref]["status"] != "success"]
+        if missing_data_refs:
+            return error_result("render_svg", "dataset_not_found_in_this_run", {
+                "invalid_data_refs": missing_data_refs,
+                "available_handles": self._available_handles(),
+                "retry": {
+                    "action": "remove_invalid_data_refs",
+                    "remove": missing_data_refs,
+                    "preserve_bindings": True,
+                },
+            }, retryable=True)
+        handles = list(dict.fromkeys([*data_refs, *binding_handles]))
+        diagram_mode = args.get("diagram_mode") or ("data_annotated" if bindings else "conceptual")
+        if diagram_mode == "data_annotated" and not bindings:
+            return error_result("render_svg", "svg_binding_required", {"violations": [{
+                "code": "svg_binding_required",
+                "path": "bindings",
+                "detail": "diagram_mode 为 data_annotated 时必须通过 bindings 绑定已授权资料句柄，并在 <text>/<tspan> 中使用 {{key}} 占位符。",
+            }]}, retryable=True)
+        resolved, _, violations = resolve_svg_bindings(self.runtime.data, bindings, allowed_handles=set(handles))
+        if violations:
+            return error_result("render_svg", "svg_binding_unresolved", {"violations": violations[:10]}, retryable=True)
+
+        res = sanitize_svg(
+            args["svg"],
+            resolved_bindings=resolved,
+            enforce_bound_financial_numbers=True,
+            require_bindings_used=(diagram_mode == "data_annotated"),
+        )
+        if not res.ok:
+            codes = {item["code"] for item in res.violations}
+            if "svg_unbound_numeric_literal" in codes:
+                code = "svg_unbound_numeric_literal"
+            elif "svg_binding_unresolved" in codes or "svg_binding_unused" in codes:
+                code = "svg_binding_unresolved"
+            else:
+                code = "svg_validation_failed"
+            return error_result("render_svg", code, {"violations": res.violations[:10]}, retryable=True)
+
+        identity = dumps([args["title"], res.svg, sorted(handles)]).encode()
+        dimensions = {"view_box": res.view_box, "node_count": res.node_count, "svg_bytes": res.svg_bytes}
+        artifact = {
+            "artifact_id": "svg_" + hashlib.sha256(identity).hexdigest()[:16],
+            "version": 1, "kind": "svg", "title": args["title"][:200],
+            "dataset_refs": handles, "source_refs": self._source_refs(handles),
+            "data": {"svg": res.svg, "alt": args["alt"][:400], "caption": (args.get("caption") or "")[:400],
+                     "diagram_mode": diagram_mode, **dimensions},
+        }
+        self._artifact_data().add_artifact(artifact, owner_agent_id=agent_id, turn_index=turn_index,
+            call_index=call_index, lifecycle="staged", replaces_artifact_id=args.get("replaces_artifact_id"))
+        return ToolResult(status="ok", kind="visual", data={
+            "artifact_id": artifact["artifact_id"], "kind": "svg", "title": artifact["title"],
+            **dimensions, "bindings_keys": sorted(bindings),
+        })
 
     async def _spawn_agents(self, args):
         from backend.config.settings import limits_settings
@@ -363,7 +517,9 @@ class ToolRegistry:
             except Exception:
                 result = {"summary": "子研究未能完成。", "stopped": True}
             refs = [ref for ref in self.runtime.data.records if ref in self._agent_handles.get(agent_id, ()) and ref not in before]
-            result = {**result, "agent_id": agent_id, "role": role, "data_refs": refs}
+            data = self._artifact_data()
+            artifact_ids = [item["artifact_id"] for item in data.fallback_stageable_artifacts(agent_id)]
+            result = {**result, "agent_id": agent_id, "role": role, "data_refs": refs, "artifact_ids": artifact_ids}
             await self.runtime.emit("agent.finished", result, agent_id=agent_id)
             return result
 
@@ -373,7 +529,9 @@ class ToolRegistry:
             results = await asyncio.gather(*tasks)
         finally:
             self.runtime.children.difference_update(tasks)
-        return ToolResult(status="ok", kind="control", data={"agents": results,
+        return ToolResult(status="ok", kind="control", data={
+            "artifact_ids": list(dict.fromkeys(key for result in results for key in result["artifact_ids"])),
+            "agents": results,
             "data_refs": list(dict.fromkeys(ref for result in results for ref in result["data_refs"]))})
 
     async def _propose_action(self, args):
@@ -387,7 +545,8 @@ class ToolRegistry:
         return ToolResult(status="ok", kind="control", data={"status": "confirmation_required", "action": action})
 
     async def _update_plan(self, args):
-        await self.runtime.emit("plan.updated", {"steps": args["steps"]})
+        steps = [{"title": clean_text(step["title"].strip()), "status": step["status"]} for step in args["steps"]]
+        await self.runtime.emit("plan.updated", {"steps": steps})
         return ToolResult(status="ok", kind="control", data=args)
 
     def _mark_report(self, args):

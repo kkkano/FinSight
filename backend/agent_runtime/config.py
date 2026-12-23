@@ -15,6 +15,7 @@ MODEL_LIMITS = {
     "deepseek-v4.1-flash-1017": (1048576, 393216),
     "qwen3.8-flash": (1000000, 131072),
     "step-5-preview": (1000000, 65536),
+    "step-3.7-flash": (262144, 65536),
 }
 
 

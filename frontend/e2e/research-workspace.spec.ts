@@ -65,7 +65,8 @@ test('战绩进入独立页面，公开账本可筛选和查看明细', async ({
   await page.getByTestId('sidebar-nav-track-record').click();
   await expect(page).toHaveURL(/\/track-record$/);
   await expect(page.getByTestId('direction-results')).toContainText('25.0%');
-  await page.getByLabel('标的筛选', { exact: true }).selectOption('AAPL');
+  await page.getByRole('button', { name: '标的筛选', exact: true }).click();
+  await page.getByRole('listbox', { name: '标的筛选', exact: true }).locator('button[data-value="AAPL"]').click();
   await expect.poll(() => requests.ledgerRequests.at(-1)?.searchParams.get('ticker')).toBe('AAPL');
   await page.getByTestId('prediction-record-row').first().getByRole('button').click();
   await expect(page.getByTestId('benchmark-record-detail')).toContainText('后来怎么走的');

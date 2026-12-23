@@ -83,4 +83,19 @@ describe('侧栏最近对话', () => {
     expect(html).toContain('data-session-id="sidebar-1" data-active="true"');
     expect(html).not.toContain('查看全部');
   });
+
+  it('移动端关闭态完全隐藏不占窄侧栏，打开态展示抽屉与遮罩并使用统一折角 F 品牌图标', () => {
+    const closedHtml = renderSidebar();
+    expect(closedHtml).toContain('max-lg:hidden');
+    expect(closedHtml).not.toContain('max-lg:w-14');
+    expect(closedHtml).toContain('/logo.svg?v=20261223');
+    expect(closedHtml).not.toContain('8672cb27dc15');
+
+    const openHtml = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}><MemoryRouter><Sidebar isMobileOpen /></MemoryRouter></QueryClientProvider>,
+    );
+    expect(openHtml).toContain('data-testid="mobile-sidebar-backdrop"');
+    expect(openHtml).toContain('data-mobile-open="true"');
+    expect(openHtml).toContain('aria-label="收起导航菜单"');
+  });
 });

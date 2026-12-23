@@ -9,9 +9,11 @@ import pytest
 import pytest_asyncio
 
 from backend.agent_runtime import events as events_module, loop, service
+from backend.agent_runtime.data import RunData
 from backend.agent_runtime.events import EventSink
+from backend.agent_runtime.presentation import message_blocks
 from backend.services.run_context import RunContext
-from backend.tests.test_runtime_loop_contract import RAW_ANSWER, ScriptedModel, runtime_environment, text_turn, tool_turn
+from backend.tests.test_runtime_loop_contract import RAW_ANSWER, ScriptedModel, make_runtime, runtime_environment, text_turn, tool_turn
 
 
 TERMINALS = {"done", "error", "cancelled"}
@@ -78,6 +80,89 @@ async def test_event_sequences_and_checkpoints_keep_exact_model_text(monkeypatch
     assert checkpoints[-1]["response"] == checkpoints[-1]["blocks"][0]["content"] == RAW_ANSWER
     assert checkpoints[0]["blocks"] == []
     assert "completion_status" not in checkpoints[1]["blocks"][0]
+
+
+@pytest.mark.asyncio
+async def test_artifact_blocks_use_instance_ids_and_accept_legacy_events():
+    sink = EventSink(asyncio.Queue(), run_id="run", session_id="session")
+    data = RunData("owner", "session", "run", "绘图")
+    sink.runtime = SimpleNamespace(root_content="", data=data)
+    legacy = {"artifact_id": "chart-old", "kind": "chart", "title": "旧图"}
+    data.add_artifact(legacy)
+    data.add_artifact({"artifact_id": "draft", "kind": "chart"})
+    assert sink.snapshot()["artifacts"] == []
+    await sink.emit("artifact.ready", {"artifact": legacy})
+    version = {"revision_id": "revision", "revision_of": ["chart-old"], "review_id": "review"}
+    await sink.emit("artifact.ready", {"block_id": "new", "artifact": legacy, "content_phase": "answer", **version})
+    before = sink.snapshot()
+    assert [item["id"] for item in before["blocks"]] == ["chart-old", "new"]
+    assert before["artifacts"] == [legacy]
+    assert all(before["blocks"][1][key] == value for key, value in version.items())
+    await sink.emit("content.block_finished", {"block_id": "new", "finish_reason": "tool_calls",
+        "content_phase": "progress", "completion_status": "complete"})
+    assert sink.blocks["new"]["content_phase"] == "progress"
+    assert sink.blocks["new"]["finish_reason"] == "tool_calls" and sink.blocks["new"]["completion_status"] == "complete"
+    assert before["blocks"][1]["content_phase"] == "answer"
+    assert sink.snapshot()["blocks"] == [before["blocks"][0]]
+
+
+@pytest.mark.asyncio
+async def test_unknown_marker_is_a_quality_warning_not_fabricated_content(make_pipeline):
+    run = make_pipeline([text_turn("结论[[artifact:chart_123456789abcdef0]]")])
+    final = [item async for item in run.stream][-1]
+    assert final["response"] == "结论" and final["artifacts"] == []
+    assert {"code": "unknown_artifact_refs", "severity": "warn", "artifact_ids": ["chart_123456789abcdef0"]} in final["quality"]["reasons"]
+
+
+@pytest.mark.asyncio
+async def test_cancellation_inside_checkpoint_drains_the_rest_of_the_same_chunk(make_runtime):
+    marker = "[[artifact:chart_123456789abcdef0]]"
+    runtime, _, _ = make_runtime([text_turn("首段" + marker + "末段[[arti")])
+    runtime.data.add_artifact({"artifact_id": "chart_123456789abcdef0", "kind": "chart", "title": "量价"})
+
+    def checkpoint(snapshot):
+        if snapshot["response"] == "首段":
+            raise asyncio.CancelledError()
+
+    sink = EventSink(asyncio.Queue(), run_id=runtime.context.run_id, session_id=runtime.session_id, checkpoint=checkpoint)
+    sink.runtime, runtime._emit = runtime, sink.emit
+    with pytest.raises(asyncio.CancelledError):
+        await runtime.run_agent()
+    terminal = sink.snapshot()
+    assert terminal["response"] == "首段\n\n末段[[arti"
+    assert [block["kind"] for block in terminal["blocks"]] == ["text", "artifact", "text"]
+    assert all(block["completion_status"] == "incomplete" for block in terminal["blocks"])
+
+
+@pytest.mark.asyncio
+async def test_research_plan_keeps_latest_full_model_list_outside_answer(make_pipeline):
+    first = [{"title": "比较两家公司最近一期现金流", "status": "in_progress"}]
+    revised = [{"title": "核实两家公司的财年截止日", "status": "completed"},
+               {"title": "按相同季度重新对齐现金流", "status": "in_progress"}]
+    revised.extend({"title": f"核对第 {index} 季度的资本开支", "status": "pending"} for index in range(1, 7))
+    run = make_pipeline([tool_turn(("start", "update_plan", {"steps": first})),
+                         tool_turn(("revise", "update_plan", {"steps": revised})), text_turn(RAW_ANSWER)])
+
+    events = [event async for event in run.stream]
+    plans = [item for item in events if item["type"] == "plan.updated"]
+    assert [item["payload"]["steps"] for item in plans] == [first, revised]
+    saved = message_blocks(run.saved[0]["blocks"])
+    assert [block for block in saved if block["kind"] == "plan"] == [
+        {"kind": "plan", "id": "research-plan", "agent_id": "root", "steps": revised,
+         "seq": plans[0]["seq"], "revision": 2}]
+    assert events[-1]["blocks"] == saved
+    assert events[-1]["response"] == RAW_ANSWER
+
+
+@pytest.mark.asyncio
+async def test_plan_checkpoint_is_isolated_and_empty_update_clears_it():
+    sink = EventSink(asyncio.Queue(), run_id="plan-run", session_id="session")
+    steps = [{"title": "核对基金费用", "status": "in_progress"}]
+    await sink.emit("plan.updated", {"steps": steps})
+    snapshot = sink.snapshot()
+    await sink.emit("plan.updated", {"steps": []})
+    assert message_blocks(snapshot["blocks"])[0]["steps"] == steps
+    assert sink.snapshot()["blocks"] == []
 
 
 @pytest.mark.asyncio

@@ -60,6 +60,10 @@ async function prepare(page: Page, dark: boolean) {
     };
   }, { sessionId: E2E_SESSION_ID, userId: E2E_USER_ID, dark });
   await installAuthenticatedSession(page);
+  await page.route((url) => url.hostname !== '127.0.0.1' && url.hostname !== 'localhost', async (route) => {
+    if (controls.marketFailure) return route.abort('failed');
+    return route.fallback();
+  });
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -85,7 +89,12 @@ for (const dark of [false, true]) for (const narrow of [false, true]) {
     const suffix = `${dark ? 'dark' : 'light'}-${narrow ? 'narrow' : 'wide'}`;
     await page.setViewportSize({ width: narrow ? 390 : 1440, height: 960 });
     const controls = await prepare(page, dark);
-    await expect(page.getByTestId('sidebar')).toHaveCSS('width', narrow ? '56px' : '240px');
+    if (narrow) {
+      await expect(page.getByTestId('sidebar')).toBeHidden();
+      await expect(page.getByTestId('mobile-sidebar-toggle')).toBeVisible();
+    } else {
+      await expect(page.getByTestId('sidebar')).toHaveCSS('width', '240px');
+    }
     const screenshot = async (name: string) => {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await page.screenshot({ path: join(output, `${name}-${suffix}.png`), fullPage: false });
@@ -115,26 +124,40 @@ for (const dark of [false, true]) for (const narrow of [false, true]) {
     await page.getByLabel('研究过程', { exact: true }).getByRole('button').first().click();
     const intro = page.getByText('我会先核对近期价格，再看支撑与盈利质量。', { exact: true });
     const tool = page.locator('.tool-activity-row').filter({ hasText: '获取行情' });
-    expect(await intro.evaluate((node, other) => Boolean(node.compareDocumentPosition(other as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await tool.elementHandle())).toBe(true);
+    // 研究过程折叠区统一位于回答正文之前，避免工具过程打断正文阅读。
+    expect(await tool.evaluate((node, other) => Boolean(node.compareDocumentPosition(other as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await intro.elementHandle())).toBe(true);
     await tool.click();
     await expect(page.getByText('参数', { exact: true })).toBeVisible();
     await screenshot('main-expanded');
     await page.getByRole('figure', { name: 'AAPL 历史价格与观察区间' }).scrollIntoViewIfNeeded();
     await screenshot('chat-chart');
     await page.getByLabel('查看引用 1').click();
+    const sourcesDrawer = page.getByRole('dialog', { name: '参考资料' });
+    await expect(sourcesDrawer).toBeVisible();
+    await expect(sourcesDrawer.getByText('Yahoo Finance', { exact: false }).first()).toBeVisible();
+    await expect(sourcesDrawer.locator('[data-source-id="Sabc123"]')).toHaveAttribute('data-focused', 'true');
+    await page.keyboard.press('Escape');
+    await page.getByTestId('context-panel-expand').click();
     const panel = page.getByTestId('context-panel');
-    await expect(panel.getByText('Yahoo Finance', { exact: false }).first()).toBeVisible();
-    await expect(panel.locator('[data-source-id="Sabc123"]')).toBeVisible();
-    await expect(panel.locator('[data-source-id="Sabc123"]')).toHaveClass(/highlight/);
     await expect(panel.getByTestId('context-chart-surface')).toHaveCSS('height', '236px');
     await expect(panel.getByText('对话中提到的价位', { exact: true })).toBeVisible();
     await screenshot('right-panel');
     await page.getByRole('button', { name: '收起面板', exact: true }).click();
     controls.marketFailure = true;
+    await page.evaluate(async () => {
+      const path = '/src/store/useStore.ts';
+      const { useStore } = await import(/* @vite-ignore */ path);
+      useStore.setState({ currentTicker: 'MSFT' });
+    });
     await page.getByTestId('context-panel-expand').click();
+    await page.getByTestId('context-panel').getByRole('button', { name: 'MSFT', exact: true }).click();
     await expect(page.getByRole('button', { name: '重试行情' })).toBeVisible();
     await screenshot('panel-failure');
     await page.getByRole('button', { name: '收起面板', exact: true }).click();
+    if (narrow) {
+      await page.getByTestId('mobile-sidebar-toggle').click();
+      await expect(page.getByTestId('sidebar')).toBeVisible();
+    }
     await page.getByTestId('sidebar-nav-history').click();
     await expect(page.getByLabel('搜索对话')).toBeVisible();
     await expect(page.getByTestId('history-conversation')).toHaveCount(1);

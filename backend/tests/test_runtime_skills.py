@@ -21,6 +21,7 @@ SKILL_TITLES = {
     "industry-chain-reasoning": "产业链推理",
     "research-report-writing": "研报写作",
     "bull-bear-comparison": "多空对照",
+    "visual-explanation": "自主可视化与图文编排",
 }
 SKILLS_DIR = Path(__file__).parents[1] / "agent_runtime" / "skills"
 
@@ -33,7 +34,7 @@ def test_catalog_uses_all_runtime_markdown_with_exact_chinese_titles():
     catalog = skills.skill_catalog()
     markdown_ids = {path.stem for path in SKILLS_DIR.glob("*.md")}
 
-    assert len(catalog) == 9
+    assert len(catalog) == 10
     assert {entry["id"] for entry in catalog} == markdown_ids
     assert {entry["id"]: entry["name"] for entry in catalog} == SKILL_TITLES
     for entry in catalog:

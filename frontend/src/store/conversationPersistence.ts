@@ -149,6 +149,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
           && (m.isLoading || (!m.content?.trim() && !hasReport));
         return {
           ...m,
+          ...(Array.isArray(m.blocks) ? { blocks: publicResearchBlocks(m.blocks) } : {}),
           isLoading: options.preserveLoading ? Boolean(m.isLoading) : false,
           ...(interrupted ? { content: m.content?.trim() ? m.content : zh.chat.savedAnswerInterrupted,
             error: zh.chat.savedAnswerInterrupted, canRetry: true } : {}),

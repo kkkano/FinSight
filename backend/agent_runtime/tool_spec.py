@@ -18,6 +18,7 @@ class ToolSpec:
     invoke: Callable
     financial: bool = False
     enveloped: bool = False
+    max_args_bytes: int = 24_000
 
     def openai(self) -> dict:
         return {"type": "function", "function": {"name": self.name, "description": self.description[:1500],
@@ -29,7 +30,7 @@ class ToolSpec:
         properties = self.parameters.get("properties", {})
         if any(key not in properties for key in args):
             raise ValueError("invalid_tool_arguments")
-        if len(dumps(args)) > 24000:
+        if len(dumps(args).encode("utf-8")) > self.max_args_bytes:
             raise ValueError("tool_arguments_too_large")
         _validate(args, self.parameters)
         return args

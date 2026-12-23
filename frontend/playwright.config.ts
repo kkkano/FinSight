@@ -10,7 +10,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: 'node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4273 --strictPort',
+    command: 'node ./node_modules/vite/bin/vite.js --host 127.0.0.1 --port 4273 --strictPort --bypass-lock',
     port: 4273,
     reuseExistingServer: !process.env.CI,
     stdout: 'pipe',

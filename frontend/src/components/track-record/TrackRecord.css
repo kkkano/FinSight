@@ -1,16 +1,364 @@
 /* 页面级全局样式：须以普通 CSS 引入，CSS Module 的副作用导入会在生产构建中被摇树删除。 */
 
-.track-record-page{height:100dvh;overflow:auto;background:var(--t-bg);padding:32px 28px 40px;color:var(--t-text)}
-.track-record-shell{max-width:var(--t-track-max);margin:0 auto;display:flex;flex-direction:column;gap:20px}
-.track-record-header{display:flex;align-items:flex-end;flex-wrap:wrap;gap:16px}
-.track-record-header h1{font-size:24px;font-weight:600;letter-spacing:-.01em;margin:0}
-.track-record-header p{margin:6px 0 0;font-size:14px;line-height:1.6;color:var(--t-text-2);max-width:620px}
-.track-record-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
-.track-record-number{font-size:34px;font-weight:500;letter-spacing:-.02em;line-height:1.55}
-.track-record-cells{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.track-record-cell{border-radius:10px;padding:12px 14px}
-.track-record-cell strong{font-size:13px;font-weight:500}
-.track-record-cell .num{font-size:26px;font-weight:500}
-@media(max-width:767px){.track-record-page{padding:20px 16px 28px}.track-record-metrics{grid-template-columns:1fr}}
-.track-record-page{font-size:14px;line-height:1.6}
-.track-record-header > div:first-child{flex:1 1 420px}
+.track-record-page {
+  height: 100dvh;
+  overflow: auto;
+  background: var(--t-bg);
+  padding: 28px 32px 44px;
+  color: var(--t-text);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.track-record-shell {
+  max-width: var(--t-track-max, 1080px);
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.track-record-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  padding-bottom: 4px;
+}
+
+.track-record-header > div:first-child {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.track-record-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.track-record-header h1 {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  margin: 0;
+  color: var(--t-text);
+}
+
+.track-record-header p {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--t-text-2);
+  max-width: 640px;
+}
+
+.track-record-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--t-line);
+  background: var(--t-bg-2);
+  color: var(--t-text-2);
+  font-size: 12.5px;
+  width: fit-content;
+}
+
+.track-record-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.track-record-metric-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.track-record-metric-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-text);
+}
+
+.track-record-number {
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.35;
+  margin: 8px 0 4px;
+  color: var(--t-text);
+}
+
+.track-record-charts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.track-record-cells {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.track-record-cell {
+  border-radius: 10px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--t-line) 75%, transparent);
+}
+
+.track-record-cell strong {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.track-record-cell .num {
+  font-size: 24px;
+  font-weight: 600;
+  margin: 2px 0;
+}
+
+.track-record-scope-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.track-record-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.track-record-dropdown {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.track-record-filter-label {
+  font-size: 12px;
+  color: var(--t-text-3);
+  white-space: nowrap;
+}
+
+.track-record-dropdown-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 0 10px 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--t-line-2);
+  background: var(--t-surface);
+  color: var(--t-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.track-record-dropdown-trigger:hover {
+  background: var(--t-hover);
+}
+
+.track-record-dropdown-trigger.is-filtered {
+  border-color: rgb(var(--t-accent) / 0.55);
+  background: var(--t-accent-soft);
+  color: rgb(var(--t-accent));
+}
+
+.track-record-dropdown-caret {
+  color: var(--t-text-3);
+  transition: transform 0.15s ease;
+}
+
+.track-record-dropdown-caret.open {
+  transform: rotate(180deg);
+}
+
+.track-record-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 35;
+  min-width: 196px;
+  max-width: 248px;
+  border-radius: 11px;
+  border: 1px solid var(--t-line-2);
+  background: var(--t-surface);
+  box-shadow: 0 14px 36px -12px rgb(0 0 0 / 28%), 0 2px 8px rgb(0 0 0 / 8%);
+  overflow: hidden;
+}
+
+:root.dark .track-record-popover {
+  box-shadow: 0 18px 44px -10px rgb(0 0 0 / 72%), 0 0 0 1px rgb(255 255 255 / 4%);
+}
+
+.track-record-popover-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--t-line);
+}
+
+.track-record-popover-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--t-text);
+  font-size: 12.5px;
+}
+
+.track-record-popover-search input::placeholder {
+  color: var(--t-text-3);
+}
+
+.track-record-popover-hint {
+  padding: 6px 11px 4px;
+  font-size: 11px;
+  color: var(--t-text-3);
+}
+
+.track-record-popover-list {
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.track-record-popover-divider {
+  margin: 6px 6px 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--t-line);
+  font-size: 11px;
+  color: var(--t-text-3);
+}
+
+.track-record-popover-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--t-text-2);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.track-record-popover-item:hover {
+  background: var(--t-hover);
+  color: var(--t-text);
+}
+
+.track-record-popover-item.selected {
+  background: var(--t-accent-soft);
+  color: var(--t-text);
+  font-weight: 550;
+}
+
+.track-record-popover-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--t-text-3);
+}
+
+.track-record-rules > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 13px 18px;
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--t-text);
+  user-select: none;
+}
+
+.track-record-rules > summary::-webkit-details-marker {
+  display: none;
+}
+
+.track-record-rules > summary .track-record-chevron {
+  color: var(--t-text-3);
+  transition: transform 0.16s ease;
+}
+
+.track-record-rules[open] > summary .track-record-chevron {
+  transform: rotate(180deg);
+}
+
+.track-record-rules-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  padding: 0 18px 16px;
+  border-top: 1px solid var(--t-line);
+  padding-top: 14px;
+}
+
+.track-record-rule-box {
+  background: var(--t-bg-2);
+  border: 1px solid var(--t-line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--t-text-2);
+}
+
+.track-record-rule-box h3 {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--t-text);
+  margin: 0 0 6px;
+}
+
+.track-record-rule-box p + p {
+  margin-top: 6px;
+}
+
+@media (max-width: 1024px) {
+  .track-record-metrics {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
+  .track-record-charts-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 767px) {
+  .track-record-page {
+    padding: 16px 16px 28px;
+  }
+  .track-record-metrics {
+    grid-template-columns: 1fr;
+  }
+  .track-record-rules-body {
+    grid-template-columns: 1fr;
+  }
+}

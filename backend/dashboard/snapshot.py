@@ -264,6 +264,7 @@ async def get_dashboard(
     sym = active_asset.symbol
     fallback_reasons: list[str] = []
     meta_map: dict[str, dict[str, object]] = {}
+    retained: set[str] = set()
 
     def _cache_location(key: str) -> tuple[str, str]:
         if key == "macro_snapshot":
@@ -273,6 +274,27 @@ async def get_dashboard(
         if key in {"market_chart", "revenue_trend", "segment_mix", "sector_weights", "top_constituents", "holdings"}:
             return symbol, "charts"
         return symbol, key
+
+    def _fresh(key: str):
+        # 普通 get 会在刷新前丢弃过期值，保留缓存已有的有限回退窗口。
+        value, stale = dashboard_cache.get_with_stale(*_cache_location(key))
+        return None if stale else value
+
+    def _retain_on_failure(key: str, value):
+        if isinstance(value, dict) and value.get("status") == "empty":
+            return value
+        if value and not isinstance(value, BaseException) and DataResult.from_payload(value).status not in {"missing", "error"}:
+            return value
+        cache_symbol, cache_key = _cache_location(key)
+        previous, _ = dashboard_cache.get_with_stale(cache_symbol, cache_key)
+        if cache_key == "charts" and isinstance(previous, dict):
+            previous = previous.get(key)
+        if not previous or DataResult.from_payload(previous).status not in {"ok", "degraded"}:
+            return value
+        retained.add(key)
+        fallback_reasons.append(f"{key}_refresh_failed")
+        state.debug["cache"][cache_key] = True
+        return previous
 
     def _set_meta(
         key: str,
@@ -286,7 +308,10 @@ async def get_dashboard(
         calc_window: str = "",
     ) -> None:
         cache_symbol, cache_key = _cache_location(key)
-        cached_result = dashboard_cache.get_result(cache_symbol, cache_key)
+        # 图表逐项合并完再写缓存，不能在此提前淘汰同组其余图表。
+        cached_result = None
+        if key not in retained and (cache_key != "charts" or source_type == "cache"):
+            cached_result = dashboard_cache.get_result(cache_symbol, cache_key)
         if source_type in {"cache", "failure_cache"} and cached_result is not None and key in cached_result.meta:
             meta_map[key] = dict(cached_result.meta[key])
             meta_map[key]["cached"] = True
@@ -306,15 +331,21 @@ async def get_dashboard(
         if cached_result is not None:
             meta_map[key]["observed_at"] = cached_result.observed_at
         meta_map[key]["cached"] = source_type in {"cache", "failure_cache"}
+        if key in retained:
+            observed = payload.get("observed_at") if isinstance(payload, dict) else None
+            meta_map[key].update(status="degraded", cached=True, source_type="stale_cache", confidence=0.35,
+                                 observed_at=observed or "", fallback_used=True, fallback_reason=f"{key}_refresh_failed")
 
     # 各分区独立取数，一起启动，沿用每个数据源的缓存、超时和降级策略。
     snapshot_started = time.perf_counter()
-    snapshot = dashboard_cache.get(symbol, "snapshot")
+    snapshot = _fresh("snapshot")
     snapshot_source_type = "cache"
     snapshot_fallback_reason: Optional[str] = None
     if snapshot is None:
         snapshot_source_type = "snapshot"
-        snapshot_task = asyncio.create_task(_run_blocking("fetch_snapshot", fetch_snapshot, sym, asset_type))
+        snapshot_task = asyncio.create_task(_singleflight_call(
+            f"{sym.upper()}:{asset_type}:snapshot", lambda: _run_blocking("fetch_snapshot", fetch_snapshot, sym, asset_type)
+        ))
 
     charts_started = time.perf_counter()
     chart_meta_info: dict[str, tuple[str, str, str]] = {
@@ -330,48 +361,51 @@ async def get_dashboard(
         chart_meta_info["sector_weights"] = ("fmp", "allocation", "")
         chart_meta_info["top_constituents"] = ("fmp", "constituents", "top10")
 
-    charts = dashboard_cache.get(symbol, "charts")
+    charts = _fresh("charts")
     if charts is None:
+        def chart_fetch(name, fn, *args, **kwargs):
+            return _singleflight_call(f"{sym.upper()}:{asset_type}:{name}", partial(_run_blocking, name, fn, *args, **kwargs))
+
         chart_tasks = {
-            "market_chart": _run_blocking("fetch_market_chart", fetch_market_chart, sym, period="1y", interval="1d")
+            "market_chart": chart_fetch("fetch_market_chart", fetch_market_chart, sym, period="1y", interval="1d")
         }
         chart_started_map = {key: time.perf_counter() for key in chart_tasks}
 
         if asset_type == "equity":
-            chart_tasks["revenue_trend"] = _run_blocking("fetch_revenue_trend", fetch_revenue_trend, sym)
-            chart_tasks["segment_mix"] = _run_blocking("fetch_segment_mix", fetch_segment_mix, sym)
+            chart_tasks["revenue_trend"] = chart_fetch("fetch_revenue_trend", fetch_revenue_trend, sym)
+            chart_tasks["segment_mix"] = chart_fetch("fetch_segment_mix", fetch_segment_mix, sym)
             chart_started_map["revenue_trend"] = time.perf_counter()
             chart_started_map["segment_mix"] = time.perf_counter()
         elif asset_type == "etf":
-            chart_tasks["sector_weights"] = _run_blocking("fetch_sector_weights", fetch_sector_weights, sym, asset_type)
-            chart_tasks["holdings"] = _run_blocking("fetch_holdings", fetch_holdings, sym, asset_type, limit=50)
+            chart_tasks["sector_weights"] = chart_fetch("fetch_sector_weights", fetch_sector_weights, sym, asset_type)
+            chart_tasks["holdings"] = chart_fetch("fetch_holdings", fetch_holdings, sym, asset_type, limit=50)
             chart_started_map["sector_weights"] = time.perf_counter()
             chart_started_map["holdings"] = time.perf_counter()
         elif asset_type == "index":
-            chart_tasks["sector_weights"] = _run_blocking("fetch_sector_weights", fetch_sector_weights, sym, asset_type)
-            chart_tasks["top_constituents"] = _run_blocking("fetch_top_constituents", fetch_top_constituents, sym, asset_type, limit=10)
+            chart_tasks["sector_weights"] = chart_fetch("fetch_sector_weights", fetch_sector_weights, sym, asset_type)
+            chart_tasks["top_constituents"] = chart_fetch("fetch_top_constituents", fetch_top_constituents, sym, asset_type, limit=10)
             chart_started_map["sector_weights"] = time.perf_counter()
             chart_started_map["top_constituents"] = time.perf_counter()
 
         chart_results = asyncio.gather(*chart_tasks.values())
 
     news_started = time.perf_counter()
-    news = dashboard_cache.get(symbol, "news")
+    news = _fresh("news")
     news_source_type = "cache"
     news_fallback_reason: Optional[str] = None
     if news is None:
         news_source_type = "news"
-        news_task = asyncio.create_task(_run_blocking(
+        news_task = asyncio.create_task(_singleflight_call(f"{sym.upper()}:news", lambda: _run_blocking(
             "fetch_news",
             fetch_news,
             sym,
             limit=20,
             timeout=_DASHBOARD_NEWS_FETCH_TIMEOUT_SECONDS,
-        ))
+        )))
 
     macro_started = time.perf_counter()
     # macro_snapshot is global (not symbol-specific) — use fixed key to avoid N redundant copies
-    macro_snapshot = dashboard_cache.get("__GLOBAL__", "macro_snapshot")
+    macro_snapshot = _fresh("macro_snapshot")
     macro_source_type = "cache"
     macro_fallback_reason: Optional[str] = None
     if macro_snapshot is None:
@@ -466,7 +500,7 @@ async def get_dashboard(
         v2_tasks: dict[str, asyncio.Task[Any]] = {}
 
         for key, cfg in v2_fetch_config.items():
-            cached = dashboard_cache.get(symbol, key)
+            cached = _fresh(key)
             if cached is not None:
                 if _is_failure_marker(cached):
                     fallback_reason = _failure_reason_from_marker(cached) or f"{key}_unavailable"
@@ -509,7 +543,7 @@ async def get_dashboard(
         g2_source_map: dict[str, str] = {}
         g2_tasks: dict[str, asyncio.Task[Any]] = {}
         for key, cfg in g2_fetch_config.items():
-            cached = dashboard_cache.get(symbol, key)
+            cached = _fresh(key)
             if cached is not None:
                 if _is_failure_marker(cached):
                     fallback_reason = _failure_reason_from_marker(cached) or f"{key}_unavailable"
@@ -556,12 +590,13 @@ async def get_dashboard(
     await asyncio.gather(*pending, return_exceptions=True)
 
     if snapshot is None:
-        snapshot = await snapshot_task
+        snapshot = _retain_on_failure("snapshot", await snapshot_task)
         if snapshot is None:
             snapshot = {}
             snapshot_fallback_reason = "snapshot_unavailable"
             fallback_reasons.append(snapshot_fallback_reason)
-        dashboard_cache.set(symbol, "snapshot", snapshot, ttl=dashboard_cache.TTL_SNAPSHOT)
+        if "snapshot" not in retained:
+            dashboard_cache.set(symbol, "snapshot", snapshot, ttl=dashboard_cache.TTL_SNAPSHOT)
     else:
         state.debug["cache"]["snapshot"] = True
     _set_meta(
@@ -579,6 +614,7 @@ async def get_dashboard(
         charts = {}
         has_any_failure = False
         for key, value in zip(chart_tasks.keys(), results):
+            value = _retain_on_failure(key, value)
             fallback_reason = None
             if value is None:
                 fallback_reason = f"{key}_unavailable"
@@ -600,15 +636,10 @@ async def get_dashboard(
                 calc_window=calc_window,
             )
 
-        # Only cache if we got valid data; never cache empty/failed results
-        if has_any_failure and not charts.get("market_chart"):
-            # All critical data failed — use very short TTL so next request retries
-            dashboard_cache.set(symbol, "charts", charts, ttl=15)
-        elif has_any_failure:
-            # Some non-critical charts failed — short TTL
-            dashboard_cache.set(symbol, "charts", charts, ttl=30)
-        else:
-            dashboard_cache.set(symbol, "charts", charts, ttl=dashboard_cache.TTL_CHARTS)
+        # 复用旧值时不延长原缓存的有效期。
+        if retained.isdisjoint(charts):
+            ttl = 30 if charts.get("market_chart") else 15
+            dashboard_cache.set(symbol, "charts", charts, ttl=ttl if has_any_failure else dashboard_cache.TTL_CHARTS)
     else:
         state.debug["cache"]["charts"] = True
         for key, payload in charts.items():
@@ -627,6 +658,10 @@ async def get_dashboard(
         if v2_tasks:
             task_results = await asyncio.gather(*v2_tasks.values(), return_exceptions=True)
             for key, result in zip(v2_tasks.keys(), task_results):
+                result = _retain_on_failure(key, result)
+                if key in retained:
+                    v2_payload_map[key] = result
+                    continue
                 cfg = v2_fetch_config[key]
                 if isinstance(result, BaseException):
                     fallback_reason = f"{key}_error: {result}"
@@ -713,6 +748,10 @@ async def get_dashboard(
         if g2_tasks:
             g2_results = await asyncio.gather(*g2_tasks.values(), return_exceptions=True)
             for key, result in zip(g2_tasks.keys(), g2_results):
+                result = _retain_on_failure(key, result)
+                if key in retained:
+                    g2_payload_map[key] = result
+                    continue
                 cfg = g2_fetch_config[key]
                 if isinstance(result, BaseException):
                     fallback_reason = f"{key}_error: {result}"
@@ -779,13 +818,16 @@ async def get_dashboard(
         g2_indicator_series = g2_payload_map.get("indicator_series")
 
     if news is None:
-        fetched_news = await news_task
+        fetched_news = _retain_on_failure("news", await news_task)
         if fetched_news is None:
             fetched_news = {"market": [], "impact": []}
             news_fallback_reason = "news_unavailable"
             fallback_reasons.append(news_fallback_reason)
         news = fetched_news
-        dashboard_cache.set(symbol, "news", news, ttl=dashboard_cache.TTL_NEWS)
+        if "news" in retained:
+            retained.update(("news_market", "news_impact"))
+        else:
+            dashboard_cache.set(symbol, "news", news, ttl=dashboard_cache.TTL_NEWS)
     else:
         state.debug["cache"]["news"] = True
 
@@ -809,12 +851,13 @@ async def get_dashboard(
     )
 
     if macro_snapshot is None:
-        macro_snapshot = await macro_task
+        macro_snapshot = _retain_on_failure("macro_snapshot", await macro_task)
         if not isinstance(macro_snapshot, dict) or not macro_snapshot:
             macro_snapshot = {}
             macro_fallback_reason = "macro_snapshot_unavailable"
             fallback_reasons.append(macro_fallback_reason)
-        dashboard_cache.set("__GLOBAL__", "macro_snapshot", macro_snapshot, ttl=dashboard_cache.TTL_MACRO)
+        if "macro_snapshot" not in retained:
+            dashboard_cache.set("__GLOBAL__", "macro_snapshot", macro_snapshot, ttl=dashboard_cache.TTL_MACRO)
     else:
         state.debug["cache"]["macro_snapshot"] = True
 
@@ -833,6 +876,8 @@ async def get_dashboard(
     macro_fallback_reason = meta_map["macro_snapshot"].get("fallback_reason")
     for key, meta in meta_map.items():
         cache_symbol, cache_key = _cache_location(key)
+        if key in retained or (cache_key == "charts" and not retained.isdisjoint(charts)):
+            continue
         dashboard_cache.update_meta(cache_symbol, cache_key, key, meta)
 
     raw_data = {

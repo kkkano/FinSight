@@ -9,12 +9,14 @@ import logging
 import re
 import time
 
-from backend.services.run_context import RunContext, run_context_scope
+from backend.services.run_context import RunCancelledError, RunContext, run_context_scope
 
 from .citations import references
 from .context import dumps
+from .events import AnswerStream
 from .loop import AgentSpec, run
 from .limits import CapacityExceeded
+from .presentation import published_artifacts, review_view
 from .verifier import REVIEW_TIMEOUT_SECONDS, review_answer, should_review
 
 logger = logging.getLogger(__name__)
@@ -96,7 +98,7 @@ async def _generate_answer(runtime):
 
 
 async def _review(runtime, answer):
-    review = await review_answer(runtime, answer, model=runtime.role_models.get("reviewer"),
+    review = await review_answer(review_view(runtime), answer, model=runtime.role_models.get("reviewer"),
                                  max_seconds=min(REVIEW_TIMEOUT_SECONDS, runtime.context.remaining_seconds))
     runtime.reviews.append(review)
     return review
@@ -115,9 +117,27 @@ async def _continue_answer(runtime, review, pending, revise):
     task = {"instruction": instruction, "existing_answer": runtime.root_content, "additional_user_messages": pending}
     if review:
         task["review"] = review
-    spec = AgentSpec(agent_id=agent_id, max_turns=4, tools=runtime.registry.available("root", "research_lead"))
+    spec = AgentSpec(agent_id=agent_id, max_turns=4, emit_reasoning=not revise,
+                     tools=runtime.registry.available("root", "research_lead"))
     return await _within_budget(runtime, min(120, runtime.context.remaining_seconds * .65),
                                 lambda: run(runtime, spec, dumps(task), transcript=transcript))
+
+
+async def _commit_revision(runtime, stream, review_id, sink):
+    originals = [key for key, block in sink.blocks.items()
+                 if block["kind"] in {"text", "artifact"} and block.get("content_phase") != "progress"]
+    version = {"revision_id": "report_revision_" + review_id, "revision_of": originals,
+               "review_id": review_id, "revision": 1, "content_phase": "answer"}
+    blocks = [{**block, **version} for block in stream.blocks.values() if block.get("content_phase") != "progress"]
+    artifact_ids = [block["artifact"]["artifact_id"] for block in blocks if block["kind"] == "artifact"]
+    content = stream.content
+    runtime.data.commit_artifact_revision(stream.data, artifact_ids)
+    runtime.unknown_artifact_refs.extend(stream.assembler.unknown_artifact_refs)
+    runtime.report_revision = {**version, "content": content, "original": runtime.root_content}
+    # 兼容只识别单段修订事件的客户端，新客户端按 blocks 一次切换整组。
+    first_text_id = next(block["id"] for block in blocks if block["kind"] == "text")
+    await runtime.emit("content.revised", {**version, "block_id": first_text_id,
+                                            "text": content, "blocks": blocks})
 
 
 async def review_delivery(runtime, result, sink):
@@ -134,23 +154,33 @@ async def review_delivery(runtime, result, sink):
     if runtime.ui_context.get("retry_review_only") or not (pending or missing or revise):
         return result
     phase = "revision" if revise else "continuation"
+    if revise:
+        stream = runtime.revision_stream = AnswerStream(runtime, revision=True)
     try:
         continuation = await _continue_answer(runtime, review, pending, revise)
+    except RunCancelledError:
+        raise
     except TimeoutError:
         return {**result, "stopped": f"{phase}_deadline"}
     except CapacityExceeded as exc:
         if str(exc) != "run_token_budget_exhausted":
             raise
         return {**result, "stopped": f"{phase}_token_budget"}
+    except Exception as exc:
+        if not revise:
+            raise
+        logger.warning("修订未完成，保留原版报告 error_type=%s", type(exc).__name__)
+        return {**result, "stopped": "revision_failed"}
+    finally:
+        runtime.revision_stream = None
     if review is None:
         return continuation
-    if revise and continuation["stopped"] == "completed":
-        original = runtime.root_content
-        runtime.report_revision = {"content": continuation["summary"], "original": original, "review_id": review["review_id"]}
-        await runtime.emit("content.revised", {"block_id": "report_revision_" + review["review_id"],
-            "text": continuation["summary"], "revision": 1, "content_phase": "answer", "review_id": review["review_id"],
-            "revision_of": [key for key, block in sink.blocks.items()
-                            if block["kind"] == "text" and block.get("content_phase") == "answer"]})
+    if revise:
+        if continuation["stopped"] != "completed":
+            return {**result, "stopped": continuation["stopped"]}
+        if not stream.content.strip():
+            return {**result, "stopped": "revision_empty"}
+        await _commit_revision(runtime, stream, review["review_id"], sink)
     answer = runtime.report_revision["content"] if runtime.report_revision else runtime.root_content
     await _review(runtime, answer)
     return continuation
@@ -174,7 +204,7 @@ def build_report(runtime, response, quality):
             "citations": citations, "report_quality": quality,
             "meta": {"runtime": "agent_runtime", "model": runtime.model.config.model,
                      "run_id": runtime.context.run_id, "session_id": runtime.session_id,
-                     "artifacts": deepcopy(runtime.data.artifacts),
+                     "artifacts": deepcopy(published_artifacts(runtime.data)),
                      "reviews": deepcopy(runtime.reviews),
                      "report_revision": deepcopy(runtime.report_revision),
                      "source_count": len(citations), "report_quality": quality}}
@@ -186,7 +216,7 @@ async def completed_event(runtime, result, sink, deps):
     review = runtime.reviews[-1] if runtime.reviews else None
     cited = references(response, runtime.data.sources)
     selected = set(cited["resolved"])
-    for artifact in runtime.data.artifacts:
+    for artifact in published_artifacts(runtime.data):
         for value in artifact.get("source_refs", []):
             key = str(value)
             if key in runtime.data.sources:
@@ -198,11 +228,16 @@ async def completed_event(runtime, result, sink, deps):
         latest_attempts[key] = row
     errors = [row for row in latest_attempts.values() if row.get("status") == "error"]
     reasons = []
+    if runtime.unknown_artifact_refs:
+        reasons.append({"code": "unknown_artifact_refs", "severity": "warn",
+                        "artifact_ids": list(dict.fromkeys(runtime.unknown_artifact_refs))})
     if cited["unknown"]:
         reasons.append({"code": "unknown_citations", "severity": "warn", "source_ids": cited["unknown"]})
     if errors:
         reasons.append({"code": "partial_tool_failure", "severity": "warn", "count": len(errors)})
-    if result["stopped"] != "completed":
+    if result["stopped"] in {"revision_failed", "revision_empty"}:
+        reasons.append({"code": result["stopped"], "severity": "warn"})
+    elif result["stopped"] != "completed":
         reasons.append({"code": "run_budget_exhausted", "severity": "warn"})
     coverage = review.get("coverage") if isinstance(review, dict) else None
     has_coverage = isinstance(coverage, list) and len(coverage) > 0

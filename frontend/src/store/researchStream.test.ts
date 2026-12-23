@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { answerForReview, applyResearchEvent, emptyResearchStream, normalizeRuntimeEvent, publicResearchBlocks, researchFailureMessage, researchQualityMessage, researchText } from './researchStream';
-import type { RuntimeEvent } from '../types/runtime';
+import { answerForReview, answerVersion, applyResearchEvent, emptyResearchStream, normalizeRuntimeEvent, publicResearchBlocks, researchFailureMessage, researchQualityMessage, researchText } from './researchStream';
+import type { ResearchBlock, RuntimeEvent } from '../types/runtime';
 
 const event = (seq: number, delta: string, extras: Partial<RuntimeEvent> = {}): RuntimeEvent => ({
   type: 'content.delta', run_id: 'run-a', session_id: 'session-a', stream_epoch: 'epoch-a', seq,
@@ -8,9 +8,54 @@ const event = (seq: number, delta: string, extras: Partial<RuntimeEvent> = {}): 
 });
 
 describe('research stream identity and recovery', () => {
+  it.each([
+    ['tool.started', 'empty', 'running'], ['tool.failed', 'error', 'error'], ['tool.result', 'empty', 'empty'],
+    ['tool.result', 'ok', 'partial'],
+  ])('projects %s / %s without losing facts or changing the envelope', (type, status, ui_status) => {
+    const display = { status, provider: 'BEA', fallback_used: true, degraded_quality: true, missing_sources: ['BLS'] };
+    const event = normalizeRuntimeEvent({ type, payload: { display } });
+    expect(event?.payload.display).toEqual({ ...display, ui_status });
+    expect(display).not.toHaveProperty('ui_status');
+  });
+
+  it('keeps a limited primary successful and switches only with a recorded fallback', () => {
+    const project = (fallback_used: boolean) => normalizeRuntimeEvent({ schema_version: 2, type: 'tool_end', runtime_type: 'tool.result',
+      display: { status: 'ok', degraded_quality: true, fallback_used, result: '查询失败' } })?.payload.display;
+    expect(project(false)).toMatchObject({ ui_status: 'done' });
+    expect(project(true)).toMatchObject({ ui_status: 'fallback' });
+  });
+
   const review = { status: 'completed', review_id: 'review-1', verdict: 'revise',
     findings: [{ quote: '价格 10.25', issue: '数字不符', evidence: '报价为 10.5', suggestion: '按报价修订' }],
     coverage: [{ requirement: '走势图', met: false }] };
+
+  it('replaces a plan in place and keeps it independent of the answer across replay and recovery', () => {
+    const first = [{ title: '比较两家公司自由现金流', status: 'in_progress' }];
+    const revised = [{ title: '核对财报截止日', status: 'completed' }, { title: '换算为同一币种', status: 'in_progress' }];
+    const plan = (seq: number, steps: unknown) => event(seq, '', { type: 'plan.updated', agent_id: 'root', payload: { steps } });
+    let state = applyResearchEvent(emptyResearchStream('run-a'), event(1, '分析正文'));
+    state = applyResearchEvent(state, plan(2, first));
+    state = applyResearchEvent(state, plan(3, revised));
+    expect(state.blocks).toHaveLength(2);
+    expect(state.blocks[1]).toMatchObject({ id: 'research-plan', kind: 'plan', steps: revised, seq: 2, revision: 2 });
+    expect(applyResearchEvent(state, plan(2, first))).toBe(state);
+    expect(applyResearchEvent(state, plan(3, revised))).toBe(state);
+    const restored = applyResearchEvent(state, event(4, '', { type: 'snapshot.reset', payload: { blocks: state.blocks } }));
+    expect(restored.blocks).toEqual(state.blocks);
+    expect(researchText(restored.blocks)).toBe('分析正文');
+    expect(applyResearchEvent(restored, plan(5, [])).blocks).toEqual([state.blocks[0]]);
+  });
+
+  it('rejects invalid task states and child plans without overwriting the active plan', () => {
+    const plan = event(1, '', { type: 'plan.updated', payload: { steps: [{ title: '查对区间', status: 'pending' }] } });
+    const state = applyResearchEvent(emptyResearchStream('run-a'), plan);
+    const invalid = [{ title: '不可靠的完成状态', status: 'done' }];
+    expect(applyResearchEvent(state, { ...plan, seq: 2, payload: { steps: invalid } }).blocks).toBe(state.blocks);
+    expect(applyResearchEvent(state, { ...plan, seq: 3, agent_id: 'child', payload: { steps: [] } }).blocks).toBe(state.blocks);
+    const reset = applyResearchEvent(state, event(4, '', { type: 'snapshot.reset',
+      payload: { blocks: [{ ...state.blocks[0], steps: invalid }, { ...state.blocks[0], agent_id: 'child' }] } }));
+    expect(reset.blocks).toEqual([]);
+  });
 
   it('replays review events once without changing any answer characters or regressing a completed review', () => {
     const original = '价格 10.25；\n原始 h_value 与空格  保留。';
@@ -132,6 +177,82 @@ describe('research stream identity and recovery', () => {
     expect(normalizeRuntimeEvent({ schema_version: 2, type: 'token', runtime_type: 'content.delta', content: '一次', block_id: 'b', seq: 1 }))
       .toMatchObject({ type: 'content.delta', payload: { delta: '一次', block_id: 'b' } });
     expect(normalizeRuntimeEvent({ type: 'token', content: 'legacy' })).toBeNull();
+  });
+
+  it('按定位顺序恢复两图一表和四段正文，整组修订复用产物且切换时不串版', () => {
+    const charts = [
+      { artifact_id: 'chart_1111111111111111', kind: 'chart', title: 'A' },
+      { artifact_id: 'chart_2222222222222222', kind: 'chart', title: 'B' },
+      { artifact_id: 'table_3333333333333333', kind: 'table', title: '表' },
+    ] as const;
+    let state = emptyResearchStream('run-a');
+    let seq = 0;
+    const send = (type: string, payload: Record<string, unknown>) => {
+      state = applyResearchEvent(state, event(++seq, '', { type, payload }));
+    };
+    const order = (blocks: ResearchBlock[], original = false) => answerVersion(blocks, original).map((block) =>
+      block.kind === 'artifact' ? block.artifact.title : block.kind === 'text' ? block.content.trim() : block.id);
+    const oldOrder = ['一', 'A', '二', 'B', '三', '表', '四'];
+    const newOrder = ['修订一', 'B', '修订二', 'A', '修订三', '表', '修订四'];
+    for (const title of ['废弃图', 'B', 'A', '表']) send('tool.result', { output_preview: { title } });
+    expect(state.blocks).toHaveLength(0);
+    for (const [index, text] of ['一\n\n', '二', '\n三', '四'].entries()) {
+      send('content.delta', { block_id: `t-${index}`, delta: text });
+      expect(order(state.blocks)).toEqual(oldOrder.slice(0, 2 * index + 1));
+      if (index < 3) send('artifact.ready', { block_id: `a-${index}`, artifact: charts[index], content_phase: 'answer' });
+      if (index === 1) send('snapshot.reset', { blocks: JSON.parse(JSON.stringify(state.blocks)) });
+    }
+    const originals = state.blocks.map((block) => block.id);
+    for (const block_id of originals) send('content.block_finished', { block_id, content_phase: 'answer', completion_status: 'complete', finish_reason: 'stop' });
+    expect(order(state.blocks)).toEqual(oldOrder);
+    expect(researchText(state.blocks)).toBe('一\n\n二\n\n三\n\n四');
+    const group = { revision: 1, revision_id: 'new', revision_of: originals, review_id: 'check', content_phase: 'answer' };
+    const revised = newOrder.map((value, index) => {
+      const artifact = charts.find((item) => item.title === value);
+      return { ...group, id: `new-${index}`, ...(artifact ? { kind: 'artifact', artifact } : { kind: 'text', content: value }) };
+    });
+    send('content.revised', { ...group, blocks: [...revised, { kind: 'artifact' }] });
+    expect(order(state.blocks)).toEqual(oldOrder);
+    send('content.revised', { ...group, blocks: revised });
+    send('content.revised', { ...group, blocks: revised });
+    const committed = state.blocks;
+    send('snapshot.reset', { blocks: JSON.parse(JSON.stringify(committed)) });
+    for (const blocks of [committed, state.blocks, publicResearchBlocks(JSON.parse(JSON.stringify(state.blocks)))]) {
+      expect(blocks).toHaveLength(14);
+      expect(order(blocks)).toEqual(newOrder);
+      expect(order(blocks, true)).toEqual(oldOrder);
+      expect(researchText(blocks)).toBe('修订一\n\n修订二\n\n修订三\n\n修订四');
+      expect(answerForReview(blocks, 'check', '')).toBe('一\n\n二\n\n三\n\n四');
+      expect(JSON.stringify(blocks)).not.toContain('废弃图');
+    }
+  });
+
+  it('图解与文字共享结算字段，进展图退出正文，旧图按实体 ID 恢复', () => {
+    const artifact = { artifact_id: 'svg_aaaaaaaaaaaaaaaa', kind: 'svg', title: '示意' };
+    const version = { review_id: 'review', revision_id: 'new', revision_of: ['old'] };
+    let state = applyResearchEvent(emptyResearchStream(), event(1, '', { type: 'artifact.ready',
+      payload: { block_id: 'figure', artifact, content_phase: 'answer', ...version } }));
+    expect(state.blocks[0]).toMatchObject({ id: 'figure', kind: 'artifact', artifact, ...version });
+    state = applyResearchEvent(state, event(2, '', { type: 'content.block_finished',
+      payload: { block_id: 'figure', content_phase: 'progress', finish_reason: 'tool_calls', completion_status: 'complete' } }));
+    expect(state.blocks[0]).toMatchObject({ ...version, kind: 'artifact', content_phase: 'progress', finish_reason: 'tool_calls', completion_status: 'complete' });
+    expect(answerVersion(state.blocks)).toEqual([]);
+    state = applyResearchEvent(state, event(3, '', { type: 'artifact.ready', payload: { artifact } }));
+    expect(answerVersion(state.blocks)).toEqual([expect.objectContaining({ id: artifact.artifact_id, artifact })]);
+    const history = [{ kind: 'artifact', artifact, revision: 1 }] as ResearchBlock[];
+    expect(publicResearchBlocks(history)[0].id).toBe(artifact.artifact_id);
+  });
+
+  it('跨片续写保留首片标志，跨图时恢复段间空行', () => {
+    let state = applyResearchEvent(emptyResearchStream(), event(1, '首段'));
+    state = applyResearchEvent(state, event(2, '', { payload: { block_id: 'continued', delta: '续', continuation: true } }));
+    state = applyResearchEvent(state, event(3, '', { payload: { block_id: 'continued', delta: '写', continuation: false } }));
+    state = applyResearchEvent(state, event(4, '', { type: 'content.block_finished',
+      payload: { block_id: 'continued', completion_status: 'partial', finish_reason: 'length' } }));
+    expect(state.blocks[1]).toMatchObject({ continuation: true, completion_status: 'partial' });
+    state = applyResearchEvent(state, event(5, '', { type: 'artifact.ready', payload: { artifact_id: 'img', kind: 'image' } }));
+    state = applyResearchEvent(state, event(6, '', { payload: { block_id: 'last', delta: '下一段' } }));
+    expect(researchText(state.blocks)).toBe('首段续写\n\n下一段');
   });
 
   it('uses structured codes instead of parsing or exposing terminal prose', () => {

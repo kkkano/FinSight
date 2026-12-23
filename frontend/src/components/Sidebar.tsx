@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Command,
   Plus,
@@ -19,6 +19,7 @@ import { useStore, type ConversationSummary } from '../store/useStore';
 import { useWatchlist } from '../hooks/useWatchlist';
 import { cleanConversationTitle, conversationTimeHint, groupConversations, recentConversationView } from '../utils/conversationHistory';
 import { ConversationDeleteDialog } from './chat/ConversationDeleteDialog';
+import { BRAND_LOGO_URL } from '../constants/brand';
 
 interface SidebarProps {
   onSettingsClick?: () => void;
@@ -78,7 +79,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   const groups = groupConversations(conversationSummaries);
   const recent = recentConversationView(groups, sessionId, collapsedGroups);
 
-  const compactMobile = !isMobileOpen;
+  const compactMobile = false;
   const activeKey = currentView ?? (
     location.pathname.startsWith('/track-record') ? 'track-record' : location.pathname.startsWith('/today')
       ? 'today'
@@ -87,8 +88,19 @@ const Sidebar: React.FC<SidebarProps> = ({
         : 'chat'
   );
 
-
   const closeMobile = () => onMobileClose?.();
+
+  useEffect(() => {
+    if (!isMobileOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onMobileClose?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMobileOpen, onMobileClose]);
 
   const toggleRecent = () => {
     const collapsed = !recentCollapsed;
@@ -135,29 +147,36 @@ const Sidebar: React.FC<SidebarProps> = ({
   return (
     <>
       {isMobileOpen && (
-        <div className="fixed inset-0 z-30 bg-black/50 lg:hidden" onClick={closeMobile} aria-hidden="true" />
+        <div
+          data-testid="mobile-sidebar-backdrop"
+          className="fixed inset-0 z-30 bg-black/55 lg:hidden"
+          onClick={closeMobile}
+          aria-hidden="true"
+        />
       )}
       <aside
         data-testid="sidebar"
+        data-mobile-open={isMobileOpen ? 'true' : 'false'}
         role="navigation"
         aria-label="主导航栏"
         className={[
           'relative z-40 flex h-full w-[240px] shrink-0 flex-col border-r border-t-border px-3 py-4',
-          'max-lg:fixed max-lg:inset-y-0 max-lg:left-0',
-          compactMobile ? 'max-lg:w-14 max-lg:px-2' : 'max-lg:w-[240px]',
+          isMobileOpen
+            ? 'max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:flex max-lg:w-[260px] max-lg:max-w-[85vw] max-lg:shadow-2xl'
+            : 'max-lg:hidden',
         ].join(' ')}
         style={{ background: 'var(--t-bg-2)' }}
       >
         <div className="flex h-9 items-center justify-between px-2">
           <button
             type="button"
-            onClick={compactMobile ? onMobileOpen : undefined}
+            onClick={isMobileOpen ? closeMobile : onMobileOpen}
             className="flex min-w-0 items-center gap-2.5 text-left"
-            aria-label={compactMobile ? '展开导航菜单' : 'FinSight 首页'}
+            aria-label="FinSight 首页"
             title="FINSIGHT"
           >
-            <img src="/logo.svg?v=8672cb27dc15" alt="" aria-hidden="true" className="h-7 w-7 shrink-0 rounded-lg shadow-sm" />
-            <span className={`${compactMobile ? 'max-lg:hidden' : ''} text-[15px] font-semibold tracking-tight text-t-text`}>
+            <img src={BRAND_LOGO_URL} alt="" aria-hidden="true" className="h-7 w-7 shrink-0" />
+            <span className="text-[15px] font-semibold tracking-tight text-t-text">
               FinSight
             </span>
           </button>
@@ -165,7 +184,7 @@ const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={closeMobile}
-              className="hidden h-9 w-9 items-center justify-center rounded-md text-t-text3 hover:bg-t-hover hover:text-t-text max-lg:flex"
+              className="hidden h-11 w-11 items-center justify-center rounded-md text-t-text3 hover:bg-t-hover hover:text-t-text max-lg:flex"
               aria-label="收起导航菜单"
             >
               <X size={16} />

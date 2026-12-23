@@ -9,10 +9,10 @@ import time
 import uuid
 import re
 from pathlib import Path
-from copy import deepcopy
+from copy import copy, deepcopy
 from functools import wraps
 from threading import Lock, RLock
-from typing import Any
+from typing import Any, Literal
 
 from .adapters.catalog import TOOL_KINDS
 from .context import dumps
@@ -108,8 +108,9 @@ def _parent_refs(inputs: dict) -> list[str]:
 
 
 class RunData:
-    def __init__(self, owner: str, session_id: str, run_id: str, query: str):
+    def __init__(self, owner: str, session_id: str, run_id: str, query: str, *, require_artifact_publication: bool = False):
         self.owner, self.session_id, self.run_id, self.query = owner, session_id, run_id, query
+        self._require_artifact_publication = require_artifact_publication
         self.source_aliases: dict[str, str] = {}
         self.handle_aliases: dict[str, str] = {}
         self._source_identities: dict[str, str] = {}
@@ -124,6 +125,8 @@ class RunData:
         self.sources: dict[str, dict] = {}
         self._source_links: dict[str, list[str]] = {}
         self.artifacts: list[dict] = []
+        self.artifact_meta: dict[str, dict] = {}
+        self._published: dict[str, dict] = {}
         self.prior_artifacts: list[dict] = []
         self.steps: list[dict] = []
         self.results: dict[str, dict] = {}
@@ -135,13 +138,75 @@ class RunData:
             return self._mutation_version > self._saved_version
 
     @_locked
-    def add_artifact(self, artifact: dict) -> bool:
-        artifact_id = artifact.get("artifact_id")
-        if any(item.get("artifact_id") == artifact_id for item in self.artifacts):
+    def add_artifact(self, artifact: dict, *, owner_agent_id: str = "root", turn_index: int = 0,
+                     call_index: int = 0, lifecycle: Literal["staged", "published", "superseded", "discarded"] = "staged",
+                     replaces_artifact_id: str | None = None) -> bool:
+        artifact_id = artifact["artifact_id"]
+        previous = self.artifact_meta.get(replaces_artifact_id)
+        if previous and replaces_artifact_id != artifact_id and previous["lifecycle"] != "superseded":
+            previous["lifecycle"] = "superseded"
+            self._published.pop(replaces_artifact_id, None)
+            self._mutation_version += 1
+        if artifact_id in self.artifact_meta:
             return False
         self.artifacts.append(artifact)
+        self.artifact_meta[artifact_id] = {"owner_agent_id": owner_agent_id, "turn_index": turn_index,
+            "call_index": call_index, "lifecycle": lifecycle, "supersedes": replaces_artifact_id}
+        if lifecycle == "published":
+            self._published[artifact_id] = artifact
         self._mutation_version += 1
         return True
+
+    @_locked
+    def placeable_artifacts(self) -> dict[str, dict]:
+        return {item["artifact_id"]: item for item in self.artifacts
+                if self.artifact_meta[item["artifact_id"]]["lifecycle"] in {"staged", "published"}}
+
+    @_locked
+    def mark_artifact_published(self, artifact_id: str) -> None:
+        meta = self.artifact_meta.get(artifact_id)
+        if meta and meta["lifecycle"] == "staged":
+            self._published[artifact_id] = self.placeable_artifacts()[artifact_id]
+            meta["lifecycle"] = "published"
+            self._mutation_version += 1
+
+    @_locked
+    def published_artifacts(self) -> list[dict]:
+        return list(self._published.values())
+
+    @_locked
+    def fallback_stageable_artifacts(self, owner_agent_id: str = "root") -> list[dict]:
+        def position(item):
+            meta = self.artifact_meta[item["artifact_id"]]
+            return meta["turn_index"], meta["call_index"]
+
+        staged = []
+        for item in self.artifacts:
+            meta = self.artifact_meta[item["artifact_id"]]
+            if meta["owner_agent_id"] == owner_agent_id and meta["lifecycle"] == "staged":
+                staged.append(item)
+        return sorted(staged, key=position)
+
+    @_locked
+    def artifact_draft(self) -> RunData:
+        """渲染和修订共享只读资料，独立记录产物及替代关系，避免提前改动已发布版本。"""
+        draft = copy(self)
+        draft.artifacts = self.artifacts.copy()
+        draft.artifact_meta = deepcopy(self.artifact_meta)
+        draft._published = self._published.copy()
+        return draft
+
+    @_locked
+    def commit_artifact_revision(self, draft: RunData, artifact_ids: list[str]) -> None:
+        available = draft.placeable_artifacts()
+        published = {key: available[key] for key in artifact_ids}
+        for key, meta in draft.artifact_meta.items():
+            if key in published:
+                meta["lifecycle"] = "published"
+            elif meta["lifecycle"] == "published":
+                meta["lifecycle"] = "discarded"
+        self.artifacts, self.artifact_meta, self._published = draft.artifacts, draft.artifact_meta, published
+        self._mutation_version += 1
 
     @_locked
     def record(self, tool: str, inputs: dict, output: Any, *, status: str = "success", envelope=None, kind: str | None = None) -> str:
@@ -454,7 +519,11 @@ class RunData:
 
     @_locked
     def snapshot(self) -> dict:
-        snapshot = {"records": self.records, "sources": self.sources, "artifacts": self.artifacts,
+        # 正式回答按放置顺序续研；直接使用绘图函数的旧调用方没有发布轮。
+        artifacts = self.published_artifacts()
+        if not self._require_artifact_publication and not artifacts:
+            artifacts = self.fallback_stageable_artifacts()
+        snapshot = {"records": self.records, "sources": self.sources, "artifacts": artifacts,
                          "prior_artifacts": self.prior_artifacts,
                          "source_links": self._source_links, "record_expires_at": self.record_expires_at}
         snapshot.update(reference_style="integer", source_aliases=self.source_aliases,

@@ -321,6 +321,7 @@ class FixtureRuntime:
         self.report_title = None
         self.report_revision, self.reviews, self.ui_context = None, [], {}
         self.observed_tickers, self.actions = [], {}
+        self.unknown_artifact_refs = []
         self.tool_count = 0
         self.registry = SimpleNamespace(attempts=[])
         self.data = SimpleNamespace(sources={}, artifacts=[], results={}, save=lambda: None)

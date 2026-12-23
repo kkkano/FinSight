@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 
 _PRIVATE = re.compile(r"api.?key|secret|password|authorization|cookie|access.?token|refresh.?token|signature|private.?key|reasoning_content|system_prompt|(?:^|[-_])(?:token|reasoning|reasoning_details)(?:$|[-_])", re.I)
@@ -60,12 +60,30 @@ _ERRORS = {
     "dataset_table_required": ("资料里有多张表，需要先选一张。", "按返回的表名选择需要的数据。"),
     "tool_not_allowed": ("这项工具当前不可用。", "可以换一种查询方式。"),
     "tool_provider_error": ("数据源没有返回结果。", "可以换个来源再查。"),
+    "unsupported_payload": ("数据源返回的格式无法读取。", "可先查看原始资料，或改用其他来源。"),
+    "invalid_tool_arguments": ("查询参数不符合工具要求。", "请核对标的、时间范围和必填参数。"),
+    "fred_data_unavailable": ("FRED 暂未返回所需的宏观指标。", "请检查指标和数据源配置，或查阅官方发布。"),
+    "provider_rate_limited": ("Yahoo 财经暂时限制了请求。", "稍后重试这项查询。"),
+    "no_calendar_events": ("未能确认标的的事件日历。", "可到发行方官网核对分红和财报安排。"),
+    "economic_calendar_unavailable": ("暂时无法读取官方经济日程。", "请到各机构官网核对发布时间。"),
+    "no_option_chain_available": ("数据源未提供可用的期权到期日。", "请核对标的或查看交易所的期权列表。"),
+    "empty_option_chain": ("所选到期日的期权链没有报价。", "请换一个到期日查询。"),
+    "spot_price_unavailable": ("缺少标的价格，无法计算期权指标。", "待行情恢复后再试。"),
+    "news_source_unavailable": ("暂时无法获取新闻。", "可从公开报道或发行方公告核实。"),
+    "technical_snapshot_unavailable": ("暂时无法计算技术指标。", "请检查日线数据是否完整。"),
+    "insufficient_points": ("可用行情不足以计算所需指标。", "可延长查询区间后再试。"),
+    "no_kline_data": ("当前时间范围内缺少可用行情。", "可更换查询区间或行情来源。"),
     "report_persistence_failed": ("报告已生成，但保存失败了。", "先保留当前页面，稍后再试。"),
     "research_capacity_exhausted": ("已有研究正在进行。", "等当前研究完成后再发送新问题。"),
     "model_empty_response": ("模型未返回可展示的回答。", "请重试本次问题。"),
     "tool_timeout": ("数据源未在本次限时内返回结果。", "可以换用其他来源，或稍后重试此项查询。"),
     "market_data_unavailable": ("行情来源暂时不可用。", "稍后重试，或选择其他来源。"),
+    "dataset_not_found_in_this_run": ("这份资料在本轮研究中不可用。", "请使用本轮成功取得的资料句柄，或重新获取所需资料。"),
     "chart_columns_missing": ("所选图表字段不在这份数据中。", "先查看数据表的实际列名，再选择对应日期和数值列。"),
+    "svg_validation_failed": ("图解未通过静态 SVG 校验。", "请按诊断位置修正画布或图形，仅使用静态元素和图内引用后重试。"),
+    "svg_binding_unresolved": ("图解中的数值无法从所选资料读取。", "请核对占位符、资料句柄、表名、行和字段后重试。"),
+    "svg_binding_required": ("带真实数值的图解必须绑定资料句柄。", "请在 bindings 中声明资料句柄和字段，并在文本中使用 {{key}} 占位符后重试。"),
+    "svg_unbound_numeric_literal": ("图解文本中存在未绑定资料句柄的金融数值。", "请将真实金融数值改为 {{key}} 占位符并通过 bindings 绑定已授权句柄，或改为纯概念性表述后重试。"),
     "comparison_common_dates_missing": ("这些标的没有足够的共同日期数据。", "使用相同区间重新取得行情。"),
     "comparison_basis_mismatch": ("数据的币种或复权口径不一致。", "使用同一口径重新获取数据。"),
     "ytd_baseline_unavailable": ("缺少年初前最后交易日的基准价格。", "补充去年末的日线数据后再计算年初至今表现。"),
@@ -82,7 +100,7 @@ def safe_code(value: object) -> str:
 
 def error_info(value: object, *, output: dict | None = None) -> dict:
     code = safe_code(value)
-    reason, action = _ERRORS.get(code, ("这次处理出错了。", "已有数据会保留，可以重试。"))
+    reason, action = _ERRORS.get(code, ("未能完成这项操作。", "请稍后重试。"))
     if code.startswith("model_http_") and code not in _ERRORS:
         reason, action = "模型服务这次没有响应成功。", "检查模型服务状态和账户配置后重试。"
     if code == "analysis_capacity_insufficient" and output:
@@ -90,6 +108,28 @@ def error_info(value: object, *, output: dict | None = None) -> dict:
         if type(available) is int and type(required) is int:
             reason = f"计算暂时无法开始：需要 {required} MiB 可用内存，当前有 {available} MiB。"
     return {"error_code": code, "reason": reason, "recovery_action": action}
+
+
+def recovery_links(name, data: dict, arguments: dict, ui_status: str) -> list[dict]:
+    """人工核对入口独立于已查证的资料，不参与引用编号分配。"""
+    if ui_status == "done":
+        return []
+    if name == "get_economic_events":
+        links = data.get("recovery_links")
+        return safe_preview(links) if isinstance(links, list) else []
+    ticker = arguments.get("ticker") or arguments.get("symbol") or data.get("ticker")
+    if not isinstance(ticker, str) or not ticker.strip():
+        return []
+    symbol = quote(ticker.strip().upper(), safe="")
+    if name == "get_option_chain_metrics":
+        return [{"title": "在 Yahoo 财经核对期权链", "url": f"https://finance.yahoo.com/quote/{symbol}/options/"},
+                {"title": "在 Cboe 核对期权链", "url": f"https://www.cboe.com/data/quotes/{symbol.lower()}/options"}]
+    if name == "get_event_calendar":
+        return [{"title": "核对分红记录", "url": f"https://finance.yahoo.com/quote/{symbol}/history/?filter=div"},
+                {"title": "核对财报日历", "url": f"https://finance.yahoo.com/calendar/earnings/?symbol={symbol}"}]
+    if name in {"get_stock_price", "get_quote", "get_stock_historical_data", "get_price_history", "get_technical_snapshot"}:
+        return [{"title": "核对历史行情", "url": f"https://finance.yahoo.com/quote/{symbol}/history/"}]
+    return []
 
 
 def exception_code(exc: Exception) -> str:
@@ -135,6 +175,11 @@ def clean_text(value: str, limit: int = 600) -> str:
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
+def visual_text(value: str) -> str:
+    """图解的标题、说明或诊断也可能包含模型复制的 XML。"""
+    return "[图形标记已隐藏]" if re.search(r"<[a-zA-Z/!?]", value) else value
+
+
 def safe_preview(value, *, max_chars: int = 5000):
     remaining = [max_chars]
     def project(item, depth=0):
@@ -168,9 +213,21 @@ def safe_preview(value, *, max_chars: int = 5000):
             return rows
         return project(str(item), depth)
     result = project(value)
-    if len(json.dumps(result, ensure_ascii=False)) > max_chars:
+    encoded = json.dumps(result, ensure_ascii=False)
+    if (len(encoded) > max_chars and isinstance(value, dict) and value.get("runtime_type") in ("tool.result", "tool.failed")
+            and isinstance(value.get("display"), dict)):
+        # 大表和新闻列表可能同时出现在预览与来源中，优先保留可重放的工具事件。
+        compact = {key: value[key] for key in ("runtime_type", "seq", "agent_id", "tool_call_id", "name", "status",
+                   "duration_ms", "title", "summary") if key in value}
+        compact["display"] = {key: item for key, item in value["display"].items() if key not in {"rows", "sources"}}
+        if "inputs" in value:
+            compact["inputs"] = safe_preview(value["inputs"], max_chars=1000)
+        remaining[0] = max_chars
+        result = project(compact)
+        encoded = json.dumps(result, ensure_ascii=False)
+    if len(encoded) > max_chars:
         # 字符串再次JSON转义最多膨胀两倍；预留字段/省略号开销。
-        return {"preview": clean_text(json.dumps(result, ensure_ascii=False), max(0, (max_chars - 64) // 2))}
+        return {"preview": clean_text(encoded, max(0, (max_chars - 64) // 2))}
     return result
 
 

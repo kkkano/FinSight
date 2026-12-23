@@ -19,6 +19,12 @@ test.beforeEach(async ({ page }) => {
             const emit = (value: Record<string, unknown>) => controller.enqueue(encoder.encode('data: ' + JSON.stringify({
               schema_version: 2, run_id: request.run_id, session_id: request.session_id, seq: ++seq, ...value,
             }) + '\n\n'));
+            const frames = (window as Window & { phaseFrames?: Record<string, unknown>[] }).phaseFrames;
+            if (frames) {
+              frames.forEach(emit);
+              controller.close();
+              return;
+            }
             emit({ type: 'tool.started', payload: { tool_call_id: 'quote-1', name: 'get_stock_price', label: '获取行情' } });
             setTimeout(() => emit({ type: 'tool.result', payload: { tool_call_id: 'quote-1', name: 'get_stock_price', label: '获取行情', summary: '已读取测试行情', status: 'done' } }), 40);
             setTimeout(() => emit({ type: 'token', runtime_type: 'content.delta', block_id: 'answer', content: '第一段正在生成。' }), 80);
@@ -108,34 +114,25 @@ test('keeps a narrow chat viewport within its screen and exposes navigation', as
 test('content phases keep progress separate from the final answer', async ({ page }) => {
   await page.goto('/chat');
   await expect(page.locator('#chat-input')).toBeVisible();
-  expect(await page.locator('body').ariaSnapshot()).toContain('textbox');
-  await page.evaluate(async () => {
-    const storePath = '/src/store/useStore.ts';
-    const streamPath = '/src/store/researchStream.ts';
-    const { useStore } = await import(storePath);
-    const { applyResearchEvent, emptyResearchStream, researchText } = await import(streamPath);
-    let stream = emptyResearchStream('phase-test');
-    const events = [
+  await page.evaluate(() => {
+    (window as Window & { phaseFrames?: Record<string, unknown>[] }).phaseFrames = [
       { type: 'content.delta', payload: { block_id: 'intro', delta: '我先查看现金流。' } },
       { type: 'content.block_finished', payload: { block_id: 'intro', content_phase: 'progress' } },
       { type: 'content.delta', payload: { block_id: 'candidate', delta: '待修正的旧说法。' } },
       { type: 'content.revised', payload: { block_id: 'candidate', content: '', revision: 1, content_phase: 'progress' } },
       { type: 'content.delta', payload: { block_id: 'final', delta: '正式结论只显示一次。' } },
       { type: 'content.block_finished', payload: { block_id: 'final', content_phase: 'answer' } },
+      { type: 'done', response: '正式结论只显示一次。', persistence_status: 'ephemeral', run_status: 'completed' },
     ];
-    events.forEach((event, index) => { stream = applyResearchEvent(stream, { ...event, seq: index + 1, run_id: 'phase-test' }); });
-    const timestamp = Date.now();
-    useStore.setState({ messages: [
-      { id: 'question', role: 'user', content: '分析 AAPL', timestamp },
-      { id: 'answer', role: 'assistant', runId: 'phase-test', content: researchText(stream.blocks), blocks: stream.blocks,
-        runStatus: 'completed', timestamp, isLoading: false },
-    ] });
   });
+  await page.locator('#chat-input').fill('分析 AAPL');
+  await page.getByTestId('chat-send-btn').click();
   await expect(page.getByText('正式结论只显示一次。', { exact: true })).toHaveCount(1);
   await expect(page.getByText('我先查看现金流。', { exact: true })).toHaveCount(0);
   await expect(page.getByText('待修正的旧说法。', { exact: true })).toHaveCount(0);
   await page.getByLabel('研究过程', { exact: true }).getByRole('button').first().click();
   await expect(page.getByTestId('research-progress')).toHaveText('我先查看现金流。');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('正式结论只显示一次。', { exact: true })).toHaveCount(1);
 });
 

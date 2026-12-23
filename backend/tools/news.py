@@ -1333,6 +1333,7 @@ def get_event_calendar(ticker: str, days_ahead: int = 30) -> Dict[str, Any]:
                     }
                 )
     except Exception as e:
+        result["provider_failures"] = ["provider_rate_limited" if type(e).__name__ == "YFRateLimitError" else "provider_request_failed"]
         logger.info(f"[News] get_event_calendar yfinance failed for {ticker}: {e}")
 
     macro_query = (

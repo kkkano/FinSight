@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-ToolKind = Literal["quote", "series", "table", "news", "document", "computation", "chart", "control"]
+ToolKind = Literal["quote", "series", "table", "news", "document", "computation", "chart", "visual", "control"]
 ToolStatus = Literal["ok", "empty", "error"]
 
 
@@ -56,7 +56,9 @@ _METADATA_FIELDS = ("ticker", "asset", "currency", "unit", "column_units", "freq
                     "as_of", "source_timestamp", "source_latest_filed", "price_basis", "dividends_included",
                     "source_time_precision", "source_time_status", "latest_filing_fiscal_context", "method")
 _FIELD_LABELS = {"price": "价格", "change": "涨跌额", "change_percent": "涨跌幅", "currency": "货币",
-                 "source_timestamp": "数据时间", "as_of": "数据时间", "frequency": "频率", "period": "期间"}
+                 "source_timestamp": "数据时间", "as_of": "数据时间", "frequency": "频率", "period": "期间",
+                 "expiry": "到期日", "iv_atm": "平值隐含波动率", "put_call_ratio_volume": "看跌/看涨成交量比",
+                 "put_call_ratio_oi": "看跌/看涨持仓量比"}
 
 
 def result_rows(result: ToolResult) -> list[dict]:
@@ -151,14 +153,20 @@ def to_model(result: ToolResult | dict, budget: int, handle=None, source_ids=Non
     if len(ids) > len(result.sources):
         header.append("来源编号：" + "、".join(f"[{number}]" for number in ids[len(result.sources):]))
     if result.status == "error":
-        header.extend([result.error.user_message, result.error.suggestion or ""])
+        header.extend(["错误码：" + result.error.code, result.error.user_message, result.error.suggestion or ""])
         if isinstance(result.data, dict):
-            details = {key: result.data[key] for key in ("argument_schema", "available_tables", "required_parameters")
+            details = {key: result.data[key] for key in ("argument_schema", "available_tables", "available_columns", "required_parameters")
                        if isinstance(result.data.get(key), (dict, list))}
             diagnostic = result.data.get("code_error")
             if result.kind == "computation" and isinstance(diagnostic, dict):
                 details["code_error"] = {key: diagnostic[key] for key in ("type", "message", "line")
                                          if isinstance(diagnostic.get(key), (str, int))}
+            if result.kind == "visual" and isinstance(result.data.get("violations"), list):
+                details["violations"] = result.data["violations"][:10]
+            if result.error.code == "dataset_not_found_in_this_run":
+                for key in ("invalid_data_refs", "available_handles", "retry"):
+                    if isinstance(result.data.get(key), (dict, list)):
+                        details[key] = result.data[key]
             if details:
                 header.append("结构化诊断：" + _json(details))
         return _prefix("\n".join(filter(None, header)), budget)
@@ -222,30 +230,89 @@ def to_model(result: ToolResult | dict, budget: int, handle=None, source_ids=Non
     return _prefix(fixed + "\n\n" + _prefix(body, remaining), budget)
 
 
+def provider_facts(data: dict, kind: ToolKind) -> dict:
+    """网关的 degraded 同时用于换源和质量标记，只有命中后备源才算换源。"""
+    provider = data.get("provider", data.get("source"))
+    provider = provider.strip() if isinstance(provider, str) and provider.strip() else None
+    attempts = data.get("attempted_providers")
+    switched = data.get("fallback_used")
+    if not isinstance(switched, bool):
+        switched = (isinstance(attempts, list) and len(attempts) > 1 and provider is not None
+                    and provider != attempts[0] and provider in attempts[1:])
+    quote = data.get("data") if kind == "quote" and isinstance(data.get("data"), dict) else {}
+    unknown_delay = kind in {"quote", "series"} and quote.get("delay_seconds", data.get("delay_seconds")) is None
+    degraded = (data.get("degraded_quality") is True or data.get("quality") == "degraded" or unknown_delay
+                or (not switched and (data.get("degraded") is True or data.get("status") == "degraded")))
+    missing = data.get("missing_sources")
+    missing = [item.strip() for item in missing if isinstance(item, str) and item.strip()] if isinstance(missing, list) else []
+    return {"provider": provider, "fallback_used": switched, "degraded_quality": degraded,
+            "missing_sources": list(dict.fromkeys(missing)), "partial": data.get("partial") is True or data.get("status") == "partial"}
+
+
 def to_ui(result: ToolResult | dict, name=None, arguments=None) -> dict:
     """展示结构明确携带类型；原始结果不经过界面投影回写。"""
-    from .diagnostics import TOOL_TITLES, clean_text, safe_preview, tool_summary
+    from .diagnostics import TOOL_TITLES, clean_text, recovery_links, safe_preview, tool_summary, visual_text
     from .adapters.catalog import TOOL_LABEL_ALIASES, TOOL_LABELS
     result = ToolResult.model_validate(result)
     arguments = arguments or {}
     data = result.data if isinstance(result.data, dict) else {}
+    provider = provider_facts(data, result.kind)
+    if result.status != "ok":
+        ui_status = result.status
+    elif provider["partial"] or provider["missing_sources"]:
+        ui_status = "partial"
+    elif provider["fallback_used"]:
+        ui_status = "fallback"
+    else:
+        ui_status = "done"
     asset = data.get("asset") if isinstance(data.get("asset"), dict) else {}
     target = arguments.get("ticker") or arguments.get("symbol") or data.get("ticker") or asset.get("symbol")
     target = clean_text(str(target or arguments.get("query") or arguments.get("indicator") or "当前研究资料"), 100)
     title = TOOL_LABELS.get(name) or TOOL_TITLES.get(TOOL_LABEL_ALIASES.get(name, name), "研究资料")
     summary = result.error.user_message if result.error is not None else "" if result.data is None else tool_summary(result.data)
     rows = result_rows(result) if result.status != "error" else []
-    keys = ("price", "change", "change_percent", "currency", "source_timestamp", "as_of", "frequency", "period")
     quote = {**data, **data["data"]} if result.kind == "quote" and isinstance(data.get("data"), dict) else data
-    facts = [{"label": _FIELD_LABELS[key], "value": safe_preview(quote[key])} for key in keys if key in quote]
+    facts = [{"label": label, "value": safe_preview(quote[key])} for key, label in _FIELD_LABELS.items()
+             if quote.get(key) is not None]
+    if name == "get_option_chain_metrics" and result.status == "ok" and type(data.get("iv_atm")) in (float, int):
+        summary = f"平值隐含波动率 {data['iv_atm']:.2%}"
     if result.kind == "quote" and result.status == "ok" and quote.get("price") is not None:
         summary = " ".join(str(value) for value in (quote["price"], quote.get("currency")) if value is not None)
+    if result.kind == "visual":
+        title = TOOL_LABELS["render_svg"]
+        target = clean_text(visual_text(str(data.get("title") or arguments.get("title") or "图解")), 200)
+        if result.status == "ok":
+            parts = [f"已绘制「{target}」"]
+            if data.get("view_box"):
+                parts.append(f"画布 {visual_text(str(data['view_box']))}")
+            if type(data.get("node_count")) is int:
+                parts.append(f"{data['node_count']} 个节点")
+            summary = " · ".join(parts)
+    if result.status == "empty":
+        summary = "该时段暂无已确认记录"
+        if name in {"get_event_calendar", "get_economic_events"}:
+            summary = "所查日历在该时段内暂无已确认事件"
+        if name == "get_option_chain_metrics":
+            summary = "所选到期日的期权链暂无报价"
+    elif result.status == "ok" and not summary and rows:
+        summary = f"{len(rows)} 条记录"
+    if name == "get_event_calendar" and result.status == "ok":
+        counts = [(label, len(data[key])) for label, key in (("财报", "earnings_events"), ("分红", "dividend_events"))
+                  if isinstance(data.get(key), list)]
+        summary = " · ".join(f"{label} {count} 项" for label, count in counts) or summary
+    if name == "load_skill" and result.status == "ok":
+        summary = "已读取研究方法"
+    if name == "get_technical_snapshot" and result.status == "ok":
+        summary = " · ".join(f"{label} {data[key]:.2f}" for key, label in (("ma20", "MA20"), ("rsi14", "RSI"))
+                             if type(data.get(key)) in (int, float)) or summary
     as_of = result.as_of.isoformat() if result.as_of is not None else data.get("as_of") or quote.get("source_timestamp")
     total = max(len(rows), data["row_count"]) if type(data.get("row_count")) is int else len(rows)
-    return {"kind": result.kind, "status": result.status, "title": title, "target": target,
+    # 历史记录只投影前 20 个字段，状态、原因和核对入口排在行预览之前。
+    return {"kind": result.kind, "status": result.status, "ui_status": ui_status, **provider,
+            "title": title, "target": target, "recovery_links": recovery_links(name, data, arguments, ui_status),
+            "error": result.error.model_dump(mode="json") if result.error is not None else None,
             "result": clean_text(summary, 240), "summary": clean_text(summary, 240), "key_facts": facts,
-            "row_count": total, "returned_rows": min(len(rows), 6), "has_more": total > min(len(rows), 6),
-            "rows": [safe_preview(row, max_chars=3000) for row in rows[:6]], "as_of": as_of,
-            "sources": [safe_preview(source.model_dump(mode="json")) for source in result.sources[:8]],
             "notes": [clean_text(note, 600) for note in result.notes if note != "freshness_seconds 是数据龄"],
-            "error": result.error.model_dump(mode="json") if result.error is not None else None}
+            "as_of": as_of, "sources": [safe_preview(source.model_dump(mode="json")) for source in result.sources[:8]],
+            "row_count": total, "returned_rows": min(len(rows), 6), "has_more": total > min(len(rows), 6),
+            "rows": [safe_preview(row, max_chars=3000) for row in rows[:6]]}

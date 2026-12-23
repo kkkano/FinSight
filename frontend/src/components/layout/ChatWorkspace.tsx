@@ -1,4 +1,4 @@
-import { Eraser, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react';
+import { Eraser, Menu, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { MouseEvent } from 'react';
 import { AgentLogPanel } from '../agent-log';
@@ -13,6 +13,7 @@ type ChatWorkspaceProps = {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
   onDashboardRequest: (symbol: string) => void;
+  onOpenSidebar?: () => void;
   contextPanel: {
     panelWidth: number;
     isExpanded: boolean;
@@ -28,6 +29,7 @@ export function ChatWorkspace({
   theme,
   onToggleTheme,
   onDashboardRequest,
+  onOpenSidebar,
   contextPanel,
   initialReportId,
   initialDraft,
@@ -90,7 +92,19 @@ export function ChatWorkspace({
   return (
     <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden relative">
       <header className="h-[60px] bg-t-surface/95 backdrop-blur-sm border-b border-t-border flex items-center justify-between px-6 shrink-0 max-lg:px-3">
-        <div className="min-w-0 flex-1 pr-3">
+        <div className="flex items-center gap-2 min-w-0 flex-1 pr-3">
+          {onOpenSidebar && (
+            <button
+              type="button"
+              data-testid="mobile-sidebar-toggle"
+              onClick={onOpenSidebar}
+              aria-label="打开导航菜单"
+              className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-lg text-t-text2 hover:bg-t-hover hover:text-t-text max-lg:inline-flex"
+            >
+              <Menu size={20} />
+            </button>
+          )}
+          <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 min-w-0">
             <h1 className="truncate text-[14.5px] font-semibold tracking-tight text-t-text">
               {hasUserMessages ? conversationSummaries.find((item) => item.sessionId === sessionId)?.title || '新对话' : '新对话'}
@@ -113,6 +127,7 @@ export function ChatWorkspace({
                 ? `${turnCount} 轮 · 更新于 ${new Date(updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}`
                 : ''}
             </span>
+          </div>
           </div>
         </div>
 

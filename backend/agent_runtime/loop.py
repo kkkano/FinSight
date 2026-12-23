@@ -8,8 +8,10 @@ import os
 from pathlib import Path
 import uuid
 
+from .blocks import join_answer_text_blocks
 from .context import dumps
 from .data import RunData
+from .events import AnswerStream
 from .limits import LeaseLimiter, TokenReservations
 from .model import BudgetedModel, ModelProtocolError
 from .profiles import AGENT_PROFILES
@@ -46,7 +48,7 @@ class AgentRuntime:
                  tools=None, limiter=None, role_models=None):
         self.context, self.session_id, self.query, self.model = context, session_id, query, model
         self._emit, self.history, self.ui_context = emit, history or [], ui_context or {}
-        self.data = RunData(context.owner, session_id, context.run_id, query)
+        self.data = RunData(context.owner, session_id, context.run_id, query, require_artifact_publication=True)
         self.limiter = limiter or LeaseLimiter()
         self.budget = TokenReservations(maximum=int(os.getenv("FINSIGHT_AGENT_TOKEN_BUDGET", "160000")))
         self.base_tools = tools if tools is not None else financial_tools()
@@ -57,6 +59,8 @@ class AgentRuntime:
         self.report_title, self.observed_tickers, self.children = None, [], set()
         self._closed, self.tool_count, self.reasoning_chars = False, 0, 0
         self._answer_parts, self._stream_text, self.stages, self._agent_roles = [], "", {}, {}
+        self.answer_stream, self.revision_stream = AnswerStream(self), None
+        self.unknown_artifact_refs = []
         self.transcripts, self.compactors = {}, {}
         self.reviews, self.report_revision = [], None
         self.model_duration_seconds = {}
@@ -64,12 +68,16 @@ class AgentRuntime:
 
     @property
     def root_content(self):
-        text, previous = "", "length"
-        for content, finish in [*self._answer_parts, (self._stream_text, None)]:
-            if content:
-                text += ("\n\n" if text and previous != "length" else "") + content
-                previous = finish
-        return text
+        # 仅复查旧回答时，服务入口直接提供原文。
+        legacy = [{"kind": "text", "content": content, "finish_reason": finish}
+                  for content, finish in [*self._answer_parts, (self._stream_text, None)] if content]
+        return join_answer_text_blocks([*legacy, *self.answer_stream.blocks.values()])
+
+    def stream_for(self, agent_id):
+        if agent_id == "root":
+            return self.answer_stream
+        if agent_id == "report_revision":
+            return self.revision_stream
 
     async def emit(self, kind, payload, agent_id="root"):
         if not self._closed:
@@ -129,6 +137,9 @@ def _initial_messages(rt, spec, task, handles):
 
 async def _stream_reply(rt, spec, model, messages, fitted, schemas, max_output):
     calls, text, reasoning, finish = {}, "", "", None
+    stream = rt.stream_for(spec.agent_id)
+    if stream:
+        stream.start_turn()
     block = spec.agent_id + "_text_" + uuid.uuid4().hex
     rt.stages[spec.agent_id] = "model_response"
     async for chunk in model.stream(fitted, schemas, max_tokens=max_output):
@@ -141,9 +152,8 @@ async def _stream_reply(rt, spec, model, messages, fitted, schemas, max_output):
             if not isinstance(piece, str):
                 raise ModelProtocolError("model_invalid_content")
             text += piece
-            if spec.agent_id == "root" and piece:
-                rt._stream_text = text
-                await rt.emit("content.delta", {"block_id": block, "delta": piece})
+            if stream and piece:
+                await stream.feed(piece)
             raw = delta.get("reasoning_content") or ""
             reasoning += raw
             visible = raw[:max(0, 20000 - rt.reasoning_chars)]
@@ -163,36 +173,29 @@ async def _stream_reply(rt, spec, model, messages, fitted, schemas, max_output):
     if reasoning:
         reply["reasoning_content"] = reasoning
     if calls:
+        calls = dict(sorted(calls.items()))
         reply["tool_calls"] = list(calls.values())
     messages.append(reply)
-    if spec.agent_id == "root":
-        if not calls:
-            rt._answer_parts.append((text, finish))
-        rt._stream_text = ""
-        await rt.emit("content.block_finished", {"block_id": block, "content_phase": "progress" if calls else "answer",
-            "finish_reason": finish, "completion_status": "partial" if finish == "length" else "complete"})
+    if stream:
+        await stream.finish_turn(finish, bool(calls))
     return reply, calls, finish
 
 
-async def _execute_calls(rt, spec, compactor, messages, calls, permitted, window) -> bool:
-    rt.stages[spec.agent_id] = "tool_execution"
-    results = await asyncio.gather(*(
-        rt.registry.execute(call, spec.agent_id, spec.role, spec.depth, permitted=permitted)
-        for call in calls
-    ))
-    submitted = False
-    for call, result in zip(calls, results):
-        compactor.bind(call["id"], rt.registry.metadata(result)["handles"], result)
-        messages.append({
-            "role": "tool", "tool_call_id": call["id"],
-            "content": rt.registry.model_text(result, min(8000, int(window * .06))),
-        })
-        if call["function"]["name"] in spec.terminal_tools and result.status == "ok":
-            submitted = True
-    return submitted
-
-
 async def run(rt, spec, task, handles=None, transcript=None):
+    stream = rt.stream_for(spec.agent_id)
+    try:
+        result = await _run(rt, spec, task, handles, transcript, stream)
+    finally:
+        if stream:
+            await stream.interrupt(rt.transcripts.get(spec.agent_id, []))
+            if not stream.revision:
+                rt.unknown_artifact_refs = stream.assembler.unknown_artifact_refs
+    if stream:
+        result["summary"] = stream.content
+    return result
+
+
+async def _run(rt, spec, task, handles, transcript, stream):
     model = BudgetedModel(rt, spec)
     compactor = rt.compactors.get(spec.agent_id) if transcript is not None else None
     if compactor is None:
@@ -236,8 +239,10 @@ async def run(rt, spec, task, handles=None, transcript=None):
                 messages.extend(pending)
                 answer.append(text)
                 continue
+            if stream:
+                await stream.complete(finish)
             return outcome("".join([*answer, text]), "completed")
-        if await _execute_calls(rt, spec, compactor, messages, calls.values(), permitted, model.config.context_window):
+        if await rt.registry.execute_group(spec, compactor, messages, calls.values(), permitted, model.config.context_window, turn):
             return outcome(text, "completed")
         if turn >= spec.max_turns - 3 or rt.context.remaining_seconds < 30:
             messages.append({"role": "user", "content": f"还剩 {spec.max_turns - turn - 1} 轮 / 约 {int(rt.context.remaining_seconds)} 秒，请开始收尾。"})

@@ -276,6 +276,81 @@
         "title": "Capabilities",
         "type": "object"
       },
+      "ChartRangeExtendRequest": {
+        "additionalProperties": false,
+        "description": "图表超快照周期按需只读补数请求；严格锚定原 Artifact 的 as_of 与复权口径。",
+        "properties": {
+          "as_of": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "indicators": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Indicators",
+            "type": "array"
+          },
+          "period": {
+            "default": "1y",
+            "enum": [
+              "1mo",
+              "3mo",
+              "6mo",
+              "1y",
+              "2y",
+              "5y"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "price_basis": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Basis"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "ticker": {
+            "maxLength": 24,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._^-]+$",
+            "title": "Ticker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticker"
+        ],
+        "title": "ChartRangeExtendRequest",
+        "type": "object"
+      },
       "ChatContext": {
         "properties": {
           "active_symbol": {
@@ -4082,6 +4157,46 @@
           }
         },
         "summary": "Execute Endpoint",
+        "tags": [
+          "Execution"
+        ]
+      }
+    },
+    "/api/execute/chart-range": {
+      "post": {
+        "description": "受鉴权只读图表周期扩展：按原 as_of 截至日补取更长预热历史并复算均线。",
+        "operationId": "extend_chart_range_api_execute_chart_range_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChartRangeExtendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extend Chart Range",
         "tags": [
           "Execution"
         ]

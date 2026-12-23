@@ -269,6 +269,72 @@ def test_chart_reports_leading_gaps_without_filling_them():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("chart_type", [
+    "area", "stacked_bar", "pie", "donut", "heatmap", "histogram", "drawdown", "payoff",
+])
+async def test_v2_chart_types_are_callable_through_the_native_schema(tmp_path, chart_type):
+    from backend.tests.test_agent_runtime import execute, runtime
+
+    rt, _ = runtime(tmp_path, [])
+    try:
+        rows = [{"x": 1, "sector": "科技", "value": 12}, {"x": 2, "sector": "金融", "value": 18}]
+        handle = rt.data.record("run_analysis_code", {}, {"rows": rows})
+        args = {"handle": handle, "title": "情景分布", "chart_type": chart_type, "x": "x",
+                "series": [{"field": "value", "role": "primary"}], "renderer": "canvas"}
+        if chart_type == "heatmap":
+            args["y"] = "sector"
+        chart = await execute(rt, "render_chart", args)
+        assert chart.status == "ok" and chart.data["version"] == 2
+        spec = chart.data["spec"]
+        assert spec["chart_type"] == chart_type and spec["renderer"] == "canvas"
+        assert spec["series"][0]["role"] == "primary" and spec.get("y") == args.get("y")
+        assert chart.data["data"]["rows"] == rows
+    finally:
+        await rt.close()
+
+
+@pytest.mark.asyncio
+async def test_v2_range_and_metadata_are_derived_from_display_rows_and_upstream_handles(tmp_path):
+    from backend.agent_runtime.analysis import CHART_RANGES, CHART_RENDERERS, CHART_SERIES_ROLES, CHART_TYPES_V2
+    from backend.tests.test_agent_runtime import execute, runtime
+
+    rt, _ = runtime(tmp_path, [])
+    try:
+        tool = rt.registry.available("root", "research_lead")["render_chart"]
+        fields = tool.openai()["function"]["parameters"]["properties"]
+        assert set(fields["chart_type"]["enum"]) == CHART_TYPES_V2
+        assert set(fields["series"]["items"]["properties"]["role"]["enum"]) == CHART_SERIES_ROLES
+        assert fields["default_range"]["enum"] == list(CHART_RANGES)
+        assert set(fields["renderer"]["enum"]) == CHART_RENDERERS
+
+        dates = pd.date_range("2026-01-01", periods=180).strftime("%Y-%m-%d").tolist()
+        rows = [{"date": day, "close": 100 + i, "ma": None if i < 80 else 60.5 + i} for i, day in enumerate(dates)]
+        metadata = {"ticker": "QQQ", "currency": "USD", "price_basis": "adjusted", "dividends_included": False,
+                    "timezone": "America/New_York", "frequency": "1d", "as_of": dates[-1],
+                    "data_start": dates[0], "display_start": dates[80], "data_end": dates[-1],
+                    "warmup_bars_requested": 80, "warmup_bars_actual": 80}
+        source = rt.data.record("get_stock_historical_data", {"ticker": "QQQ"}, {**metadata, "rows": rows})
+        handle = rt.data.record("run_analysis_code", {"dataset_refs": [source]},
+                                {"rows": rows, "method": {"unit": "USD", "baseline_date": dates[80]}})
+        args = {"handle": handle, "title": "收盘与均线", "chart_type": "area", "x": "date", "renderer": "svg",
+                "default_range": "3mo", "series": [{"field": "close", "role": "primary"}, {"field": "ma", "role": "indicator"}]}
+        result = await execute(rt, "render_chart", args)
+        assert result.status == "ok"
+        spec = result.data["spec"]
+        assert spec["default_range"] == "3mo" and spec["renderer"] == "svg"
+        assert [item["role"] for item in spec["series"]] == ["primary", "indicator"]
+        assert spec["available_ranges"] == {"covered_ranges": ["1mo", "3mo"], "extendable_ranges": ["6mo", "1y"]}
+        assert result.data["metadata"] == {**metadata, "unit": "USD", "baseline_date": dates[80]}
+        assert result.data["data"]["rows"] == rows[80:]
+        for override in ({"metadata": {}}, {"available_ranges": {}}, {"default_range": "2y"},
+                         {"renderer": "html"}, {"series": [{"field": "close", "role": "custom"}]}):
+            with pytest.raises(ValueError, match="invalid_tool_arguments"):
+                tool.validate({**args, **override})
+    finally:
+        await rt.close()
+
+
+@pytest.mark.asyncio
 async def test_read_financial_rows_preserves_metadata_and_bounds_model_projection(tmp_path, monkeypatch):
     from backend.tests.test_agent_runtime import execute, runtime
     from backend.agent_runtime.context import tokens

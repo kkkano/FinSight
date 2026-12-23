@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronRight } from 'lucide-react';
 import type { EvidenceItem } from '../../types';
 import { sourceTitleDisplayName } from '../../utils/sourceDisplayName';
 import { SourceDetails } from './SourceDetails';
+import { SourceIcon } from './SourceIcon';
 import { hasDataSourceDetails } from './SourceDetails.utils';
 import styles from '../chat/ChatDesign.module.css';
-import { evidenceSourceGroup, sourceEntries } from "./EvidenceSources.utils";
+import { evidenceCategory, evidenceSourceGroup, publicResearchText, sourceEntries, sourceHref } from './EvidenceSources.utils';
 
 export function EvidenceSources({ sources, expanded = false, focusId }: {
   sources: EvidenceItem[];
@@ -14,9 +15,20 @@ export function EvidenceSources({ sources, expanded = false, focusId }: {
 }) {
   const entries = sourceEntries(sources);
   const [filter, setFilter] = useState('');
+  const focusRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    setFilter('');
+  }, [focusId]);
+  const focusedIndex = entries.find((entry) => focusId && entry.ids.includes(focusId))?.index;
+  useEffect(() => {
+    if (!expanded || focusedIndex === undefined) return;
+    // 抽屉在父组件的 effect 中打开，等详情展开并完成布局后再定位。
+    const frame = requestAnimationFrame(() => focusRef.current?.scrollIntoView({ block: 'nearest' }));
+    return () => cancelAnimationFrame(frame);
+  }, [expanded, focusId, focusedIndex, filter]);
   const groups = new Map<string, Array<{ source: EvidenceItem; index: number }>>();
   entries.forEach(({ source, index }) => {
-    const name = evidenceSourceGroup(source);
+    const name = expanded ? evidenceCategory(source) : evidenceSourceGroup(source);
     groups.set(name, [...(groups.get(name) || []), { source, index }]);
   });
   if (expanded) {
@@ -27,10 +39,11 @@ export function EvidenceSources({ sources, expanded = false, focusId }: {
           onClick={() => setFilter(group)}>{group || '全部'} {group ? groups.get(group)?.length : entries.length}</button>)}
       </div>}
       {entries.map(({ source, index, ids }) => {
-        if (selected && evidenceSourceGroup(source) !== selected) return null;
-        const focused = Boolean(focusId && ids.includes(focusId));
-        return <div key={ids[0]} data-source-id={ids[0]} className={styles.sourceEntry} data-focused={focused}
-          ref={(node) => { if (node && focused) node.scrollIntoView({ block: 'nearest' }); }}>
+        if (selected && evidenceCategory(source) !== selected) return null;
+        const focused = index === focusedIndex;
+        const publicId = publicResearchText(ids[0]) === ids[0] ? ids[0] : `source-${index + 1}`;
+        return <div key={ids[0]} data-source-id={publicId} className={styles.sourceEntry} data-focused={focused}
+          ref={focused ? focusRef : undefined}>
           <EvidenceSourceEntry source={source} index={index} focused={focused} />
         </div>;
       })}
@@ -54,10 +67,11 @@ export function EvidenceSources({ sources, expanded = false, focusId }: {
 }
 
 function EvidenceSourceEntry({ source, index, focused }: { source: EvidenceItem; index: number; focused?: boolean }) {
-  return source.url && !hasDataSourceDetails(source)
-    ? <a href={source.url} target="_blank" rel="noopener noreferrer" className={styles.sourceLink}>
-      <span className="num text-t-accent">{index + 1}</span>
-      <span className={styles.sourceArticleTitle}>{sourceTitleDisplayName(source.title, source.source || source.url)}</span>
+  const href = sourceHref(source.url);
+  return href && !hasDataSourceDetails(source)
+    ? <a href={href} target="_blank" rel="noopener noreferrer" className={styles.sourceLink}>
+      <span className="num text-t-accent">{index + 1}</span><SourceIcon source={source} />
+      <span className={styles.sourceArticleTitle}>{publicResearchText(sourceTitleDisplayName(source.title, source.source || href))}</span>
       <span className="shrink-0 text-xs text-t-text3">{evidenceSourceGroup(source)}</span>
       {source.as_of && <time className="shrink-0 text-xs text-t-text3">{source.as_of.slice(0, 10)}</time>}
     </a> : <SourceDetails focused={focused} source={source} index={index} className={styles.sourceLink} />;

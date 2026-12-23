@@ -18,6 +18,7 @@ from .envelope import ToolResult
 from .limits import CapacityExceeded
 from .loop import AgentRuntime, AgentSpec, run
 from .model import ModelProtocolError
+from .presentation import published_artifacts
 from .registry import ToolSpec
 
 REVIEW_TIMEOUT_SECONDS = 90.0
@@ -98,11 +99,14 @@ async def review_answer(runtime: AgentRuntime, answer: str, model=None, max_seco
         spec = AgentSpec(agent_id=review_id, role="reviewer", max_turns=4, depth=1, model=selected_model,
             system_prompt=(Path(__file__).with_name("prompts") / "verifier.md").read_text(encoding="utf-8"),
             tools=tools, terminal_tools=("submit_review",), include_history=False, emit_reasoning=False)
-        artifact_summaries = [
-            {key: artifact[key] for key in _REVIEW_ARTIFACT_FIELDS if key in artifact}
-            for artifact in runtime.data.artifacts
-            if isinstance(artifact, dict)
-        ]
+        artifact_summaries = []
+        for artifact in published_artifacts(runtime.data):
+            if not isinstance(artifact, dict):
+                continue
+            summary = {key: artifact[key] for key in _REVIEW_ARTIFACT_FIELDS if key in artifact}
+            if artifact.get("kind") == "svg" and isinstance(artifact.get("data"), dict):
+                summary.update({key: artifact["data"][key] for key in ("alt", "caption") if key in artifact["data"]})
+            artifact_summaries.append(summary)
         task = dumps({"query": runtime.query, "additional_requirements": list(runtime.instructions.values()),
                       "answer": answer, "sources": runtime.data.sources,
                       "artifacts": artifact_summaries})

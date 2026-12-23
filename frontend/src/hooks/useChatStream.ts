@@ -376,7 +376,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
             }
             if (event.type.startsWith('content.') || event.type.startsWith('artifact.')
               || event.type.startsWith('reasoning.') || event.type.startsWith('action.')
-              || event.type.startsWith('review.') || event.type === 'snapshot.reset') {
+              || event.type.startsWith('review.') || event.type === 'plan.updated' || event.type === 'snapshot.reset') {
               scheduleContentUpdate();
             }
           },

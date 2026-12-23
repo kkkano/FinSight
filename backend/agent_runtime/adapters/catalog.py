@@ -24,7 +24,7 @@ TOOL_KINDS = {
     "get_performance_comparison": "computation", "get_price_window_metrics": "computation",
     "analyze_historical_drawdowns": "computation", "analyze_dataset": "computation",
     "run_analysis_code": "computation", "run_python_compute": "computation", "run_python": "computation",
-    "render_chart": "chart", "render_table": "table", "inspect_dataset": "table",
+    "render_chart": "chart", "render_table": "table", "render_svg": "visual", "inspect_dataset": "table",
     "get_current_datetime": "control", "discover_tools": "control", "enable_tools": "control",
     "discover_skills": "control", "use_skill": "control", "load_skill": "control", "update_plan": "control",
     "delegate_research": "control", "await_agent_results": "control", "send_agent_message": "control",
@@ -40,4 +40,4 @@ TOOL_LABEL_ALIASES = {
     "run_python_compute": "run_analysis_code", "render_table": "inspect_dataset", "read_data": "read_evidence",
     "spawn_agents": "delegate_research", "load_skill": "use_skill",
 }
-TOOL_LABELS = {"update_plan": "更新研究计划", "submit_review": "提交核查结果"}
+TOOL_LABELS = {"update_plan": "更新研究计划", "submit_review": "提交核查结果", "render_svg": "绘制图解"}

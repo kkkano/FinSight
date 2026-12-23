@@ -408,10 +408,101 @@ def _compare_datasets(data: RunData, refs: list[str], parameters: dict) -> dict:
     return {"status": "ok", "data_refs": [ref], **result}
 
 
+CHART_TYPES_V2 = frozenset({
+    "line", "area", "bar", "stacked_bar", "pie", "donut",
+    "scatter", "candlestick", "line_with_event_windows",
+    "heatmap", "histogram", "drawdown", "payoff",
+})
+CHART_SERIES_ROLES = frozenset({"primary", "indicator", "comparison", "benchmark", "reference"})
+CHART_RANGES = ("1mo", "3mo", "6mo", "1y", "all")
+CHART_RENDERERS = frozenset({"auto", "svg", "canvas"})
+
+_METADATA_INHERIT_KEYS = (
+    "ticker", "currency", "unit", "timezone", "price_basis", "dividends_included",
+    "frequency", "as_of", "source", "provider", "data_start", "display_start",
+    "data_end", "warmup_bars_requested", "warmup_bars_actual", "baseline_date",
+)
+
+
+def _inherit_chart_metadata(data: RunData, dataset_ref: str) -> dict:
+    """从当前句柄及其上游原始行情句柄自动继承口径元数据，禁止模型手填覆盖。"""
+    meta: dict = {}
+    visited: set[str] = set()
+    queue = [dataset_ref]
+    while queue:
+        ref = queue.pop(0)
+        if ref in visited or ref not in data.records:
+            continue
+        visited.add(ref)
+        record = data.records[ref]
+        output = record.get("output") if isinstance(record.get("output"), dict) else {}
+        method = output.get("method") if isinstance(output.get("method"), dict) else {}
+        asset = output.get("asset") if isinstance(output.get("asset"), dict) else {}
+        for source_map in (output, method, asset):
+            for key in _METADATA_INHERIT_KEYS:
+                val = source_map.get(key)
+                if val is not None and key not in meta:
+                    meta[key] = val
+        if "timezone" not in meta and isinstance(output.get("source_timezone"), str):
+            meta["timezone"] = output["source_timezone"]
+        if "as_of" not in meta and isinstance(output.get("source_timestamp"), str):
+            meta["as_of"] = output["source_timestamp"]
+        inputs = record.get("inputs") if isinstance(record.get("inputs"), dict) else {}
+        for parent_key in ("dataset_refs", "input_refs", "handles"):
+            parents = inputs.get(parent_key) or method.get(parent_key)
+            if isinstance(parents, list):
+                queue.extend(item for item in parents if isinstance(item, str))
+    return meta
+
+
+def _compute_available_ranges(rows: list[dict], x: str, metadata: dict) -> dict | None:
+    """根据展示行真实日期跨度推导本地可切周期与可按原 as_of 补数扩展周期。"""
+    from datetime import date as _date
+
+    if len(rows) < 10:
+        return None
+    dates: list[_date] = []
+    for row in rows:
+        raw = str(row.get(x) or "")[:10]
+        if len(raw) == 10 and raw[4] == "-" and raw[7] == "-":
+            try:
+                dates.append(_date.fromisoformat(raw))
+            except ValueError:
+                return None
+        else:
+            return None
+    if len(dates) < 10:
+        return None
+    span_days = (dates[-1] - dates[0]).days
+    if span_days < 35:
+        return None
+    covered: list[str] = ["1mo"]
+    if span_days >= 75:
+        covered.append("3mo")
+    if span_days >= 155:
+        covered.append("6mo")
+    if span_days >= 320:
+        covered.append("1y")
+    extendable: list[str] = []
+    if metadata.get("ticker") and metadata.get("frequency", "1d") in {"1d", "daily"}:
+        for candidate in ("3mo", "6mo", "1y"):
+            if candidate not in covered:
+                extendable.append(candidate)
+    if len(covered) <= 1 and not extendable:
+        return None
+    return {"covered_ranges": covered, "extendable_ranges": extendable}
+
+
 def render_chart(data: RunData, dataset_ref: str, title: str, chart_type: str,
-                 x: str, series: list[dict], scale: str = "linear", annotations: list | None = None, table: str | None = None) -> dict:
-    if chart_type not in {"line", "bar", "scatter", "candlestick", "line_with_event_windows"}:
+                 x: str, series: list[dict], scale: str = "linear", annotations: list | None = None,
+                 table: str | None = None, *, y: str | None = None, default_range: str | None = None,
+                 renderer: str = "auto", replaces_artifact_id: str | None = None) -> dict:
+    if chart_type not in CHART_TYPES_V2:
         raise ValueError("chart_type_unsupported")
+    if renderer not in CHART_RENDERERS:
+        raise ValueError("invalid_chart_spec")
+    if default_range is not None and default_range not in CHART_RANGES:
+        raise ValueError("invalid_chart_spec")
     rows = data.rows(dataset_ref, table=table)
     if not rows:
         raise ValueError("chart_dataset_empty")
@@ -431,6 +522,19 @@ def render_chart(data: RunData, dataset_ref: str, title: str, chart_type: str,
     if not x or any(x not in row for row in rows) or not all(any(field in row for row in rows) for field in fields):
         raise DatasetRowsError("chart_columns_missing", "图表指定的列不存在，请按 available_columns 修改 x 和 series.field。",
                                available_columns=list(dict.fromkeys(key for row in rows[:10] for key in row)))
+    if chart_type == "heatmap" and y and any(y not in row for row in rows):
+        raise DatasetRowsError("chart_columns_missing", "热力图指定的 y 列不存在。",
+                               available_columns=list(dict.fromkeys(key for row in rows[:10] for key in row)))
+
+    metadata = _inherit_chart_metadata(data, dataset_ref)
+    # 三区间分离：若上游已计算完毕并带 display_start 预热边界，则展示快照从 display_start 起固化，避免前置预热空行污染图表。
+    display_start = metadata.get("display_start")
+    if isinstance(display_start, str) and len(display_start) >= 10:
+        cutoff = display_start[:10]
+        display_rows = [row for row in rows if str(row.get(x) or "")[:10] >= cutoff]
+        if display_rows and len(display_rows) < len(rows):
+            rows = display_rows
+
     normalized_annotations = []
     for annotation in (annotations or [])[:50]:
         annotation = dict(annotation)
@@ -443,9 +547,34 @@ def render_chart(data: RunData, dataset_ref: str, title: str, chart_type: str,
                 if matches:
                     annotation[key] = matches[0] if key == "start" else matches[-1]
         normalized_annotations.append(annotation)
-    spec = {"chart_type": chart_type, "x": x, "table": table, "series": [{"field": str(s["field"]), "name": str(s.get("name") or s["field"]),
-             "unit": str(s.get("unit") or "")} for s in series], "scale": scale, "annotations": (annotations or [])[:50]}
-    spec["annotations"] = normalized_annotations
+
+    normalized_series = []
+    for item in series:
+        entry = {"field": str(item["field"]), "name": str(item.get("name") or item["field"]),
+                 "unit": str(item.get("unit") or "")}
+        role = item.get("role")
+        if role is not None:
+            if role not in CHART_SERIES_ROLES:
+                raise ValueError("invalid_chart_spec")
+            entry["role"] = role
+        normalized_series.append(entry)
+
+    available_ranges = _compute_available_ranges(rows, x, metadata)
+    spec: dict = {
+        "chart_type": chart_type,
+        "x": x,
+        "table": table,
+        "series": normalized_series,
+        "scale": scale,
+        "annotations": normalized_annotations,
+        "renderer": renderer,
+    }
+    if y is not None:
+        spec["y"] = y
+    if default_range is not None:
+        spec["default_range"] = default_range
+    if available_ranges is not None:
+        spec["available_ranges"] = available_ranges
     # 仅声明式字段；不能携带 formatter/事件处理器或可执行 JS。
     for row in rows:
         for field in fields:
@@ -461,8 +590,9 @@ def render_chart(data: RunData, dataset_ref: str, title: str, chart_type: str,
                            "first_valid": rows[valid_indices[0]][x] if valid_indices else None,
                            "last_valid": rows[valid_indices[-1]][x] if valid_indices else None}
     artifact = {"artifact_id": "chart_" + hashlib.sha256(dumps([dataset_ref, spec]).encode()).hexdigest()[:16],
-                "version": 1, "kind": "chart", "title": title[:200], "dataset_refs": [dataset_ref],
+                "version": 2, "kind": "chart", "title": title[:200], "dataset_refs": [dataset_ref],
                 "source_refs": data.source_refs(dataset_ref), "spec": spec, "data": {"rows": rows},
+                "metadata": metadata,
                 "method": data.records[dataset_ref]["output"].get("method", {}) if isinstance(data.records[dataset_ref]["output"], dict) else {},
                 "coverage": coverage,
                 "limitations": [f"{next(str(s.get('name') or field) for s in series if s['field'] == field)}有{item['missing']}个缺失点，开头{item['leading_missing']}个点为空；缺值未补成零。"
@@ -486,6 +616,8 @@ def render_chart(data: RunData, dataset_ref: str, title: str, chart_type: str,
                                "chart_type": "candlestick" if has_ohlc else "line", "baseline_included": baseline_included,
                                "periods": len(subset) - 1 if baseline_included else len(subset)})
         artifact["data"]["panels"] = panels
+    if replaces_artifact_id:
+        artifact["replaces_artifact_id"] = replaces_artifact_id
     data.add_artifact(artifact)
     return artifact
 

@@ -12,12 +12,36 @@ describe('turn activity projection', () => {
 
   it('announces the current activity without its changing result or elapsed timer', () => {
     const started = step('tool.started', { name: 'get_stock_price', tool_call_id: 'live',
-      display: { title: '获取行情', target: 'AAPL' } });
+      display: { title: '获取行情', target: 'AAPL', status: 'empty' } });
     const render = (summary: string, startedAt: number) => renderToStaticMarkup(<TurnActivity isLoading
       startedAt={startedAt} thinking={[{ ...started, message: summary }]} runStatus="running" />);
     expect(announcedStatus(render('正文片段一', Date.now() - 2000))).toBe('正在获取行情…');
     expect(announcedStatus(render('正文片段二', Date.now() - 9000))).toBe('正在获取行情…');
     expect(render('正文片段二', Date.now())).toContain('aria-live="polite" aria-atomic="true"');
+    expect(render('正文片段一', Date.now() - 2000)).toContain('2 秒');
+  });
+
+  it('keeps the provider reason and recovery from an SSE failure in the same activity', () => {
+    const rows = buildTurnActivities([
+      step('tool_start', { name: 'get_event_calendar', tool_call_id: 'events', display: { status: 'empty' } }),
+      step('step_error', { runtime_type: 'tool.failed', name: 'get_event_calendar', tool_call_id: 'events', display: {
+        status: 'error', error: { code: 'provider_rate_limited', user_message: 'Yahoo 财经暂时限制了请求。', suggestion: '稍后重试这项查询。' },
+      } }),
+    ], false);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: 'error', details: { error_code: 'provider_rate_limited' } });
+    const html = renderToStaticMarkup(<ActivityRow row={rows[0]} />);
+    expect(html).toContain('Yahoo 财经暂时限制了请求。');
+    expect(html).toContain('稍后重试这项查询。');
+    expect(html).not.toContain('研究未完成');
+  });
+
+  it('presents a saved calendar failure by code even when its original message was generic', () => {
+    const [row] = buildTurnActivities([step('tool.failed', { name: 'get_event_calendar', display: {
+      status: 'error', result: '这次处理出错了。', error: { code: 'no_calendar_events', user_message: '这次处理出错了。' },
+    } })], false);
+    expect(row.summary).toBe('未能确认标的的事件日历。');
+    expect(renderToStaticMarkup(<ActivityRow row={row} />)).not.toContain('这次处理出错了。');
   });
 
   it.each([
@@ -44,8 +68,58 @@ describe('turn activity projection', () => {
       step('tool.result', { name: 'get_company_news', tool_call_id: 'empty', status: 'unavailable',
         display: { kind: 'news', status: 'empty', result: '没有匹配资料。' } }),
     ], true);
-    expect(rows.map((row) => row.status)).toEqual(['running', 'partial']);
+    expect(rows.map((row) => row.status)).toEqual(['running', 'empty']);
     expect(renderToStaticMarkup(<ActivityRow row={rows[1]} />)).not.toContain('失败原因');
+  });
+  it.each([
+    ['running', '执行中'], ['done', '已完成'], ['fallback', '已换源'],
+    ['empty', '暂无记录'], ['partial', '部分完成'], ['error', '查询失败'],
+  ])('renders the %s label independently of prose and other facts', (status, label) => {
+    const [row] = buildTurnActivities([step(status === 'running' ? 'tool.started' : 'tool.result', {
+      name: 'get_stock_price', display: { ui_status: status, provider: 'tencent',
+        status: ['empty', 'error'].includes(status) ? status : 'ok', degraded_quality: true,
+        fallback_used: status === 'fallback', result: '资料内容提到失败' },
+    })], true);
+    const html = renderToStaticMarkup(<ActivityRow row={row} />);
+    expect(row.status).toBe(status);
+    expect(html).toContain(label);
+    if (status === 'done' || status === 'fallback') {
+      expect(html).toContain('不保证实时');
+      expect(html).not.toContain('失败原因');
+    }
+  });
+  it('keeps partial coverage, switched provider and manual verification together', () => {
+    const [row] = buildTurnActivities([step('tool_end', { runtime_type: 'tool.result', payload: {
+      name: 'get_economic_events', display: { status: 'ok', ui_status: 'partial', missing_sources: ['BLS'],
+        fallback_used: true, provider: 'BEA', result: '7 项计划事件',
+        recovery_links: [{ title: '核对日程', url: 'https://www.bls.gov/schedule/' }] },
+    } })], false);
+    const html = renderToStaticMarkup(<ActivityRow row={row} />);
+    expect(html).toContain('部分完成');
+    expect(html).toContain('7 项计划事件 · 已切换至BEA · BLS 待核实');
+    expect(html).toContain('href="https://www.bls.gov/schedule/"');
+    expect(html).not.toContain('查询失败');
+  });
+  it('keeps the started target and the quality note alongside other limitations', () => {
+    const [row] = buildTurnActivities([
+      step('tool.started', { name: 'get_quote', tool_call_id: 'quote', display: { target: 'QQQ' } }),
+      step('tool.result', { name: 'get_quote', tool_call_id: 'quote', display: {
+        status: 'degraded', provider: 'tencent', notes: ['价格以美元计。'], result: '480 USD',
+      } }),
+    ], false);
+    const html = renderToStaticMarkup(<ActivityRow row={row} />);
+    expect(row).toMatchObject({ status: 'done', target: 'QQQ' });
+    expect(html).toContain('价格以美元计。');
+    expect(html).toContain('不保证实时');
+    expect(html).not.toContain('已换源');
+  });
+  it('hides internal handles, fixed placeholders and error codes in saved activity fields', () => {
+    const [row] = buildTurnActivities([step('tool.failed', { name: 'search', inputs: { query: '核对 h_xxx' },
+      output_preview: { error: 'provider_private', error_code: 'provider_private', summary: '结果已返回，展开查看关键数据。' },
+      display: { status: 'error', target: 'h_short', error: { code: 'provider_private', user_message: '这次处理出错了。' } },
+      sources: [{ title: 'h_short 来源' }], message: '正在处理你的问题',
+    })], false);
+    expect(renderToStaticMarkup(<ActivityRow row={row} />)).not.toMatch(/h_short|h_xxx|provider_private|这次处理出错了|结果已返回|正在处理你的问题/);
   });
   it('hides successful capability checks, and shows pending checks only after two seconds', () => {
     const started = step('activity.started', { activity_id: 'model_capability', title: '正在验证模型工具能力' });
@@ -94,6 +168,15 @@ describe('turn activity projection', () => {
     ], false);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ label: '获取行情', summary: '已有报价', status: 'done' });
+  });
+  it('replaces plan receipts only when the actual plan exists and still exposes a failed update', () => {
+    const steps = [
+      step('tool.started', { name: 'update_plan', tool_call_id: 'first' }),
+      step('tool.result', { name: 'update_plan', tool_call_id: 'first', status: 'ok' }),
+      step('step_error', { runtime_type: 'tool.failed', payload: { name: 'update_plan', tool_call_id: 'invalid' } }),
+    ];
+    expect(buildTurnActivities(steps, false).map((row) => row.id)).toEqual(['first', 'invalid']);
+    expect(buildTurnActivities(steps, false, true)).toMatchObject([{ id: 'invalid', status: 'error' }]);
   });
   it('does not manufacture successful steps from fixed pipeline transitions', () => {
     expect(buildTurnActivities([step('pipeline_stage', { stage: 'executing', status: 'done' })], false)).toEqual([]);

@@ -17,14 +17,17 @@ test.describe('移动导航', () => {
   test('可展开、收起并进入 Dashboard', async ({ page }) => {
     await page.goto('/chat');
     const sidebar = page.getByTestId('sidebar');
-    await expect(sidebar).toBeVisible();
+    const mobileToggle = page.getByTestId('mobile-sidebar-toggle');
+    await expect(sidebar).toBeHidden();
+    await expect(mobileToggle).toBeVisible();
 
-    await page.getByRole('button', { name: '展开导航菜单' }).click();
-    await expect(page.getByRole('button', { name: '收起导航菜单' })).toBeVisible();
+    await mobileToggle.click();
+    await expect(sidebar).toBeVisible();
     await page.getByTestId('sidebar-nav-dashboard').click();
 
     await expect(page).toHaveURL(/\/dashboard\/[A-Z0-9._-]+$/);
-    await expect(page.getByRole('button', { name: '展开导航菜单' })).toBeVisible();
+    await expect(sidebar).toBeHidden();
+    await expect(page.getByTestId('mobile-sidebar-toggle')).toBeVisible();
   });
 });
 
