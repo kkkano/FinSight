@@ -196,3 +196,8 @@ tests/agent_eval/results/acceptance_live/
 # 本轮CI受控截图，历史证据保持原字节
 !docs/reports/2026-11-13_ci_e2e/
 !docs/reports/2026-11-13_ci_e2e/**
+
+# Playwright 本地测试报告与截图产物
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/

@@ -7,6 +7,16 @@
 
 ---
 
+## 2026-12-23
+
+### 品牌升级、自主可视化混排与看板/战绩体验打磨
+
+- **品牌 Logo 与欢迎页焕新**：全站切换为新版橙蓝斜切 F/S 矢量 Logo（`logo.svg`、`favicon.svg`、`finsight-research.svg`），欢迎页重构为纯黑/纯白高对比居中布局，保留简洁文案并以三栏自适应主题 SVG 示意图直白展示自主规划取数、图表/图解混排与引用核验/实时看板能力。
+- **自主规划与图文/SVG 混排工作台**：新增 `blocks.py`、`svg_sanitizer.py`、`adapters/daily_prices.py`、`adapters/economic_calendar.py` 与 `skills/visual-explanation.md`，支持多源日线与均线预热、官方宏观日程兜底、`[[artifact:<id>]]` 穿插排布、白名单静态净化自由 SVG 图解（前端 `SvgArtifactView` Blob `<img>` 隔离渲染）及 `POST /api/execute/chart-range` 按需周期扩展。
+- **看板交互优化**：移除看板右上角冗余返回箭头按钮；概览页「股价走势」保留 OHLC 数据并新增「曲线 / K线」双模式切换，与技术面专业 K 线互补。
+- **战绩页样式修复与交互升级**：恢复全局 `.design-*` 共享样式令牌；`/track-record` 顶部新增「公开基准 / 我的预测」范围切换；用带实时搜索与状态分组的自定义 `FilterDropdown` 弹层替换浏览器原生 `<select>`，并明确标注 US20 固定 20 只美股基准样本。
+- **文档与演示资产同步**：更新中英文 `README`、`frontend/README.md`、核心架构/契约文档、Mermaid 图、全站最新截图及 `docs/assets/demo.gif`。
+
 ## 2026-12-19
 
 ### 欢迎页改版、看板并发与研究抽屉

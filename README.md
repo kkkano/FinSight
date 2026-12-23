@@ -4,9 +4,9 @@
 
 # FinSight AI
 
-**Evidence-Backed AI Financial Research Platform**
+**Autonomous Multi-Agent Financial Research & Visual Workbench**
 
-*Real market & filing data · Native multi-role tool-calling agent · Data-bound charts · Read-only fact verification · Verifiable prediction ledger*
+*Native tool-calling research loop · Autonomous TODO planning · Multi-source market & filing fallback · Data-bound ECharts & safe freeform SVG visuals · Read-only verification*
 
 <p align="center">
   <a href="https://finsight-ai.chat/"><img src="https://img.shields.io/badge/Live_Demo-finsight--ai.chat-6366F1?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Demo" /></a>
@@ -37,8 +37,8 @@ Most financial AI demos either wrap an LLM around raw web search—hallucinating
 
 | Dimension | Generic Finance Chatbot | Fixed Workflow Graph | FinSight AI |
 | :--- | :--- | :--- | :--- |
-| **Orchestration** | Single-turn prompt + web snippets | Hardcoded stages / regex intent routing | **Native tool-calling loop** with 1-level parallel specialist delegation |
-| **Charts & Tables** | Model retypes numbers into JSON/Markdown | Static templates | **Data-bound artifacts** (`render_chart` / `render_table`) directly referencing saved handles |
+| **Orchestration** | Single-turn prompt + web snippets | Hardcoded stages / regex intent routing | **Native tool-calling loop** with autonomous TODO planning & 1-level parallel specialist delegation |
+| **Charts & Visuals** | Model retypes numbers into JSON/Markdown | Static templates | **Interleaved data-bound ECharts/Tables** (`render_chart` / `render_table` + `/chart-range`) & **sanitized freeform SVG diagrams** (`render_svg`) |
 | **Quantitative Math** | Mental math by the LLM | Limited built-in scripts | **Isolated Docker Python worker** (`run_python`) + deterministic `finsight` compute library |
 | **Hallucination Control** | Prompt-only disclaimers | Post-hoc rewriting | **Read-only verifier** (up to 4 turns / 90s) + inline integer citations + versioned revisions |
 | **Accountability** | No public track record | Cherry-picked examples | **Public immutable US20 5-day prediction ledger** compared against an always-bullish baseline |
@@ -50,12 +50,12 @@ Most financial AI demos either wrap an LLM around raw web search—hallucinating
 <table>
   <tr>
     <td width="50%">
-      <a href="docs/assets/dashboard-overview.png"><img src="docs/assets/dashboard-overview.png" alt="Live Market Overview & KPIs" width="100%" /></a>
-      <p align="center"><sub><strong>Market Overview</strong> — Real quotes, price curves, and source-attributed KPIs</sub></p>
+      <a href="docs/assets/dashboard-overview.png"><img src="docs/assets/dashboard-overview.png" alt="Live Market Overview & Curve/K-Line Toggle" width="100%" /></a>
+      <p align="center"><sub><strong>Market Overview</strong> — Real quotes, interactive Curve / K-Line toggle, and source-attributed KPIs</sub></p>
     </td>
     <td width="50%">
-      <a href="docs/assets/chat-research.png"><img src="docs/assets/chat-research.png" alt="Evidence-Backed AI Research Chat" width="100%" /></a>
-      <p align="center"><sub><strong>AI Research Chat</strong> — Inline citations <code>[1]</code>, data-bound ECharts, and inspectable code/data</sub></p>
+      <a href="docs/assets/chat-research.png"><img src="docs/assets/chat-research.png" alt="Evidence-Backed AI Research Chat with Interleaved ECharts and SVG" width="100%" /></a>
+      <p align="center"><sub><strong>AI Research Chat</strong> — Folded TODOs, inline citations <code>[1]</code>, data-bound ECharts, and safe freeform SVG diagrams</sub></p>
     </td>
   </tr>
   <tr>
@@ -71,17 +71,23 @@ Most financial AI demos either wrap an LLM around raw web search—hallucinating
 </table>
 
 <details>
-<summary>More Screenshots (Dark Dot-Matrix Landing Page &amp; News Sentiment Feed)</summary>
+<summary>More Screenshots (Minimal Vector Landing Page, News Sentiment &amp; Public Track Record)</summary>
 <br />
 <table>
   <tr>
     <td width="50%">
-      <a href="docs/assets/welcome.png"><img src="docs/assets/welcome.png" alt="FinSight Landing Page" width="100%" /></a>
-      <p align="center"><sub><strong>Landing Page</strong> — GitHub / Email OTP auth and direct guest market access</sub></p>
+      <a href="docs/assets/welcome.png"><img src="docs/assets/welcome.png" alt="FinSight Minimal Landing Page" width="100%" /></a>
+      <p align="center"><sub><strong>Landing Page</strong> — Pure dark/light layout with adaptive SVG capability diagram, GitHub / Email OTP auth, and guest market access</sub></p>
     </td>
     <td width="50%">
       <a href="docs/assets/dashboard-news.png"><img src="docs/assets/dashboard-news.png" alt="News Sentiment & Catalysts" width="100%" /></a>
       <p align="center"><sub><strong>News &amp; Sentiment</strong> — Source reliability scoring, sentiment distribution, and catalyst feed</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2">
+      <a href="docs/assets/track-record.png"><img src="docs/assets/track-record.png" alt="Public US20 Track Record & Personal Predictions" width="100%" /></a>
+      <p align="center"><sub><strong>Public Track Record</strong> — US20 benchmark vs. personal predictions scope switcher, searchable ticker &amp; grouped status popovers, and transparent scoring rules</sub></p>
     </td>
   </tr>
 </table>
@@ -91,13 +97,13 @@ Most financial AI demos either wrap an LLM around raw web search—hallucinating
 
 ## Core Capabilities
 
-- **Native Multi-Role Research Runtime** — One native tool-calling loop (`backend/agent_runtime/loop.py`) shared by the lead researcher and 7 declarative specialist profiles (`price`, `technical`, `fundamental`, `news`, `macro`, `risk`, `deep_search`). The lead researcher can fan out parallel specialist tasks via `spawn_agents` without nested delegation, sharing run data and budgets.
-- **Unified Tool Envelope & Pluggable Skills** — Every tool returns a structured `ToolResult` (`status`, `kind`, raw `data`, source, timestamp, notes, error). Data providers can be swapped cleanly via `set_provider`, and Markdown research skills (`backend/agent_runtime/skills/`) are snapshotted per run.
+- **Native Multi-Role Research Runtime & Autonomous TODOs** — One native tool-calling loop (`backend/agent_runtime/loop.py`) shared by the lead researcher and 7 declarative specialist profiles (`price`, `technical`, `fundamental`, `news`, `macro`, `risk`, `deep_search`). The lead researcher maintains an autonomous TODO checklist (`update_plan`) and fans out 1-level parallel specialist tasks via `spawn_agents` sharing run data and budgets.
+- **Unified Tool Envelope, Multi-Source Fallback & Pluggable Skills** — Every tool returns a structured `ToolResult` (`status`, `kind`, raw `data`, source, timestamp, notes, error). Daily price retrieval supports multi-source fallback with indicator warmup (`adapters/daily_prices.py`), macro calendars pull official Fed/BLS/BEA schedules (`adapters/economic_calendar.py`), providers swap cleanly via `set_provider`, and Markdown research/visual skills (`backend/agent_runtime/skills/`) snapshot per run.
 - **Verifiable Data Handles & Context Compaction** — Raw market, filing, and news payloads are stored under owner/session/run isolation (`RunData`) with type-specific TTLs and integer citation IDs. Older tool turns compact into re-readable stubs accessible via paginated `read_data`, and `strict_selection` enforces scoped visibility across read/compute/chart tools.
-- **Data-Bound Charts & Isolated Python Compute** — `render_chart` and `render_table` bind directly to real data handles rather than LLM-transcribed arrays. `run_python` dispatches open quantitative code to an isolated `analysis_worker` container with the deterministic `finsight` library—never falling back into the API process.
+- **Interleaved ECharts, Safe Freeform SVG & Isolated Python Compute** — `render_chart` and `render_table` bind directly to real data handles with interactive range switching (`POST /api/execute/chart-range`) and SVG/PNG/CSV export; `render_svg` produces conceptual/mechanism vector diagrams rebuilt through a strict static XML whitelist (`svg_sanitizer.py`) and rendered in theme-adaptive isolated `Blob` `<img>` sandboxes (`SvgArtifactView.tsx`), interleaved inline with prose via `blocks.py`. `run_python` dispatches open quantitative code to an isolated `analysis_worker` container with the deterministic `finsight` library—never falling back into the API process.
 - **Read-Only Fact Verification & Versioned Delivery** — Regular chats stream and deliver directly; formal reports and explicit user revisions undergo read-only verification (`read_data`, `run_python`, `submit_review` only; capped at 4 turns / 90s). Verifier findings never silently overwrite already-streamed prose; revisions preserve `revision_of` history and commit atomically across 4 PostgreSQL tables.
-- **Resilient Market Workspace** — Primary workspace views (`Today`, `Dashboard`, `Chat`, `History`) alongside independent public `Track Record` and read-only `Shared Report` pages. Dashboard sections fetch concurrently with multi-source fallback and explicit timestamps.
-- **Public Prediction Track Record** — User `Prediction / Outcome` records live in PostgreSQL, while the fixed US20 public benchmark ledger (`https://finsight-ai.chat/track-record`) runs on an isolated persistent SQLite store under a frozen evaluation protocol—keeping every miss visible.
+- **Resilient Market Workspace** — Primary workspace views (`Today`, `Dashboard`, `Chat`, `History`) alongside independent `Track Record` and read-only `Shared Report` pages. Dashboard sections fetch concurrently with multi-source fallback, explicit timestamps, and an interactive **Curve / K-Line** toggle right on Market Overview.
+- **Public Benchmark & Personal Prediction Track Record** — `/track-record` separates the frozen US20 public benchmark ledger (isolated persistent SQLite, searchable 20-ticker filter, grouped status popover, keeping every miss visible) from authenticated personal arbitrary-ticker `Prediction / Outcome` records in PostgreSQL via a top scope switcher.
 - **Scoped Knowledge Base** — Supports session memory, working set, and user knowledge base with lexical retrieval by default and optional hosted semantic embeddings or a dedicated `local-ml` worker.
 
 > **Explicit Non-Goals:** Portfolio management, stock screening, strategy backtesting, and automated trading are intentionally outside the current product scope.
@@ -110,16 +116,16 @@ Production traffic runs exclusively on `backend/agent_runtime/` (legacy LangGrap
 
 ```mermaid
 flowchart LR
-    UI[React Terminal Workspace] -->|HTTP / SSE| API[FastAPI Execution Gateway]
-    API -->|TTL-scoped recent_run_ids| LOOP[Native Tool-Calling Loop]
+    UI[React Terminal Workspace] -->|HTTP / SSE & /chart-range| API[FastAPI Execution Gateway]
+    API -->|TTL-scoped recent_run_ids| LOOP[Native Tool-Calling Loop & TODO Plan]
     LOOP <--> MODEL[OpenAI-Compatible LLM]
     LOOP --> TOOLS[Tool Registry & Unified Envelope]
-    TOOLS --> DATA[RunData Raw Records & Integer Citations]
+    TOOLS --> DATA[RunData Raw Records / Multi-Source & Official Calendars]
     DATA --> LOOP
-    TOOLS --> ART[Data-Bound Charts & Tables]
+    TOOLS --> ART[Data-Bound ECharts / Tables & Sanitized Freeform SVG]
     TOOLS -. optional compute profile .-> JOB[Isolated Python Worker + finsight lib]
     TOOLS --> RAG[Scoped Knowledge & Memory]
-    LOOP --> ANSWER[Streamed Prose & Artifacts]
+    LOOP --> ANSWER[Interleaved Prose & Visual Blocks]
     ANSWER --> MODE{Formal Report or Explicit Revision?}
     MODE -->|Yes| REVIEW[Read-Only Verifier]
     MODE -->|Standard Chat| ATOMIC

@@ -1,17 +1,17 @@
 # FinSight 前端
 
-更新：2026-12-19。React 19、TypeScript、Vite、Tailwind 与 Zustand。当前布局和研究事件见[设计合同](../DESIGN.md)与[架构](../docs/01_ARCHITECTURE.md)；实际部署与登录验收见运行手册。
+更新：2026-12-23。React 19、TypeScript、Vite、Tailwind 与 Zustand。当前布局和研究事件见[设计合同](../DESIGN.md)与[架构](../docs/01_ARCHITECTURE.md)；实际部署与登录验收见运行手册。
 
 ## 页面与身份
 
 | 页面 | 边界 |
 |---|---|
 | Today | 根路径默认入口；个人摘要使用当前登录身份 |
-| Dashboard | 真实行情/财务/新闻/技术指标，结构化 Ask AI handoff；主源慢于 2500ms 或缺区时启用显式降级兜底 |
-| Chat | 原生研究、追加/停止/确认/续研、过程/资料/核查抽屉（`ResearchDrawer`）和报告 |
+| Dashboard | 真实行情/财务/新闻/技术指标，概览走势支持「曲线 / K线」双模式切换，结构化 Ask AI handoff；主源慢于 2500ms 或缺区时启用显式降级兜底 |
+| Chat | 原生研究、自主 TODO 折叠条、图文与 ECharts/安全 SVG 图解混排、图表区间按需扩展、追加/停止/确认/续研、过程/资料/核查抽屉（`ResearchDrawer`）和报告 |
 | History | 已保存会话、报告与用户 Prediction/Outcome |
-| TrackRecord | 固定 US20 公开统计，与个人预测分开 |
-| Welcome/Login | 深色点阵居中欢迎页（独立记忆主题，含存储容错）；实际 Supabase GitHub/邮箱登录，未配置 provider 点击时明确提示不可用并保留只读行情入口 |
+| TrackRecord | 顶部「公开基准 / 我的预测」范围切换；US20 固定公开账本配自定义可搜索标的/分组状态下拉，与个人预测分开统计 |
+| Welcome/Login | 纯黑/纯白高对比居中欢迎页，采用新版橙蓝斜切 F/S 矢量 Logo 与三栏核心能力 SVG 示意图（独立记忆主题，含存储容错）；支持 GitHub/邮箱登录与直接看行情入口 |
 | `/share/r/:token` | 公开、只读、字段受限的分享报告 |
 
 Chat/History 使用真实认证。body、session 和缓存不能覆盖服务端 owner；切账号清理会话、资料和临时模型凭据，同账号令牌刷新保留自己的有效状态。认证夹具只用于确定性集成测试，不证明线上 OAuth 或跨账号隔离通过。
@@ -22,21 +22,24 @@ Chat/History 使用真实认证。body、session 和缓存不能覆盖服务端 
 flowchart LR
     PAGE[页面和组件] --> DOMAIN[分域 API 和查询]
     DOMAIN --> HTTP[HTTP / SSE]
-    HTTP --> STREAM[同 run seq 和 blocks]
-    STREAM --> CHAT[正文 活动 核查 产物]
+    HTTP --> STREAM[同 run seq 与穿插 blocks]
+    STREAM --> CHAT[正文 折叠活动 核查 数据/SVG 产物]
     CHAT --> SAVE[服务器权威消息恢复]
     SAVE --> STREAM
     PAGE --> STORE[按域状态和账号偏好]
     STORE --> MODEL[内存模型选择]
     MODEL --> GENERATE[仅生成请求带模型头]
-    CHAT -. 按需加载 .-> CHART[ECharts 数据图表]
+    CHAT -. 按需加载 .-> CHART[ECharts 图表与 /chart-range 扩展]
+    CHAT -. Blob img 隔离 .-> SVG[安全自由 SVG 图解与主题令牌]
 ```
 
 | 位置 | 责任 |
 |---|---|
 | `src/pages/`、`components/layout/` | 页面、工作区外壳、响应式导航和右栏 |
+| `components/welcome/`、`constants/brand.ts` | 欢迎页矢量能力图解、认证入口与统一品牌 Logo/Favicon 版本化路径 |
 | `components/ChatInput.tsx`、`hooks/useChatStream.ts` | 输入、报告模式、受理与运行生命周期 |
-| `components/chat/` | 正文、单行活动、`ResearchDrawer` 过程/资料/核查抽屉、修订切换和真实产物 |
+| `components/chat/`、`components/chat/charts/` | 正文与产物穿插时间线、单行折叠活动、`ResearchDrawer`、`ResearchArtifactView`、`SvgArtifactView` 与 `svgTheme` 令牌映射 |
+| `components/dashboard/`、`components/track-record/` | 个股看板（含概览曲线/K线切换、财务、新闻、技术面）与战绩页（公开基准/我的预测切换及自定义搜索/分组筛选弹层） |
 | `api/domains/`、`api/queries/`、`api/dailyHistory.ts` 等 | 分域请求、查询及看板美股日线/季报/新闻降级兜底；`utils/dailyTechnicals.ts` 与 `supplementDashboard.ts` 负责本地技术指标与分区合并；`client.ts` 保留兼容出口 |
 | `api/sse.ts`、`store/researchStream.ts` | 事件解析、序号、blocks 与终态合并 |
 | `store/useStore.ts` | 组合 chatSession/conversations/composer/theme/auth slices |

@@ -1,6 +1,6 @@
 # FinSight 当前架构
 
-文档校准：2026-12-19。本文描述原生研究请求从 SSE 到交付存储以及看板并发取数的调用路径。质量对照与实际部署状态见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准：2026-12-23。本文描述原生研究请求从 SSE 到交付存储、图文与安全 SVG 混排以及看板并发取数的调用路径。质量对照与实际部署状态见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 1. 产品与入口
 
@@ -13,19 +13,20 @@
 ```mermaid
 flowchart LR
     WEB[React SPA / 终端工作台] --> API[FastAPI]
-    API --> EXEC[唯一 execute SSE 入口]
-    EXEC --> LOOP[原生研究循环]
+    API --> EXEC[唯一 execute SSE 与 chart-range 入口]
+    EXEC --> LOOP[原生研究循环 / TODO 规划]
     LOOP <--> MODEL[本轮用户模型]
     LOOP --> TURN[每轮预算与可执行工具]
     CATALOG[工具声明与角色权限] --> TURN
     TURN --> REG[工具执行与资料登记]
     REG --> SCOPE[选区与依赖检查]
-    REG --> DATA[行情 财报 新闻 搜索]
+    REG --> DATA[行情多源兜底 / 财报 / 官方日程 / 新闻]
     REG --> RAG[按需知识工具]
-    REG --> ART[句柄图表和数据表]
+    REG --> ART[句柄 ECharts 图表 / 表格 / 白名单 SVG]
     REG --> SNAP[RunData 串行脏盘快照 / 分类型 TTL]
     REG -. compute profile .-> PY[隔离 Python 与 finsight]
-    LOOP --> MODE{正式报告或显式修订}
+    LOOP --> BLOCKS[穿插 Blocks 拆分与流式交付]
+    BLOCKS --> MODE{正式报告或显式修订}
     MODE -->|是| REVIEW[只读核查 / 剥离大数组]
     MODE -->|普通聊天| DELIVERY
     REVIEW --> DELIVERY[结构质量与有界追加或版本修订]
@@ -112,7 +113,7 @@ ticker、Dashboard 上下文和 history 是研究输入，不能覆盖资源归�
 | 模型选择 | `config.py/model_options.py`：请求选择、研究专属配置、系统默认；公开 metadata 不含凭据 |
 | 研究方法 | `skills.py` 与 Markdown 技能：方法可读取，schema、权限与预算由代码控制 |
 | 工具执行 | `tool_spec.py` 定义参数合同，`tool_catalog.py` 声明内置工具，`financial_tools.py` 绑定数据源快照，`registry.py` 管理调用合并与资料登记 |
-| 数值与出处 | `data.py/analysis.py`：原始句柄、衍生关系、真实图表与表格 |
+| 数值与出处 | `data.py/analysis.py/svg_sanitizer.py/blocks.py`：原始句柄、衍生关系、真实图表/表格、安全静态 SVG 图解与穿插正文块拆分 |
 | 运行资源 | `limits.py`、RunContext：活动 run、供应商账号配额和整轮预算；换角色不重置额度 |
 | 交付 | `events.py/finalize.py`：正文、核查、版本、质量及保存状态各自独立 |
 
@@ -165,7 +166,7 @@ PostgreSQL schema 由 Alembic 管理，应用启动只验证 revision，2026-12-
 
 原生 text/reasoning/artifact/action/review 块与真实工具活动按 seq 展示。progress 不进普通正文复制，核查标注不改正文，报告旧版可展开。用户修订的 review_revision 关系在本地请求快照、done 和云端消息恢复中保持；正文首尾空格保留以支持逐字 quote 定位。
 
-图表和表格从服务端数据产物生成。正文 Markdown 中出现工具名、图表标记或代码不触发工具执行；无 blocks 的历史消息保留展示兼容，新 runtime 不经过历史补图改写。
+图表和表格从服务端数据产物生成，支持通过 `POST /api/execute/chart-range` 按需扩展历史行情窗口；概念与传导机制图解经 `render_svg` 白名单净化后由前端 `SvgArtifactView` 通过 Blob `<img>` 隔离渲染，禁止执行模型任意脚本。正文中的 `[[artifact:<id>]]` 占位符由 `blocks.py` 拆分为有序穿插块，正文 Markdown 中出现工具名或代码仍不触发工具执行；无 blocks 的历史消息保留展示兼容，新 runtime 不经过历史补图改写。
 
 固定文案集中 `zh.ts`（含 `review_budget_exhausted` / `review_context_exceeded`），工具名/错误码只在诊断详情中出现。用户可见的“已核查”“资料不足以核实”和“核查未完成”对应不同结构状态。深浅主题、涨跌配色与居中/全宽布局（`layoutMode` -> `:root[data-layout]`）统一由语义 token 驱动；前端工作台提供 FinSight Research Canvas 2×2 启动卡、`/` 技能选择器、`⌘K` 标的直达命令面板、语义化独立核查卡、报告全屏阅读/Markdown 导出/历史制品回放及右侧行情一键联动。
 

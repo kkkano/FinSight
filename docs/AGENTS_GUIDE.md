@@ -1,6 +1,6 @@
 # FinSight Agent 指南
 
-文档校准：2026-12-19。本文描述主研究员、专业角色、工具和交付合同。线上版本与验收范围见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准：2026-12-23。本文描述主研究员、专业角色、工具（含多源日线/官方日程兜底与安全自由 SVG 图解）和交付合同。线上版本与验收范围见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 唯一研究循环
 
@@ -22,7 +22,8 @@
 | `profiles.py` | Price、Technical、Fundamental、News、Macro、Risk、Deep Search 的声明性角色 |
 | `prompts/`、`skills/` | 系统提示词、核查提示词、可读取的 Markdown 研究方法 |
 | `compactor.py` | 保存系统/用户消息及近期轮次，旧工具内容改为可回读存根，必要时压缩研究笔记 |
-| `data.py`、`citations.py` | 原始资料、整数来源编号、恢复与引用编号解析 |
+| `data.py`、`citations.py`、`blocks.py` | 原始资料、整数来源编号、恢复、引用编号解析与图文穿插块拆分 |
+| `analysis.py`、`svg_sanitizer.py` | 真实句柄图表/表格校验、指标预热与静态白名单 SVG 图解净化 |
 | `verifier.py`、`finalize.py` | 只读核查、有界补交/报告修订、质量状态及报告构建 |
 | `events.py`、`service.py` | 事件水位、blocks/checkpoint、唯一完成/取消/失败出口 |
 
@@ -35,14 +36,18 @@ flowchart TD
     REQUEST[原问题与已验证运行身份] --> LEAD[主研究员原生工具循环]
     PREV[recent_run_ids 自动恢复未过期快照] --> LEAD
     LEAD --> SELECT{模型选择下一步}
-    SELECT --> DATA[金融工具与知识回读 / strict_selection]
+    SELECT --> PLAN[update_plan 自主 TODO 规划]
+    SELECT --> DATA[金融工具多源兜底 / 官方日程 / 知识回读]
+    SELECT --> VISUAL[render_chart / render_table / render_svg]
     SELECT --> TEAM[spawn_agents 独立专业任务]
-    SELECT --> METHOD[load_skill 研究方法]
-    DATA --> TRANSCRIPT[工具信封 / 脏版本串行落盘]
+    SELECT --> METHOD[load_skill 研究与图解方法]
+    PLAN --> TRANSCRIPT[工具信封 / 脏版本串行落盘]
+    DATA --> TRANSCRIPT
+    VISUAL --> TRANSCRIPT
     TEAM --> TRANSCRIPT
     METHOD --> TRANSCRIPT
     TRANSCRIPT --> LEAD
-    SELECT --> ANSWER[实际回答与数据产物]
+    SELECT --> ANSWER[穿插正文与数据/SVG 产物]
     ANSWER --> MODE{正式报告或显式修订}
     MODE -->|是| REVIEW[只读核查 / 元数据摘要]
     MODE -->|普通聊天| FINAL
@@ -78,7 +83,7 @@ flowchart TD
 | `read_data` | 按句柄分页回读；表格按行、文档按字符，可选真实 columns/table |
 | `search_memory` | 同时检索当前用户有权读取的知识资料和当前会话轻记忆 |
 | `run_python` | 将代码与已授权数据交给独立隔离 worker |
-| `render_chart`、`render_table` | 以真实字段生成图表和数据表，保留数据/来源引用 |
+| `render_chart`、`render_table`、`render_svg` | 以真实字段生成可交互图表与数据表，或经静态白名单净化输出概念/传导 SVG 图解，支持正文穿插排布 |
 | `load_skill` | 按已安装 Markdown ID 读取方法全文 |
 | `spawn_agents` | 主研究员并行派发独立专业任务，等待实际结果及新增句柄 |
 | `update_plan`、`mark_report` | 更新研究计划或报告标记，不隐式替模型执行取数 |

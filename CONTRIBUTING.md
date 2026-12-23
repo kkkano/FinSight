@@ -1,6 +1,6 @@
 # FinSight 贡献指南
 
-更新：2026-12-14。当前研究实现是 `backend/agent_runtime/`。本文适用于当前源码，实际生产版本和验收状态见[运行手册](docs/11_PRODUCTION_RUNBOOK.md)。
+更新：2026-12-23。当前研究实现是 `backend/agent_runtime/`。本文适用于当前源码，实际生产版本和验收状态见[运行手册](docs/11_PRODUCTION_RUNBOOK.md)。
 
 ## 环境与启动
 
@@ -35,7 +35,7 @@ Alembic 使用根目录 `alembic.ini` 与 `migrations/`。应用启动验证 sch
 | `tool_spec.py`、`financial_tools.py`、`registry.py` | 参数合同、金融装配与执行权限，供应商通过 `set_provider` 替换 |
 | `envelope.py`、`adapters/`、`skills.py` | 统一结果、数据源与运行期技能快照 |
 | `verifier.py`、`finalize.py` | 只读核查、交付覆盖、有界追加及保留旧版本的修订 |
-| `data.py`、`citations.py`、`compactor.py` | 原始资料、整数引用、回读和上下文压缩 |
+| `data.py`、`citations.py`、`compactor.py`、`blocks.py`、`svg_sanitizer.py` | 原始资料、整数引用、回读、上下文压缩、图文穿插块拆分与静态 SVG 白名单净化 |
 | `backend/analysis_worker/` | 独立 Docker 作业和 finsight 计算库 |
 | `backend/rag/` | 按用户/会话/知识 scope 摄取、检索与观测 |
 | `backend/services/` | 持久化、独立预测、行情和公共服务 |

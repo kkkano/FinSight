@@ -1,6 +1,6 @@
 # 报告、图表与数据表合同
 
-文档校准：2026-12-14。本文规定当前原生研究的数据产物、数值口径、报告版本和发布条件。拟发布 APIKL 模型正在完整质量对照，新候选尚未部署，真实模型与认证浏览器最终验收仍需独立记录。
+文档校准：2026-12-23。本文规定当前原生研究的数据产物（含真实句柄图表/表格与安全自由 SVG 图解）、数值口径、报告版本和发布条件。最新质量对照与线上部署状态见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 原生数据产物
 
@@ -15,9 +15,12 @@ flowchart LR
     DATA --> TABLE[render_table]
     HANDLE --> CHART
     HANDLE --> TABLE
-    CHART --> ART[artifact.ready]
+    CONCEPT[概念 / 机制 / 架构说明] --> SVG[render_svg 静态白名单净化]
+    CHART --> ART[artifact.ready 与穿插 blocks]
     TABLE --> ART
-    ART --> UI[真实数值直接渲染]
+    SVG --> ART
+    ART --> UI[ECharts 真实数值渲染 / Blob img 安全 SVG]
+    UI -. 切换周期 .-> RANGE[POST /api/execute/chart-range]
     UI --> REVIEW[原答案与实际交付核查]
 ```
 
@@ -41,7 +44,9 @@ DataFrame 结果按原始行记录转为 JSON，数值不舍入、不自动填�
 | `method` | 衍生计算方法、参数与基准；估值情景明确标为假设 |
 | `coverage/limitations` | 数据有效点、缺失、起始空值、首末有效坐标及局限 |
 
-`analysis.render_chart` 当前支持 line、bar、scatter、candlestick、line_with_event_windows；只允许 linear/log 比例。x 和 series.field 必须真实存在；K 线需要完整且关系一致的 OHLC，log 数值必须为有限正数。无法满足时返回结构错误，不生成空图或伪造列。规模限制来自实际函数与工具 schema，不能通过模型自定义 formatter 绕过。
+`analysis.render_chart` 当前支持 line、area、bar、scatter、candlestick、line_with_event_windows；只允许 linear/log 比例，并支持 `default_range`、`available_ranges`（含 `covered_ranges` 与 `extendable_ranges`）及前端 SVG/PNG/CSV 导出。x 和 series.field 必须真实存在；K 线需要完整且关系一致的 OHLC，log 数值必须为有限正数。无法满足时返回结构错误，不生成空图或伪造列。规模限制来自实际函数与工具 schema，不能通过模型自定义 formatter 绕过。
+
+`render_svg` 专用于概念、因果传导、对比框架与架构示意，不得用于替代基于真实行情/财务序列的 `render_chart`。后端 `svg_sanitizer.py` 基于严格 XML 白名单解析重建静态矢量图（拒绝 `<script>`、`<foreignObject>`、`on*` 事件与外链 `href`/`url()`），前端 `SvgArtifactView` 将 `--svg-*` 主题令牌映射为当前深浅色后经由 `Blob` URL 的 `<img>` 隔离展示。正文中通过 `[[artifact:<id>]]` 标记排布位置并由 `blocks.py` 拆分为有序穿插块。
 
 `render_table` 与图表共享来源和数据句柄，但使用表格协议。当前轮数据产物进入 blocks，恢复的 `prior_artifacts` 只表示已有历史资料。模型正文中的 Markdown 表格是模型文本，不能等同于由句柄渲染的逐值数据表。
 

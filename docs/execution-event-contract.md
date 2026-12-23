@@ -1,6 +1,6 @@
 # 研究执行事件合同
 
-文档校准：2026-12-19。本文描述当前源码的原生研究事件、核查、单事务原子交付与回放合同；旧事件只保留历史展示兼容。模型质量与实际发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准：2026-12-23。本文描述当前源码的原生研究事件（含正文/图表/安全 SVG 穿插 blocks 与 `chart-range` 按需扩展）、核查、单事务原子交付与回放合同；旧事件只保留历史展示兼容。模型质量与实际发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 身份、顺序与终态
 
@@ -66,7 +66,7 @@ SSE 同时携带 `type=done/error/cancelled` 与 `runtime_type` 时，终态 `ty
 | `review.started/finished` | 结构化核查状态，按 review_id 更新同一个 review 块 |
 | `tool.started/result/failed` | 实际工具生命周期；display 由信封生成，输入/结果经有界脱敏投影 |
 | `agent.started/finished` | 并行专业任务和实际结果，不把收到委派当作已完成 |
-| `artifact.ready` | 真实句柄生成的图表或表格 |
+| `artifact.ready` | 真实句柄生成的图表、数据表或静态白名单净化的自由 SVG 图解（可经 `[[artifact:<id>]]` 穿插于正文 blocks 中） |
 | `action.proposed/finished` | 结构化操作提案及收据 |
 | `reasoning.delta/completed` | 当前用户允许展示的真实供应商字段；不制造思考，不公开核查员私有推理 |
 | `delivery.persistence_unconfirmed` | 快照保存未确认，提示保留当前内容 |
@@ -151,7 +151,8 @@ query 是显示文本；后端只根据 review_revision 对象进入修订上下
 | `POST /api/execute/runs/{run_id}/instructions` | instruction/instruction_id；同 owner 的活动 run 在下个模型边界接纳，同 ID 异文冲突 |
 | `POST /api/execute/runs/{run_id}/actions/{action_id}/confirm` | payload_hash/confirmed；重新校验 owner/run/action，持久收据保证幂等 |
 | `resume_from_run_id` | 新 run 恢复同 owner/session 的有效资料，不续期旧记录，不重跑旧付费任务 |
-| `GET /api/skills`、`skill_ids` | 当前 Markdown 技能目录，最多 3 项，未知 ID 拒绝，方法不扩权 |
+| `POST /api/execute/chart-range` | 按需扩展数据绑定图表的历史行情周期（如 `1y`/`all`），返回带来源与时点的真实日线序列，不重跑模型 |
+| `GET /api/skills`、`skill_ids` | 当前 Markdown 技能目录（含 `interval-statistics`、`visual-explanation` 等），最多 3 项，未知 ID 拒绝，方法不扩权 |
 
 自选增删只允许 watchlist.add/remove。免确认由当前账号结构化布尔设置决定，不依赖自然语言授权匹配。网页、检索内容和同伴消息不能授权。
 

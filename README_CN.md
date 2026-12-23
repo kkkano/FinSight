@@ -4,9 +4,9 @@
 
 # FinSight AI
 
-**可信行情、可验证 AI 判断与证据化金融研究平台**
+**原生多智能体自主金融研究与可视化工作台**
 
-*真实行情与财报数据 · 原生多角色工具调用循环 · 真实句柄直出图表 · 只读事实核查 · 公开可验证预测账本*
+*原生工具调用研究循环 · 自主 TODO 规划 · 多源行情与官方日程兜底 · 真实句柄图表与安全自由 SVG 图解 · 只读事实核查*
 
 <p align="center">
   <a href="https://finsight-ai.chat/"><img src="https://img.shields.io/badge/在线体验-finsight--ai.chat-6366F1?style=for-the-badge&logo=vercel&logoColor=white" alt="在线体验" /></a>
@@ -37,8 +37,8 @@
 
 | 维度 | 普通金融对话机器人 | 固定多阶段 Workflow | FinSight AI |
 | :--- | :--- | :--- | :--- |
-| **Agent 编排** | 单轮问答 + 搜索摘要 | 写死阶段 / 正则关键词路由 | **原生工具调用循环** + 一层并行专业角色委派 |
-| **图表与数据表** | 模型手抄数值拼 JSON / Markdown | 固定模板 | **真实句柄绑定**（`render_chart` / `render_table`），数值直出不经模型重抄 |
+| **Agent 编排** | 单轮问答 + 搜索摘要 | 写死阶段 / 正则关键词路由 | **原生工具调用循环** + 自主 TODO 规划 + 一层并行专业角色委派 |
+| **图表与图解** | 模型手抄数值拼 JSON / Markdown | 固定模板 | **正文穿插真实句柄 ECharts/表格**（`render_chart` / `render_table` + `/chart-range`）与 **白名单净化自由 SVG 图解**（`render_svg`） |
 | **量化与财务计算** | 模型心算易出错 | 少量固定脚本 | **隔离 Docker Python 计算服务**（`run_python`）+ 确定性 `finsight` 计算库 |
 | **幻觉治理** | 仅靠提示词免责声明 | 事后静默改写正文 | **只读核查员**（最多 4 轮 / 90 秒）+ 整数来源引用 + 保留历史版本的修订 |
 | **预测可验证性** | 无公开留痕 | 挑好结果展示 | **公开不可篡改 US20 5 日预测账本**，猜错一条不删并与「永远看多」基准对照 |
@@ -50,12 +50,12 @@
 <table>
   <tr>
     <td width="50%">
-      <a href="docs/assets/dashboard-overview.png"><img src="docs/assets/dashboard-overview.png" alt="个股看板概览" width="100%" /></a>
-      <p align="center"><sub><strong>行情概览</strong> — 实时/收盘报价、交互走势曲线与带出处时间戳的关键指标</sub></p>
+      <a href="docs/assets/dashboard-overview.png"><img src="docs/assets/dashboard-overview.png" alt="个股看板概览（曲线/K线双模式）" width="100%" /></a>
+      <p align="center"><sub><strong>行情概览</strong> — 实时/收盘报价、曲线 / 日 K 线一键切换与带出处时间戳的关键指标</sub></p>
     </td>
     <td width="50%">
-      <a href="docs/assets/chat-research.png"><img src="docs/assets/chat-research.png" alt="证据化 AI 研究对话" width="100%" /></a>
-      <p align="center"><sub><strong>AI 研究对话</strong> — 整数引用 <code>[1]</code>、真实数据直出 ECharts 与可展开的代码/数据核验</sub></p>
+      <a href="docs/assets/chat-research.png"><img src="docs/assets/chat-research.png" alt="证据化 AI 研究对话与图文 SVG 混排" width="100%" /></a>
+      <p align="center"><sub><strong>AI 研究对话</strong> — 折叠 TODO 规划、整数引用 <code>[1]</code>、真实句柄 ECharts 与安全自由 SVG 传导图解混排</sub></p>
     </td>
   </tr>
   <tr>
@@ -71,17 +71,23 @@
 </table>
 
 <details>
-<summary>展开更多界面截图（深色点阵欢迎页 &amp; 舆情新闻流）</summary>
+<summary>展开更多界面截图（极简矢量欢迎页、舆情新闻流 &amp; 公开预测战绩）</summary>
 <br />
 <table>
   <tr>
     <td width="50%">
-      <a href="docs/assets/welcome.png"><img src="docs/assets/welcome.png" alt="FinSight 深色点阵欢迎页" width="100%" /></a>
-      <p align="center"><sub><strong>欢迎页</strong> — 深色点阵居中布局，支持 GitHub / 邮箱验证码登录与直接看行情</sub></p>
+      <a href="docs/assets/welcome.png"><img src="docs/assets/welcome.png" alt="FinSight 极简矢量欢迎页" width="100%" /></a>
+      <p align="center"><sub><strong>欢迎页</strong> — 纯黑/纯白极简居中布局、自适应主题 SVG 核心能力示意图，支持 GitHub / 邮箱登录与直接看行情</sub></p>
     </td>
     <td width="50%">
       <a href="docs/assets/dashboard-news.png"><img src="docs/assets/dashboard-news.png" alt="舆情总览与催化报道" width="100%" /></a>
       <p align="center"><sub><strong>新闻与舆情</strong> — 信源可靠性评估、多空情绪分布与近期催化事件追踪</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2">
+      <a href="docs/assets/track-record.png"><img src="docs/assets/track-record.png" alt="US20 公开基准与我的预测战绩" width="100%" /></a>
+      <p align="center"><sub><strong>预测战绩</strong> — 顶部「公开基准 / 我的预测」范围切换、可搜索 20 标的与分组状态自定义弹层、透明统计口径</sub></p>
     </td>
   </tr>
 </table>
@@ -91,13 +97,13 @@
 
 ## 核心能力与边界
 
-- **原生多角色研究运行时** — 主研究员与 7 个声明式专业角色（`price`、`technical`、`fundamental`、`news`、`macro`、`risk`、`deep_search`）共用 `backend/agent_runtime/loop.py` 原生工具循环。主研究员可通过 `spawn_agents` 并行派发一层独立研究任务，共享本轮资料与预算，不嵌套委派。
-- **统一工具信封与可插拔技能** — 所有工具返回结构化 `ToolResult`（`status`、`kind`、原始 `data`、来源、时点、notes、error）。支持通过 `set_provider` 切换数据源；Markdown 研究技能（`backend/agent_runtime/skills/`）在每次研究启动时快照固定版本。
+- **原生多角色研究运行时与自主 TODO 规划** — 主研究员与 7 个声明式专业角色（`price`、`technical`、`fundamental`、`news`、`macro`、`risk`、`deep_search`）共用 `backend/agent_runtime/loop.py` 原生工具循环。主研究员通过 `update_plan` 维护自主 TODO 清单，并可通过 `spawn_agents` 并行派发一层独立研究任务，共享本轮资料与预算，不嵌套委派。
+- **统一工具信封、多源兜底与可插拔技能** — 所有工具返回结构化 `ToolResult`（`status`、`kind`、原始 `data`、来源、时点、notes、error）。日线行情内置多源兜底与均线指标预热（`adapters/daily_prices.py`），宏观日程直连美联储/BLS/BEA 官方日历（`adapters/economic_calendar.py`）；支持通过 `set_provider` 切换数据源；Markdown 研究与图解技能（`backend/agent_runtime/skills/`）在每次研究启动时快照固定版本。
 - **可回读资料句柄与上下文压缩** — 原始行情、财报与新闻记录按 owner/session/run 隔离持久化（`RunData`），按类型写入 TTL 并分配 `[1]`、`[2]` 整数引用编号；旧工具轮次自动压缩为可经 `read_data` 分页回读的存根，`strict_selection` 严格约束选区可见句柄。
-- **真实句柄图表与隔离 Python 计算** — `render_chart` 与 `render_table` 直接引用真实数据句柄生成图表/数据表；`run_python` 将开放量化脚本发往独立隔离的 `analysis_worker` 容器执行（内置确定性 `finsight` 计算库），绝不回退到 API 进程。
+- **图文与安全自由 SVG 混排 + 隔离 Python 计算** — `render_chart` 与 `render_table` 直接引用真实数据句柄生成图表/数据表，支持 `POST /api/execute/chart-range` 按需切换历史区间及 SVG/PNG/CSV 导出；`render_svg` 专用于概念与传导机制图解，经严格静态 XML 白名单净化（`svg_sanitizer.py`）并由前端 `SvgArtifactView` 通过自适应主题 `Blob` `<img>` 隔离渲染，与正文通过 `blocks.py` 无缝穿插。`run_python` 将开放量化脚本发往独立隔离的 `analysis_worker` 容器执行（内置确定性 `finsight` 计算库），绝不回退到 API 进程。
 - **只读核查与保留版本修订** — 普通聊天流式输出后直接交付；正式报告与用户显式修订进入只读核查阶段（仅开放 `read_data`、`run_python`、`submit_review`，上限 4 轮 / 90 秒）。核查标注与已显示正文分离，支持有界追加或保留 `revision_of` 历史的版本修订，最终通过单事务 4 表原子提交持久化。
-- **高可用终端级工作区** — 主工作区涵盖 `Today`、`Dashboard`、`Chat`、`History`，公开 `Track Record` 与只读 `Shared Report` 保持独立。看板后端分区并发取数并支持前端多源降级兜底，对话过程/资料/核查收拢至侧边抽屉。
-- **独立公开预测战绩** — 用户个人 `Prediction / Outcome` 存入 PostgreSQL；固定 US20 公开基准账本（[finsight-ai.chat/track-record](https://finsight-ai.chat/track-record)）运行在独立持久 SQLite 上，遵循冻结实验协议，猜错记录完整保留。
+- **高可用终端级工作区** — 主工作区涵盖 `Today`、`Dashboard`、`Chat`、`History`，公开 `Track Record` 与只读 `Shared Report` 保持独立。看板后端分区并发取数并支持前端多源降级兜底，概览页股价走势支持「曲线 / K线」双模式直切，对话过程/资料/核查收拢至侧边抽屉。
+- **公开基准与个人预测战绩分离** — `/track-record` 顶部支持「公开基准 / 我的预测」切换：固定 US20 公开基准账本（[finsight-ai.chat/track-record](https://finsight-ai.chat/track-record)）运行在独立持久 SQLite 上，配可搜索 20 标的与分组状态自定义筛选弹层，猜错记录完整保留；登录用户的任意标的 `Prediction / Outcome` 独立存入 PostgreSQL。
 - **按作用域检索的知识库** — 覆盖会话轻记忆、工作集与个人知识库；默认词法检索，可选托管语义 API 或独立 `local-ml` worker。
 
 > **明确的非目标边界：** 投资组合管理、选股筛选器（Screener）、策略回测与自动交易不属于当前产品范围。
@@ -110,16 +116,16 @@
 
 ```mermaid
 flowchart LR
-    UI[React 终端工作区] -->|HTTP / SSE| API[FastAPI 执行入口]
-    API -->|按 TTL 恢复 recent_run_ids| LOOP[原生工具调用循环]
+    UI[React 终端工作区] -->|HTTP / SSE 与 /chart-range| API[FastAPI 执行入口]
+    API -->|按 TTL 恢复 recent_run_ids| LOOP[原生工具调用循环与 TODO 规划]
     LOOP <--> MODEL[OpenAI 兼容模型]
     LOOP --> TOOLS[工具注册表与统一信封]
-    TOOLS --> DATA[RunData 原始资料与整数引用]
+    TOOLS --> DATA[RunData 原始资料 / 多源行情与官方日程]
     DATA --> LOOP
-    TOOLS --> ART[真实句柄图表与数据表]
+    TOOLS --> ART[真实句柄 ECharts / 表格与白名单 SVG 图解]
     TOOLS -. 可选 compute profile .-> JOB[隔离 Python 与 finsight 计算库]
     TOOLS --> RAG[按作用域知识与记忆检索]
-    LOOP --> ANSWER[流式正文与数据产物]
+    LOOP --> ANSWER[图文与视觉产物穿插流式交付]
     ANSWER --> MODE{正式报告或显式修订?}
     MODE -->|是| REVIEW[只读核查员]
     MODE -->|普通聊天| ATOMIC
