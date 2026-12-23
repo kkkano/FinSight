@@ -6,18 +6,18 @@
 
 | 范围 | 当前事实 |
 |---|---|
-| 生产版本 | `visual-open-data-20261223-65a5ed38`，应用提交 `65a5ed38`。后端 `14d6b35e4742`、前端 `79e86593a083`。UTC 16:18 完成切换并复核，`finsight-current` 与公网构建号一致。回执为 `finsight-shared/rollout-visual-open-data-20261223-65a5ed38.json` |
-| 立即回滚 | 上一目录 `welcome-dashboard-20261219-1e569b00`（后端 `89c16ef72b45`、前端 `85ad88ebc2a3`）及更早基线 `runtime-20261217-d4091e5d` 完整保留在 `/home/ubuntu/finsight-releases/`，可随时切换回滚 |
-| 本地检查 | 后端新增 `test_open_catalog_and_enhancements.py` 与 `test_runtime_neutral_contracts.py` 19/19 通过，受影响 runtime/research/dashboard/indicator 套件 800+ 通过（本地 Windows 宿主缺 `pandas_market_calendars` 的 5 项在 Linux 镜像依赖中齐备）；前端 84 个文件 627 项单测通过，`tsc -b && vite build` 生产构建通过；清理 6 个后端死模块、9 个前端死文件及 4 个过时归档文档目录后文档相对链接 0 断裂 |
-| 发布核验 | 以 `welcome-dashboard-20261219-1e569b00` 镜像为基底构建薄层镜像：后端安装 `defusedxml==0.7.1` 并清空重拷 `git archive 65a5ed38 backend`（排除 `backend/tests/`），前端使用线上 `VITE_*` 与 `FRONTEND_BUILD_ID=visual-open-data-20261223-65a5ed38` 本地编译并清空旧静态目录；隔离容器预检（`defusedxml 0.7.1`、`open_catalog`、`technical` 及死文件已移除）通过；数据库版本维持 `20261003_0006`，其他服务保持原状 |
-| 线上验收 | 直连 `/livez`、`/readyz`（`failed_components=[]`）、`/health` 及公网 `https://finsight-ai.chat/app-version.json`（命中 `visual-open-data-20261223-65a5ed38`）、`/welcome`、`https://api.finsight-ai.chat/readyz`、`/api/auth/providers`（`github=true, email=true`）、`/api/stock/price/AAPL`（`twelve_data`）均返回 200；匿名 `/api/skills`、`/api/conversations`、`POST /api/execute` 均返回 401；两容器 `healthy`、重启 0 次；容器内实测 `sanitize_svg`、Wilder RSI 及 `ustreasury` / `nyfed` / `frankfurter` / `binance` / `alternativeme` 均成功返回实时数据（`worldbank` 自国内云主机 12s 超时）；真实浏览器复检 `/welcome`（新版 Logo 与三栏 SVG 能力图解）、`/dashboard/AAPL`（曲线/K 线切换正常、Twelve Data/兜底源出数）及 `/track-record`（公开基准/我的预测双标签、API 200）均零控制台错误、零 5xx |
-| 验收范围 | 本次记录覆盖切换后公网探针、容器内新能力实测与匿名页面验收；线上登录态完整 SSE 研究流与 24 小时持续观察仍待按需补采 |
+| 生产版本 | `quick-query-fix-20261223-d0cc3c66`，应用提交 `d0cc3c66`。后端 `1d3dcace4370`、前端 `c6b189cecea7`。UTC 16:54 完成切换并复核，`finsight-current` 与公网构建号一致。线上配置 `FINSIGHT_DISABLED_MODELS=stepfun:step-5-preview,stepfun-api:step-5-preview` 停用无订阅/欠费 StepFun 选项 |
+| 立即回滚 | 上一目录 `visual-open-data-20261223-65a5ed38`（后端 `14d6b35e4742`、前端 `79e86593a083`）及 `welcome-dashboard-20261219-1e569b00`（后端 `89c16ef72b45`、前端 `85ad88ebc2a3`）完整保留在 `/home/ubuntu/finsight-releases/`，可随时切换回滚 |
+| 本地检查 | 后端 `test_quick_query_fixes.py` 等 9 个回归套件 163/163 通过；前端 `markdown.test.ts` 等 85 个文件 632/632 单测通过，`tsc -b && vite build` 生产构建通过 |
+| 发布核验 | 以 `visual-open-data-20261223-65a5ed38` 镜像为基底构建薄层镜像：后端重拷 `git archive d0cc3c66 backend`（排除 `backend/tests/`），前端使用线上 `VITE_*` 与 `FRONTEND_BUILD_ID=quick-query-fix-20261223-d0cc3c66` 编译覆盖静态目录；隔离容器预检通过；数据库版本维持 `20261003_0006`，其他服务保持原状 |
+| 线上验收 | 公网 `https://finsight-ai.chat/app-version.json` 命中 `quick-query-fix-20261223-d0cc3c66`，`https://api.finsight-ai.chat/readyz` 全绿（`failed_components=[]`），`/api/models` 显示 `gpt-6.1-terra` 可用、两个失效 StepFun 模型 `available=false`，匿名 `POST /api/execute` 返回 401；真实浏览器访问 `/welcome`、`/dashboard/GOOGL` 零控制台报错；线上直测 `get_price_window_metrics(NVDA/QQQ)`、`get_market_sentiment`、`get_performance_comparison`（反转键值）全部 `ok`；线上串行跑通全部 5 条真实快捷 query（`nvda_tech` `answered/0 fail/2 artifacts`、`aapl_msft` `answered/2 artifacts`、`tsla_news` `completed/1208字/2 artifacts`、`qqq_all` `completed/2974字/1 artifact`、`aapl_report` `completed/6108字`），容器内存 `176.1MiB / 512MiB`、`Restarts=0`、残留租约 0 |
+| 验收范围 | 本次记录覆盖线上公网探针、失效模型停用、核心工具直测、全部 5 条快捷研究 query 端到端串行实测与前端无报错核验 |
 
-### 历史生产发布（2026-12-19）
+### 历史生产发布（2026-12-23 / 2026-12-19）
 
 | 范围 | 事实 |
 |---|---|
-| 历史版本 | `welcome-dashboard-20261219-1e569b00`（提交 `1e569b00`，后端 `89c16ef72b45`、前端 `85ad88ebc2a3`，回执 `finsight-shared/rollout-welcome-dashboard-20261219-1e569b00.json`），现保留为即时回滚点 |
+| 历史版本 | `visual-open-data-20261223-65a5ed38`（提交 `65a5ed38`，后端 `14d6b35e4742`、前端 `79e86593a083`）与 `welcome-dashboard-20261219-1e569b00`（提交 `1e569b00`，后端 `89c16ef72b45`、前端 `85ad88ebc2a3`），均保留为即时回滚点 |
 
 下列记录是其标注日期的历史事实。当前发布身份和验收状态以本表及最终回执为准。
 
