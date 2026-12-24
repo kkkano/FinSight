@@ -111,7 +111,11 @@ def _epoch(value: Any) -> float:
         return 0.0
 
 
-def _conversation_row(row: Any) -> dict[str, Any]:
+def _is_thread_tombstone(item: Any) -> bool:
+    return isinstance(item, dict) and (item.get("deleted") is True or item.get("role") == "tombstone")
+
+
+def _conversation_row(row: Any, *, include_tombstones: bool = False) -> dict[str, Any]:
     data = dict(row)
     messages = data.get("messages")
     if isinstance(messages, str):
@@ -119,11 +123,15 @@ def _conversation_row(row: Any) -> dict[str, Any]:
             messages = json.loads(messages)
         except Exception:
             messages = []
+    msg_list = messages if isinstance(messages, list) else []
+    if not include_tombstones:
+        visible = [m for m in msg_list if not _is_thread_tombstone(m)]
+        msg_list = visible
     return {
         "session_id": str(data.get("session_id") or ""),
         "title": str(data.get("title") or "新对话"),
-        "messages": messages if isinstance(messages, list) else [],
-        "message_count": int(data.get("message_count") or 0),
+        "messages": msg_list,
+        "message_count": len(msg_list) if not include_tombstones else int(data.get("message_count") or 0),
         "last_message_preview": str(data.get("last_message_preview") or ""),
         "pinned": bool(data.get("pinned")),
         "archived": bool(data.get("archived")),
@@ -154,44 +162,105 @@ def _locked_thread(conn: Any, owner: str, sid: str, *, create: bool = True) -> d
     row = conn.execute(text(f"SELECT {_THREAD_COLUMNS} FROM conversation_threads "
                             "WHERE user_id=:owner AND session_id=:sid FOR UPDATE"),
                        {"owner": owner, "sid": sid}).mappings().first()
-    return _conversation_row(row) if row else None
+    return _conversation_row(row, include_tombstones=True) if row else None
+
+
+_PRESERVED_MESSAGE_KEYS = (
+    "blocks", "thinking", "evidence_pool", "price_levels", "report",
+    "reviews", "report_revision", "review_revision", "run_id", "reply_to",
+    "run_sequence", "run_status", "answer_status", "quality", "publishable",
+    "canRetry", "error", "report_index", "has_transient_images",
+    "context_usage", "compaction_checkpoint",
+)
 
 
 def _merge_messages(
     current: list[dict[str, Any]], incoming: list[dict[str, Any]], authoritative: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """快照只补充消息；权威消息最后覆盖同 ID，迟到快照不能回滚正文。"""
+    """快照只补充消息；权威消息最后覆盖同 ID，墓碑与全源 run_sequence 阻止旧消息/旧快照复活。"""
+    deleted_ids: set[str] = set()
+    deleted_reply_max_seq: dict[str, int] = {}
+    for group in (current, authoritative):
+        for message in group:
+            if not _is_thread_tombstone(message):
+                continue
+            mid = str(message.get("id") or "").strip()
+            if mid:
+                deleted_ids.add(mid)
+            reply_to = str(message.get("reply_to") or "").strip()
+            deleted_role = str(message.get("deleted_role") or message.get("role") or "").strip().lower()
+            if deleted_role == "assistant" and reply_to:
+                seq = int(message.get("run_sequence") or 0)
+                if reply_to not in deleted_reply_max_seq or seq > deleted_reply_max_seq[reply_to]:
+                    deleted_reply_max_seq[reply_to] = seq
+
+    def _is_tombstoned(message: dict[str, Any]) -> bool:
+        if _is_thread_tombstone(message):
+            return True
+        mid = str(message.get("id") or "").strip()
+        if mid and mid in deleted_ids:
+            return True
+        reply_to = str(message.get("reply_to") or "").strip()
+        if message.get("role") == "assistant" and reply_to in deleted_reply_max_seq:
+            return int(message.get("run_sequence") or 0) <= deleted_reply_max_seq[reply_to]
+        return False
+
     result: list[dict[str, Any]] = []
+    ranks: list[int] = []
     positions: dict[tuple[Any, ...], int] = {}
-    for message in [*current, *incoming, *authoritative]:
-        key = ("id", message["id"]) if message.get("id") else (
-            "legacy", message.get("role"), message.get("content"), message.get("timestamp"),
-        )
-        if key in positions:
-            result[positions[key]] = dict(message)
-        else:
-            positions[key] = len(result)
-            result.append(dict(message))
-    # 重新生成保留运行审计，但会话只显示该用户消息最新运行的回复。
-    latest: dict[str, dict[str, Any]] = {}
-    canonical_reply_ids: set[str] = set()
-    for message in authoritative:
-        reply_to = str(message.get("reply_to") or "")
+    for source_rank, source_kind, group in (
+        (0, "current", current),
+        (1, "incoming", incoming),
+        (2, "authoritative", authoritative),
+    ):
+        for message in group:
+            if not isinstance(message, dict) or _is_tombstoned(message):
+                continue
+            key = ("id", message["id"]) if message.get("id") else (
+                "legacy", message.get("role"), message.get("content"), message.get("timestamp"),
+            )
+            if key in positions:
+                idx = positions[key]
+                merged = dict(message)
+                if source_kind == "incoming":
+                    prev = result[idx]
+                    for preserved in _PRESERVED_MESSAGE_KEYS:
+                        if preserved not in merged and preserved in prev:
+                            merged[preserved] = prev[preserved]
+                result[idx] = merged
+                ranks[idx] = max(ranks[idx], source_rank)
+            else:
+                positions[key] = len(result)
+                result.append(dict(message))
+                ranks.append(source_rank)
+
+    # 全源按 reply_to + run_sequence 去重，只保留该用户消息的最新有效回复并紧随其后。
+    winners: dict[str, tuple[tuple[int, int, int], dict[str, Any]]] = {}
+    for idx, message in enumerate(result):
+        reply_to = str(message.get("reply_to") or "").strip()
         if message.get("role") != "assistant" or not reply_to:
             continue
-        canonical_reply_ids.add(str(message["id"]))
-        previous = latest.get(reply_to)
-        if previous is None or int(message.get("run_sequence") or 0) > int(previous.get("run_sequence") or 0):
-            latest[reply_to] = message
-    if latest:
-        result = [message for message in result if str(message.get("id") or "") not in canonical_reply_ids]
-        ordered: list[dict[str, Any]] = []
+        score = (int(message.get("run_sequence") or 0), ranks[idx], idx)
+        best = winners.get(reply_to)
+        if best is None or score > best[0]:
+            winners[reply_to] = (score, message)
+    if winners:
+        reply_targets = set(winners.keys())
+        filtered: list[dict[str, Any]] = []
+        placed: set[str] = set()
         for message in result:
-            ordered.append(message)
-            if message.get("role") == "user" and str(message.get("id") or "") in latest:
-                ordered.append(dict(latest.pop(str(message["id"]))))
-        ordered.extend(dict(message) for message in latest.values())
-        result = ordered
+            reply_to = str(message.get("reply_to") or "").strip()
+            if message.get("role") == "assistant" and reply_to in reply_targets:
+                continue
+            filtered.append(message)
+            msg_id = str(message.get("id") or "").strip()
+            if message.get("role") == "user" and msg_id in winners and msg_id not in placed:
+                filtered.append(dict(winners[msg_id][1]))
+                placed.add(msg_id)
+        for reply_to, (_score, winner_msg) in winners.items():
+            if reply_to not in placed:
+                filtered.append(dict(winner_msg))
+        result = filtered
     return result
 
 
@@ -202,22 +271,51 @@ def _canonical_messages(conn: Any, owner: str, sid: str) -> list[dict[str, Any]]
     return [json.loads(row) if isinstance(row, str) else dict(row) for row in rows]
 
 
+def _canonical_message(conn: Any, owner: str, sid: str, message_id: str) -> dict[str, Any]:
+    if not message_id:
+        return {}
+    row = conn.execute(
+        text(
+            "SELECT payload FROM conversation_messages "
+            "WHERE user_id=:owner AND session_id=:sid AND message_id=:message_id"
+        ),
+        {"owner": owner, "sid": sid, "message_id": message_id},
+    ).scalar_one_or_none()
+    if row is None:
+        return {}
+    return json.loads(row) if isinstance(row, str) else dict(row)
+
+
 def _write_thread(
     conn: Any, owner: str, sid: str, current: dict[str, Any],
     messages: list[dict[str, Any]], changes: dict[str, Any] | None = None,
+    *,
+    extra_tombstones: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     data = changes or {}
+    visible_messages = [m for m in messages if isinstance(m, dict) and not _is_thread_tombstone(m)]
+    tombstones_by_id: dict[str, dict[str, Any]] = {}
+    for item in [*(current.get("messages") or []), *(extra_tombstones or [])]:
+        if not _is_thread_tombstone(item):
+            continue
+        mid = str(item.get("id") or "").strip()
+        if mid:
+            tombstones_by_id[mid] = dict(item)
+    # 不做固定数量淘汰，避免删除超过 200 条旧消息后迟到的无版本快照复活已删消息。
+    preserved_tombstones = list(tombstones_by_id.values())
+    stored_messages = [*visible_messages, *preserved_tombstones]
+
     title = str(data.get("title") or current.get("title") or "").strip()[:20]
     if not title or title == "新对话":
-        title = _derive_title(messages)
+        title = _derive_title(visible_messages)
     row = conn.execute(text(
         "UPDATE conversation_threads SET title=:title,messages=CAST(:messages AS jsonb),"
         "message_count=:count,last_message_preview=:preview,pinned=:pinned,archived=:archived,"
         f"version=version+1,updated_at=now() WHERE user_id=:owner AND session_id=:sid RETURNING {_THREAD_COLUMNS}"
     ), {
         "owner": owner, "sid": sid, "title": title,
-        "messages": jsonb_text(messages), "count": len(messages),
-        "preview": _derive_preview(messages), "pinned": bool(data.get("pinned", current.get("pinned", False))),
+        "messages": jsonb_text(stored_messages), "count": len(visible_messages),
+        "preview": _derive_preview(visible_messages), "pinned": bool(data.get("pinned", current.get("pinned", False))),
         "archived": bool(data.get("archived", current.get("archived", False))),
     }).mappings().one()
     return _conversation_row(row)
@@ -351,6 +449,206 @@ class PostgresConversationStore:
         owner = _authenticated_user_id(user_id)
         allowed = {key: value for key, value in dict(payload or {}).items() if key in {"title", "messages", "pinned", "archived", "expected_version"}}
         return self.upsert(sid, allowed, owner)
+
+    def delete_message(
+        self,
+        session_id: str,
+        message_id: str,
+        user_id: str = "public",
+        *,
+        expected_version: int | None = None,
+    ) -> dict[str, Any] | None:
+        sid = str(session_id or "").strip()
+        mid = str(message_id or "").strip()
+        if not sid or not mid:
+            return None
+        owner = _authenticated_user_id(user_id)
+        with self._engine.begin() as conn:
+            _configure_owner(conn, owner)
+            current = _locked_thread(conn, owner, sid, create=False)
+            if current is None:
+                return None
+            if expected_version is not None and (not isinstance(expected_version, int) or expected_version != current["version"]):
+                raise ConversationVersionConflict("conversation version changed")
+
+            visible_thread = [item for item in current["messages"] if not _is_thread_tombstone(item)]
+            canonical = _canonical_messages(conn, owner, sid)
+            thread_match = next(
+                (item for item in visible_thread if str(item.get("id") or "") == mid),
+                None,
+            )
+            active_canonical = next(
+                (item for item in canonical if str(item.get("id") or "") == mid and item.get("deleted") is not True),
+                None,
+            )
+            if thread_match is None and active_canonical is None:
+                return None
+
+            positions = {str(item.get("id") or ""): idx for idx, item in enumerate(visible_thread) if item.get("id")}
+            deleted_idx = positions.get(mid)
+
+            def _should_invalidate(msg: dict[str, Any]) -> bool:
+                checkpoint = msg.get("compaction_checkpoint")
+                if not isinstance(checkpoint, dict):
+                    return False
+                covered_id = str(checkpoint.get("covered_through_message_id") or "")
+                covered_idx = positions.get(covered_id)
+                return deleted_idx is None or covered_idx is None or deleted_idx <= covered_idx
+
+            deleted_source = active_canonical or thread_match or {}
+            deleted_role = str(deleted_source.get("role") or "").strip().lower()
+            deleted_reply_to = str(deleted_source.get("reply_to") or "").strip()
+            deleted_seq = int(deleted_source.get("run_sequence") or 0)
+
+            def _tombstone(item: dict[str, Any]) -> dict[str, Any]:
+                tomb = {k: item[k] for k in ("id", "role", "run_id", "reply_to", "run_sequence") if k in item}
+                tomb["deleted"] = True
+                return tomb
+
+            def _thread_tombstone(item: dict[str, Any]) -> dict[str, Any]:
+                tomb = {k: item[k] for k in ("id", "run_id", "reply_to", "run_sequence") if k in item}
+                tomb["role"] = "tombstone"
+                tomb["deleted_role"] = str(item.get("role") or deleted_role or "")
+                tomb["deleted"] = True
+                return tomb
+
+            superseded_ids: set[str] = {mid}
+            canonical_ids: set[str] = set()
+            updated_canonical: list[dict[str, Any]] = []
+            for item in canonical:
+                item_id = str(item.get("id") or "")
+                canonical_ids.add(item_id)
+                should_tombstone = item_id == mid or (
+                    deleted_role == "assistant"
+                    and bool(deleted_reply_to)
+                    and item.get("role") == "assistant"
+                    and str(item.get("reply_to") or "").strip() == deleted_reply_to
+                    and int(item.get("run_sequence") or 0) <= deleted_seq
+                    and item.get("deleted") is not True
+                )
+                if should_tombstone:
+                    superseded_ids.add(item_id)
+                    tomb = _tombstone(item)
+                    conn.execute(
+                        text(
+                            "UPDATE conversation_messages SET payload=CAST(:payload AS jsonb) "
+                            "WHERE user_id=:owner AND session_id=:sid AND message_id=:message_id"
+                        ),
+                        {"owner": owner, "sid": sid, "message_id": item_id, "payload": jsonb_text(tomb)},
+                    )
+                    updated_canonical.append(tomb)
+                elif _should_invalidate(item):
+                    cleaned = {k: v for k, v in item.items() if k != "compaction_checkpoint"}
+                    conn.execute(
+                        text(
+                            "UPDATE conversation_messages SET payload=CAST(:payload AS jsonb) "
+                            "WHERE user_id=:owner AND session_id=:sid AND message_id=:message_id"
+                        ),
+                        {"owner": owner, "sid": sid, "message_id": item_id, "payload": jsonb_text(cleaned)},
+                    )
+                    updated_canonical.append(cleaned)
+                else:
+                    updated_canonical.append(item)
+
+            legacy_tombstones: list[dict[str, Any]] = []
+            remaining_thread = []
+            for item in visible_thread:
+                item_id = str(item.get("id") or "")
+                is_superseded_thread = item_id in superseded_ids or (
+                    deleted_role == "assistant"
+                    and bool(deleted_reply_to)
+                    and item.get("role") == "assistant"
+                    and str(item.get("reply_to") or "").strip() == deleted_reply_to
+                    and int(item.get("run_sequence") or 0) <= deleted_seq
+                )
+                if is_superseded_thread:
+                    superseded_ids.add(item_id)
+                    if item_id and item_id not in canonical_ids:
+                        legacy_tombstones.append(_thread_tombstone(item))
+                    continue
+                if _should_invalidate(item):
+                    remaining_thread.append({k: v for k, v in item.items() if k != "compaction_checkpoint"})
+                else:
+                    remaining_thread.append(item)
+            if mid not in canonical_ids and not any(t.get("id") == mid for t in legacy_tombstones):
+                legacy_tombstones.append(_thread_tombstone(deleted_source or {"id": mid}))
+            messages = _merge_messages(remaining_thread, [], updated_canonical)
+            return _write_thread(conn, owner, sid, current, messages, extra_tombstones=legacy_tombstones)
+
+    def save_compaction_checkpoint(
+        self,
+        session_id: str,
+        target_message_id: str,
+        checkpoint: dict[str, Any],
+        user_id: str = "public",
+        *,
+        expected_version: int | None = None,
+        expected_covered_ids: list[str] | None = None,
+    ) -> dict[str, Any] | None:
+        sid = str(session_id or "").strip()
+        mid = str(target_message_id or "").strip()
+        if not sid or not mid:
+            return None
+        owner = _authenticated_user_id(user_id)
+        with self._engine.begin() as conn:
+            _configure_owner(conn, owner)
+            current = _locked_thread(conn, owner, sid, create=False)
+            if current is None:
+                return None
+            if expected_version is not None and (not isinstance(expected_version, int) or expected_version != current["version"]):
+                raise ConversationVersionConflict("conversation version changed")
+
+            canonical = _canonical_messages(conn, owner, sid)
+            merged_live = _merge_messages(current["messages"], [], canonical)
+            covered_id = str(checkpoint.get("covered_through_message_id") or mid).strip()
+            active_ids = {str(item.get("id") or "") for item in merged_live if item.get("id") and not _is_thread_tombstone(item)}
+            if mid not in active_ids or covered_id not in active_ids:
+                return None
+
+            cp_digest = checkpoint.get("coverage_digest")
+            if expected_covered_ids is not None or (isinstance(cp_digest, str) and bool(cp_digest)):
+                from backend.agent_runtime.history_compaction import _coverage_digest, filter_valid_history
+                valid_live = filter_valid_history(merged_live)
+                covered_idx = next(
+                    (idx for idx, item in enumerate(valid_live) if str(item.get("id") or "") == covered_id),
+                    None,
+                )
+                if covered_idx is None:
+                    raise ConversationVersionConflict("compaction coverage changed")
+                covered_slice = valid_live[:covered_idx + 1]
+                if expected_covered_ids is not None:
+                    live_covered_ids = [str(item.get("id")) for item in covered_slice if item.get("id")]
+                    if live_covered_ids != list(expected_covered_ids):
+                        raise ConversationVersionConflict("compaction coverage changed")
+                if isinstance(cp_digest, str) and cp_digest and cp_digest != _coverage_digest(covered_slice):
+                    raise ConversationVersionConflict("compaction coverage changed")
+
+            existing = next((item for item in canonical if str(item.get("id") or "") == mid and item.get("deleted") is not True), None)
+            if existing:
+                updated = {**existing, "compaction_checkpoint": checkpoint}
+                conn.execute(
+                    text(
+                        "UPDATE conversation_messages SET payload=CAST(:payload AS jsonb) "
+                        "WHERE user_id=:owner AND session_id=:sid AND message_id=:mid"
+                    ),
+                    {"owner": owner, "sid": sid, "mid": mid, "payload": jsonb_text(updated)},
+                )
+                canonical = [
+                    updated if str(item.get("id") or "") == mid else item
+                    for item in canonical
+                ]
+            patched_thread = []
+            found = False
+            for item in current["messages"]:
+                if str(item.get("id") or "") == mid:
+                    patched_thread.append({**item, "compaction_checkpoint": checkpoint})
+                    found = True
+                else:
+                    patched_thread.append(item)
+            if not found and not existing:
+                return None
+            messages = _merge_messages(patched_thread, [], canonical)
+            return _write_thread(conn, owner, sid, current, messages)
 
     def delete(self, session_id: str, user_id: str = "public") -> bool:
         sid = str(session_id or "").strip()

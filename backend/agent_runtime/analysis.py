@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import threading
+import time
 from copy import deepcopy
 
 import httpx
@@ -622,11 +624,149 @@ def render_chart(data: RunData, dataset_ref: str, title: str, chart_type: str,
     return artifact
 
 
+MIN_ANALYSIS_WORKER_TOKEN_LENGTH = 32
+_WORKER_HEALTH_LOCK = threading.Lock()
+_WORKER_HEALTH_CACHE: tuple[str, float, dict] | None = None
+_WORKER_HEALTH_REFRESHING: set[str] = set()
+_WORKER_HEALTH_GEN = 0
+
+
+def _valid_worker_token(token: str) -> bool:
+    """对齐 dispatcher.Settings.configured() 的最小令牌长度要求。"""
+    return len(token) >= MIN_ANALYSIS_WORKER_TOKEN_LENGTH
+
+
+def analysis_worker_configured() -> bool:
+    """检查隔离计算服务是否已完整配置地址与有效令牌（>= 32 字符）。"""
+    return bool(
+        os.getenv("FINSIGHT_ANALYSIS_WORKER_URL", "").strip()
+        and _valid_worker_token(os.getenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", ""))
+    )
+
+
+def set_analysis_worker_health_cache(payload: dict | None, *, url: str | None = None) -> None:
+    """写入或清空隔离计算健康检查缓存（仅保存脱敏状态）。"""
+    global _WORKER_HEALTH_CACHE, _WORKER_HEALTH_GEN
+    with _WORKER_HEALTH_LOCK:
+        _WORKER_HEALTH_GEN += 1
+        if payload is None:
+            _WORKER_HEALTH_CACHE = None
+            return
+        cache_url = (url if url is not None else os.getenv("FINSIGHT_ANALYSIS_WORKER_URL", "")).strip().rstrip("/")
+        _WORKER_HEALTH_CACHE = (cache_url, time.monotonic(), dict(payload))
+
+
+def _schedule_worker_health_refresh(url: str) -> None:
+    with _WORKER_HEALTH_LOCK:
+        if url in _WORKER_HEALTH_REFRESHING:
+            return
+        _WORKER_HEALTH_REFRESHING.add(url)
+        gen = _WORKER_HEALTH_GEN
+
+    def _runner() -> None:
+        try:
+            probe_analysis_worker_health(force=True, _expected_gen=gen, _expected_url=url)
+        except Exception:
+            pass
+        finally:
+            with _WORKER_HEALTH_LOCK:
+                _WORKER_HEALTH_REFRESHING.discard(url)
+
+    threading.Thread(target=_runner, name="analysis-worker-health", daemon=True).start()
+
+
+def probe_analysis_worker_health(
+    *,
+    force: bool = False,
+    timeout: float = 1.5,
+    _expected_gen: int | None = None,
+    _expected_url: str | None = None,
+) -> dict:
+    """探测独立隔离计算服务 /health；短周期缓存结果且绝不泄露地址或令牌。"""
+    global _WORKER_HEALTH_CACHE, _WORKER_HEALTH_GEN
+    url = os.getenv("FINSIGHT_ANALYSIS_WORKER_URL", "").strip().rstrip("/")
+    token = os.getenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", "")
+    if not url or not _valid_worker_token(token):
+        result = {"status": "disabled", "ready": False, "error_code": "analysis_worker_unconfigured"}
+        if _expected_gen is None:
+            set_analysis_worker_health_cache(None)
+        return result
+    if _expected_url is not None and url != _expected_url:
+        return {"status": "disabled", "ready": False, "error_code": "analysis_worker_unconfigured"}
+    now = time.monotonic()
+    if not force:
+        with _WORKER_HEALTH_LOCK:
+            cached = _WORKER_HEALTH_CACHE
+            if cached is not None and cached[0] == url:
+                ttl = 15.0 if cached[2].get("ready") else 5.0
+                if now - cached[1] < ttl:
+                    return dict(cached[2])
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+            response = client.get(url + "/health")
+        if response.status_code == 200:
+            body = response.json() if response.content else {}
+            ready = isinstance(body, dict) and body.get("ready") is True
+            if ready:
+                result = {
+                    "status": "ok",
+                    "ready": True,
+                    "can_accept_job": bool(body.get("can_accept_job", True)),
+                }
+            else:
+                result = {
+                    "status": "degraded",
+                    "ready": False,
+                    "error_code": str((body or {}).get("error") or "analysis_worker_unavailable")[:80],
+                }
+        else:
+            err_code = "analysis_worker_unavailable"
+            try:
+                body = response.json()
+                if isinstance(body, dict) and body.get("error"):
+                    err_code = str(body["error"])[:80]
+            except ValueError:
+                pass
+            result = {"status": "degraded", "ready": False, "error_code": err_code}
+    except (httpx.HTTPError, ValueError, TypeError):
+        result = {"status": "degraded", "ready": False, "error_code": "analysis_worker_unreachable"}
+    with _WORKER_HEALTH_LOCK:
+        if _expected_gen is None or _WORKER_HEALTH_GEN == _expected_gen:
+            _WORKER_HEALTH_GEN += 1
+            _WORKER_HEALTH_CACHE = (url, time.monotonic(), dict(result))
+    return dict(result)
+
+
+def analysis_worker_available() -> bool:
+    """配置完整（含 >=32 字符令牌）且最近探测未报告不可用时开放 run_python；失败状态须待重新探测成功方可恢复。"""
+    url = os.getenv("FINSIGHT_ANALYSIS_WORKER_URL", "").strip().rstrip("/")
+    token = os.getenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", "")
+    if not url or not _valid_worker_token(token):
+        return False
+    should_refresh = False
+    ready_result = True
+    with _WORKER_HEALTH_LOCK:
+        cached = _WORKER_HEALTH_CACHE
+        if cached is not None and cached[0] == url:
+            ready = bool(cached[2].get("ready"))
+            ttl = 15.0 if ready else 5.0
+            if time.monotonic() - cached[1] >= ttl:
+                should_refresh = True
+            # 失败状态过期后仍保持关闭，直至下一次成功探测写入 ready=True。
+            ready_result = ready
+        else:
+            # 冷启动尚无健康缓存时同样触发后台异步探测，避免长时间未探测。
+            should_refresh = True
+    if should_refresh:
+        _schedule_worker_health_refresh(url)
+    return ready_result
+
+
 async def run_analysis_code(data: RunData, code: str, dataset_refs: list[str], *, timeout: float) -> dict:
     """只提交隔离 worker；空引用表示纯假设计算。作业内可用 finsight 纯计算库。"""
     url = os.getenv("FINSIGHT_ANALYSIS_WORKER_URL", "").strip().rstrip("/")
     key = os.getenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", "")
-    if not url or not key:
+    if not url or not _valid_worker_token(key):
         return {"status": "unavailable", "error": "analysis_worker_unconfigured",
                 "summary": "计算服务还没配置好，仍可使用现有的指标和图表。"}
     if len(code) > 16000 or len(dataset_refs) > 8:

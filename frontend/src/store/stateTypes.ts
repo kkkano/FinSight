@@ -52,8 +52,16 @@ export interface AppState {
     syncBackend?: boolean; recovery?: MessageRecoveryGuard;
   }) => void;
   flushConversationSync: (sessionId: string) => Promise<boolean>;
+  setConversationVersion: (sessionId: string, version: number | undefined) => void;
+  getConversationVersion: (sessionId: string) => number | undefined;
+  getConversationGeneration: (sessionId: string) => number;
+  markConversationMessagesSynced: (
+    sessionId: string,
+    options: { version?: unknown; messageIds?: string[] },
+  ) => boolean;
+  reconcilePendingConflict: (sessionId: string) => Promise<void>;
   updateLastMessage: (content: string) => void;
-  removeMessage: (id: string) => void;
+  removeMessage: (id: string) => Promise<boolean>;
   setLoading: (loading: boolean) => void;
   setSessionLoading: (sessionId: string, loading: boolean) => void;
   isChatLoading: boolean;

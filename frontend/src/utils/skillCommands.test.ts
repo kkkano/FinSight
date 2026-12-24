@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterResearchSkills, hasUnselectedSkillCommand, removeSkillCommand, skillCommandAt } from './skillCommands';
+import { filterResearchSkills, hasUnselectedSkillCommand, parseCompactCommand, removeSkillCommand, skillCommandAt } from './skillCommands';
 
 const catalogue = [
   { id: 'growth-quality', name: '成长质量', description: '分析盈利与成长', category: 'fundamental' },
@@ -28,5 +28,14 @@ describe('research skill commands', () => {
     expect(hasUnselectedSkillCommand('/growth-quality 看看 AAPL')).toBe(true);
     expect(hasUnselectedSkillCommand('/')).toBe(true);
     expect(hasUnselectedSkillCommand('/ 成长质量')).toBe(true);
+  });
+
+  it('parses /compact and exempts it from blocking skill commands', () => {
+    expect(parseCompactCommand('/compact')).toEqual({});
+    expect(parseCompactCommand('  /COMPACT   重点保留ROE与现金流  ')).toEqual({ focus: '重点保留ROE与现金流' });
+    expect(parseCompactCommand('/growth-quality AAPL')).toBeNull();
+    expect(skillCommandAt('/compact')).toBeNull();
+    expect(hasUnselectedSkillCommand('/compact')).toBe(false);
+    expect(hasUnselectedSkillCommand('/compact 保留盈利趋势')).toBe(false);
   });
 });

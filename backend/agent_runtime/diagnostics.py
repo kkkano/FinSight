@@ -54,6 +54,7 @@ _ERRORS = {
     "model_stream_error": ("模型生成回答时出错了。", "稍后再试。"),
     "agent_turn_budget_exhausted": ("这次研究已达到调用上限。", "已查到的数据会保留，可以继续问没解决的部分。"),
     "run_token_budget_exhausted": ("本轮研究的剩余用量不足以完成回答。", "点“重新研究”可接着使用本轮已保存的资料。"),
+    "auto_compaction_budget_insufficient": ("剩余预算优先保留给主研究与回答，已跳过自动摘要并调整本轮历史视野。", "原始对话仍完整保存，需要时可手动执行 /compact。"),
     "fetch_failed": ("未能读取该网页的原文。", "可用其他来源核实。"),
     "run_deadline_exceeded": ("这次研究用时较长，已经超时。", "已查到的数据会保留，可以缩小问题后再试。"),
     "analysis_capacity_insufficient": ("计算服务暂时没有足够内存。", "可以先减少数据量，或使用现有的指标和图表。"),

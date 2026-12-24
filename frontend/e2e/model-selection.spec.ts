@@ -113,8 +113,15 @@ async function setup(page: Page, authenticated = true) {
 async function openModels(page: Page) {
   await expect(page.locator('[data-testid="chat-model-switcher"], [data-testid="sidebar-nav-settings"]').first()).toBeVisible();
   const button = page.getByTestId('chat-model-switcher');
-  if (await button.count()) await button.click();
-  else await page.getByTestId('sidebar-nav-settings').click();
+  if (await button.count()) {
+    await button.click();
+    const settingsEntry = page.getByTestId('open-model-settings');
+    if (await settingsEntry.isVisible().catch(() => false)) {
+      await settingsEntry.click();
+    }
+  } else {
+    await page.getByTestId('sidebar-nav-settings').click();
+  }
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByLabel('内置模型')).toHaveValue(builtIn.id);
 }
@@ -145,9 +152,10 @@ test('built-in model uses official metadata and preserves the same model and eff
   await expect(page.getByLabel('API Key', { exact: true })).toHaveCount(0);
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   await expect(page.getByText('LLM Endpoints（轮换池）')).toHaveCount(0);
-  await expect(page.getByLabel('推理强度')).toHaveValue('medium');
-  await expect(page.getByLabel('推理强度').locator('option')).toHaveText(['low', 'medium', 'high']);
-  await page.getByLabel('推理强度').selectOption('high');
+  const effortSelect = page.getByTestId('model-settings').getByLabel('推理强度', { exact: true });
+  await expect(effortSelect).toHaveValue('medium');
+  await expect(effortSelect.locator('option')).toHaveText(['low', 'medium', 'high']);
+  await effortSelect.selectOption('high');
   await page.getByRole('button', { name: '应用模型', exact: true }).click();
   await expect(page.getByTestId('current-model')).toContainText('Step 5 Preview');
   await sendChat(page, '你好');
@@ -159,7 +167,7 @@ test('built-in model uses official metadata and preserves the same model and eff
   await page.reload();
   await expect(page.getByTestId('chat-model-switcher')).toContainText('Step 5 Preview');
   await openModels(page);
-  await expect(page.getByLabel('推理强度')).toHaveValue('high');
+  await expect(page.getByTestId('model-settings').getByLabel('推理强度', { exact: true })).toHaveValue('high');
   await sendChat(page, '刷新后继续');
   expect(requests.chatModels.at(-1)).toEqual(selected);
   await page.evaluate(async () => {
@@ -181,7 +189,7 @@ test('custom model validates, requires testing, keeps a key-free preference on r
   await expect(page.getByLabel('API Key', { exact: true })).toHaveAttribute('type', 'password');
 
   await applyCustomModel(page);
-  await expect(page.getByLabel('推理强度')).toHaveCount(0);
+  await expect(page.getByTestId('model-settings').getByLabel('推理强度', { exact: true })).toHaveCount(0);
   await expect(page.getByText('推理强度：模型默认', { exact: true })).toBeVisible();
   await sendChat(page, '你好');
   const custom = { source: 'custom', base_url: 'https://api.example.com/v1', model: 'custom-model', api_key: customKey };
@@ -200,6 +208,9 @@ test('custom model validates, requires testing, keeps a key-free preference on r
   });
   expect(storedConversationAndLogs).not.toContain(customKey);
   await page.getByTestId('chat-model-switcher').click();
+  if (await page.getByTestId('open-model-settings').isVisible().catch(() => false)) {
+    await page.getByTestId('open-model-settings').click();
+  }
   await page.getByRole('button', { name: '系统内置', exact: true }).click();
   await page.getByRole('button', { name: '应用模型', exact: true }).click();
   await sendChat(page, '继续');
@@ -394,4 +405,28 @@ test('reopening an interrupted empty answer shows a visible retry state', async 
   await expect(page.locator('#chat-scroll-container').getByText('上次回答未完整保存，可以重新生成。', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '重新研究', exact: true }).last().click();
   await expect(page.locator('#chat-scroll-container').getByText('模型测试回复', { exact: true })).toBeVisible();
+});
+
+test('shows rejected effort options from effort_statuses as disabled read-only entries in quick switcher', async ({ page }) => {
+  await setup(page);
+  await page.route('**/api/models', (route) => fulfillJson(route, {
+    models: [{
+      ...builtIn,
+      effort_options: ['medium', 'high'],
+      default_effort: 'medium',
+      effort_statuses: {
+        low: { status: 'rejected', source: 'runtime_verified', reason: 'http_400' },
+        medium: { status: 'verified', source: 'runtime_verified' },
+        high: { status: 'configured', source: 'official_verified' },
+      },
+    }],
+    default_model_id: builtIn.id,
+  }));
+  await page.reload();
+  await page.getByTestId('chat-model-switcher').click();
+  const rejected = page.getByTestId('effort-option-low');
+  await expect(rejected).toBeVisible();
+  await expect(rejected).toBeDisabled();
+  await expect(rejected).toHaveAttribute('data-effort-status', 'rejected');
+  await expect(rejected).toContainText('已拒绝');
 });

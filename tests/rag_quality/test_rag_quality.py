@@ -195,7 +195,7 @@ class TestDriftCheckerLogic:
 
     def test_no_baseline_always_passes(self, thresholds: dict[str, Any]) -> None:
         """基线未初始化时，漂移检查应始终通过（不阻断 CI）。"""
-        from tests.rag_quality.run_rag_quality import check_drift
+        from .run_rag_quality import check_drift
 
         bad = {"faithfulness": 0.1, "answer_relevancy": 0.1,
                "context_precision": 0.1, "context_recall": 0.1}
@@ -212,23 +212,14 @@ class TestDriftCheckerLogic:
         """在容忍范围内的小幅波动不应触发漂移告警。"""
         if baseline is None:
             pytest.skip("基线未初始化，跳过漂移测试")
+        from .run_rag_quality import check_drift
+
         baseline_vals = baseline["overall_metrics"]
         # 每项指标退步 0.01（容忍范围是 -0.05），应该通过
         metrics = {k: baseline_vals[k] - 0.01 for k in REQUIRED_METRIC_KEYS}
-        from tests.rag_quality.conftest import EVAL_DIR
-        import json
-        thr = json.loads((EVAL_DIR / "thresholds.json").read_text(encoding="utf-8"))
-
-        def _drift_check(m):
-            failures = []
-            dg = thr["drift_gates"]
-            for key in REQUIRED_METRIC_KEYS:
-                delta = m[key] - baseline_vals[key]
-                if delta < dg[f"{key}_delta_min"]:
-                    failures.append(f"{key}: {delta:+.3f}")
-            return failures
-
-        assert _drift_check(metrics) == []
+        result = check_drift(metrics, baseline, thresholds)
+        assert result.passed, f"容忍范围内的小幅退步不应触发漂移告警: {result.failures}"
+        assert result.failures == []
 
 
 # ── 5. 基线文件格式校验 ──────────────────────────────────────────────────────

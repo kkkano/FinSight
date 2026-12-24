@@ -76,6 +76,11 @@ class SkillCatalog:
         }
 
 
+def format_skills_index(catalog: list[dict[str, str]]) -> str:
+    """统一技能目录提示词格式，供运行循环与手动压缩预算估算共用。"""
+    return "\n".join(f"- {item['id']}（{item['name']}）: {item['description']}" for item in catalog)
+
+
 def skill_catalog() -> list[dict[str, str]]:
     return SkillCatalog.load().catalog()
 

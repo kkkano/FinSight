@@ -86,6 +86,17 @@ async def test_archive_registered_envelope_keeps_recent_turns_and_raw_history(da
 
 @pytest.mark.asyncio
 async def test_summary_is_one_structured_stream_and_retains_all_users(data, context):
+    from backend.agent_runtime.envelope import Source
+    data.record(
+        "fetch_url_content",
+        {"url": "https://example.invalid/source"},
+        {"sources": [{"title": "已查阅来源", "url": "https://example.invalid/source", "snippet": "已查阅来源"}]},
+        envelope=ToolResult(
+            status="ok",
+            kind="document",
+            sources=[Source(title="已查阅来源", url="https://example.invalid/source")],
+        ),
+    )
     model = SummaryModel()
     compactor = Compactor(data, model, context)
     messages = conversation()
@@ -98,11 +109,31 @@ async def test_summary_is_one_structured_stream_and_retains_all_users(data, cont
     assert model.calls[0][2]["max_tokens"] <= 512 and model.calls[0][2]["timeout"] == 3
     assert messages == before and projected[-6:] == before[-6:]
     assert [item for item in projected if item["role"] in {"system", "user"}] == [item for item in before if item["role"] in {"system", "user"}]
-    assert compactor.summary == NOTES
+    assert compactor.summary["known_facts"][0]["fact"] == "已查阅来源"
+    assert compactor.summary["known_facts"][0]["source_ids"] == ["1"]
+    assert compactor.summary["unresolved_questions"] == NOTES["unresolved_questions"]
+    assert compactor.summary["user_requirements"] == NOTES["user_requirements"]
     assert compactor.state["summary_usage"][0]["usage"]["completion_tokens"] == 30
     assert_pairs(projected)
     assert await compactor.fit(messages, [], window, 512) == projected
     assert len(model.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_zero_evidence_summary_demotes_fabricated_claim(data, context):
+    fake_notes = {
+        "known_facts": [{"fact": "AAPL is bankrupt", "source_ids": ["999"]}],
+        "unresolved_questions": [],
+        "user_requirements": ["保留原始口径"],
+    }
+    model = SummaryModel(output=json.dumps(fake_notes, ensure_ascii=False))
+    compactor = Compactor(data, model, context)
+    messages = conversation()
+    window = math.ceil(tokens(messages) / .9) + 512 + tokens([])
+    await compactor.fit(messages, [], window, 512)
+    assert compactor.summary is not None
+    assert compactor.summary["known_facts"] == []
+    assert "AAPL is bankrupt" in compactor.summary["unresolved_questions"]
 
 
 @pytest.mark.asyncio

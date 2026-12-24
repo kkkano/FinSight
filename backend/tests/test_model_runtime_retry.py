@@ -170,3 +170,135 @@ async def test_non_429_http_errors_are_not_retried(clock, status):
             _ = [chunk async for chunk in ModelTransport(config(), client=client).stream([], [], timeout=30)]
 
     assert len(requests) == 1 and not clock.sleeps
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choices", [
+    [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "", "type": "function", "function": {"name": "update_plan", "arguments": "{\"steps\":[]}"}}]}, "finish_reason": "stop"}],
+    [
+        {"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": "update_plan", "arguments": "{\"steps\":[]}"}}]}, "finish_reason": "length"},
+        {"index": 0, "delta": {}, "finish_reason": "stop"},
+    ],
+    [
+        {"index": 0, "delta": {}, "finish_reason": "tool_calls"},
+        {"index": 0, "delta": {}, "finish_reason": "stop"},
+    ],
+])
+async def test_contradictory_finish_reasons_and_incomplete_stop_tool_calls_are_rejected_without_effort_verification(choices):
+    from backend.agent_runtime import model_options
+
+    cfg = ModelConfig("probe-contradictory", "https://models.example/v1", "fixture-only-key", effort="high")
+    model_options.clear_effort_observations()
+    try:
+        sse = b"".join(event({"choices": [item]}) for item in choices) + b"data: [DONE]\n\n"
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=sse))) as client:
+            transport = ModelTransport(cfg, client=client)
+            collected_calls: dict[int, dict] = {}
+            choice_finishes: dict[int, str] = {}
+            invalid = False
+            async for chunk in transport.stream([{"role": "user", "content": "hi"}], [], timeout=10):
+                _v, bad = model.record_finish_reasons(choice_finishes, chunk.get("choices"))
+                invalid |= bad
+                model._accumulate_tool_calls(collected_calls, chunk.get("choices"))
+            with pytest.raises(ModelProtocolError, match="model_incomplete_response"):
+                model.validate_stream_completion(
+                    model._resolved_finish_reason(choice_finishes),
+                    collected_calls,
+                    invalid_finish=invalid,
+                )
+        assert model_options._active_effort_observation(cfg.model, cfg.base_url) is None
+    finally:
+        model_options.clear_effort_observations()
+
+
+@pytest.mark.asyncio
+async def test_separate_usage_tail_frame_allows_valid_completion_and_effort_verification():
+    from backend.agent_runtime import model_options
+
+    cfg = ModelConfig("probe-usage-tail", "https://models.example/v1", "fixture-only-key", effort="medium")
+    model_options.clear_effort_observations()
+    try:
+        sse = (
+            event({"choices": [{"index": 0, "delta": {"content": "完整回答"}, "finish_reason": "stop"}]})
+            + event({"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 3}})
+            + b"data: [DONE]\n\n"
+        )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=sse))) as client:
+            transport = ModelTransport(cfg, client=client)
+            choice_finishes: dict[int, str] = {}
+            invalid = False
+            usage = None
+            async for chunk in transport.stream([{"role": "user", "content": "hi"}], [], timeout=10):
+                usage = chunk.get("usage") or usage
+                _v, bad = model.record_finish_reasons(choice_finishes, chunk.get("choices"))
+                invalid |= bad
+            model.validate_stream_completion(model._resolved_finish_reason(choice_finishes), {}, invalid_finish=invalid)
+            assert usage == {"prompt_tokens": 10, "completion_tokens": 3}
+        obs = model_options._active_effort_observation(cfg.model, cfg.base_url)
+        assert obs is not None and "medium" in obs["verified"]
+    finally:
+        model_options.clear_effort_observations()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finishes", [["length", "stop"], ["tool_calls", "stop"]])
+async def test_compaction_rejects_contradictory_finish_reasons_and_skips_effort_verification(finishes):
+    from contextlib import asynccontextmanager
+    from backend.agent_runtime import history_compaction, model_options
+    from backend.services.run_context import RunContext
+
+    class _NoopLimits:
+        @asynccontextmanager
+        async def slot(self, *_a, **_kw):
+            yield
+
+        def reserve_window(self, *_a, **_kw):
+            return "fixture"
+
+        def settle_window(self, *_a, **_kw):
+            pass
+
+    cfg = ModelConfig("probe-compact-conflict", "https://models.example/v1", "fixture-only-key",
+                      context_window=32768, max_output=8192, effort="high")
+    ctx = RunContext.create(owner="fixture", entry="compact", run_id="compact-conflict", budget_seconds=90)
+    raw = [{"id": f"{role}-{i}", "role": role, "content": "分析苹果财报 " * 90}
+           for i in range(5) for role in ("user", "assistant")]
+    summary = json.dumps({"user_constraints": ["重点看营收"], "confirmed_facts": [], "open_questions": []})
+    sse = (
+        b"".join(
+            event({"choices": [{"index": 0, "delta": {"content": summary if idx == 0 else ""}, "finish_reason": reason}]})
+            for idx, reason in enumerate(finishes)
+        )
+        + event({"choices": [], "usage": {"prompt_tokens": 100, "completion_tokens": 20}})
+        + b"data: [DONE]\n\n"
+    )
+    model_options.clear_effort_observations()
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=sse))) as client:
+            compactor = history_compaction.make_compaction_model(
+                cfg, ctx, transport_cls=lambda c: ModelTransport(c, client=client), limiter=_NoopLimits()
+            )
+            with pytest.raises((ModelProtocolError, ValueError)):
+                await history_compaction.compact_conversation_history(
+                    raw, model_config=cfg, trigger="manual", budgeted_model=compactor, run_context=ctx
+                )
+        assert model_options._active_effort_observation(cfg.model, cfg.base_url) is None
+    finally:
+        model_options.clear_effort_observations()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choices", [
+    [
+        {"index": 0, "delta": {"content": "Only A."}, "finish_reason": "stop"},
+        {"index": 1, "delta": {"content": "Only B."}, "finish_reason": "stop"},
+    ],
+    [
+        {"index": 0, "delta": {"content": "Only A."}, "finish_reason": "stop"},
+        {"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "late", "type": "function", "function": {"name": "update_plan", "arguments": "{\"steps\":[]}"}}]}, "finish_reason": None},
+    ],
+])
+async def test_multi_choice_and_post_finish_deltas_are_rejected(choices):
+    choice_finishes: dict[int, str] = {}
+    _valid, invalid = model.record_finish_reasons(choice_finishes, choices)
+    assert invalid is True

@@ -352,6 +352,7 @@ def test_authoritative_commit_preserves_verbatim_reviewed_answer_and_revision_li
     store = object.__new__(module.PostgresResearchRunStore)
     monkeypatch.setattr(store, "_insert_message", lambda _conn, _owner, _row, message, **kwargs: inserted.append(deepcopy(message)))
     monkeypatch.setattr(module, "_canonical_messages", lambda *_args: inserted)
+    monkeypatch.setattr(module, "_canonical_message", lambda *_args: {})
     monkeypatch.setattr(module, "_write_thread", lambda _conn, _owner, _sid, _current, messages:
                         written.extend(deepcopy(messages)) or {"version": 2})
     conn = SimpleNamespace(execute=lambda *_args: None)
@@ -410,3 +411,45 @@ def test_pipeline_awaits_final_commit_before_exposing_done(monkeypatch):
 
     asyncio.run(collect())
     assert order == ["committed", "done"]
+
+
+def test_compact_with_expected_version_never_falls_back_to_client_history(monkeypatch):
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+    from backend.agent_runtime import history_compaction
+    from backend.agent_runtime.config import ModelConfig
+    from backend.api.conversation_router import ConversationRouterDeps, create_conversation_router
+
+    captured: list[list[dict]] = []
+
+    async def fake_compact(raw_messages, **_kwargs):
+        captured.append(list(raw_messages))
+        return {"status": "noop", "reason": "too_short", "message": "无需压缩", "compaction": None}
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def owner(request: Request, call_next):
+        request.state.user_id = "alice"
+        return await call_next(request)
+
+    app.include_router(create_conversation_router(ConversationRouterDeps(
+        resolve_thread_id=lambda sid: sid or "public:alice:default",
+        get_session_context=lambda _sid: None,
+        list_session_contexts=lambda: [],
+        clear_session_context=lambda _sid, _uid: {},
+        get_conversation_record=lambda _sid, _uid: {"version": 3, "messages": []},
+        save_compaction_checkpoint=lambda *_a, **_kw: None,
+    )))
+    monkeypatch.setattr(history_compaction, "compact_conversation_history", fake_compact)
+    monkeypatch.setattr(
+        "backend.agent_runtime.config.resolve_model",
+        lambda: ModelConfig("fixture-model", "https://models.example/v1", "fixture-only-key"),
+    )
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/conversations/public:alice:a/compact",
+            json={"expected_version": 3, "history": [{"id": "b1", "role": "user", "content": "B-only"}]},
+        )
+    assert res.status_code == 200
+    assert captured == [[]]

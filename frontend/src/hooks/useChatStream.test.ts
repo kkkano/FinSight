@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { apiClient } from '../api/client';
 import type { SendMessageBody } from '../api/client';
+import * as http from '../api/http';
 import { useDashboardStore } from '../store/dashboardStore';
 import { useStore } from '../store/useStore';
 import type { Message, ReportIR } from '../types';
@@ -437,4 +438,218 @@ describe('chat retry and recovery', () => {
     expect(sent.mock.calls[1][0].history?.every((item) => !item.content.includes('data:image/'))).toBe(true);
   });
 
+  it('excludes welcome/failed messages, keeps more than 12 valid turns, blocks image retry via server flag, and records context.compacted', async () => {
+    const sent = vi.spyOn(apiClient, 'sendMessageStream').mockImplementation(async (request, callbacks) => {
+      callbacks.onRuntimeEvent?.({
+        seq: 1,
+        type: 'context.compacted',
+        run_id: request.run_id,
+        session_id: request.session_id,
+        payload: {
+          version: 1,
+          covered_through_message_id: 'valid-a-0',
+          covered_message_count: 2,
+          tokens_before: 3000,
+          tokens_after: 400,
+          target_message_id: 'valid-a-0',
+          summary: { user_constraints: ['保留趋势'], confirmed_facts: [], open_questions: [] },
+          context_usage: {
+            context_window: 32768,
+            used_tokens: 400,
+            system_tokens: 0,
+            history_tokens: 400,
+            tool_tokens: 0,
+            assistant_tokens: 0,
+            measurement_source: 'estimated_input',
+          },
+        },
+      });
+      callbacks.onDone?.(undefined, [], { response: '最新回答', persistence_status: 'ephemeral' });
+    });
+
+    const session = useStore.getState().sessionId;
+    const store = useStore.getState();
+    store.addMessage({ id: 'welcome', role: 'assistant', content: '欢迎语', timestamp: 1 });
+    for (let idx = 0; idx < 8; idx += 1) {
+      store.addMessage({ id: `valid-u-${idx}`, role: 'user', content: `问题${idx}`, timestamp: 10 + idx * 2 });
+      store.addMessage({ id: `valid-a-${idx}`, role: 'assistant', content: `回答${idx}`, timestamp: 11 + idx * 2 });
+    }
+    store.addMessage({ id: 'failed-a', role: 'assistant', content: '生成失败提示', timestamp: 50, runStatus: 'failed', error: 'timeout' });
+    store.addMessage({
+      id: 'server-img-u', role: 'user', content: '看图提问', timestamp: 60,
+    });
+    store.addMessage({
+      id: 'server-img-a', role: 'assistant', content: '图片回答', timestamp: 61, replyTo: 'server-img-u', hasTransientImages: true,
+    });
+
+    // 1. 服务端恢复的 hasTransientImages 标记，即便无本地 requestSnapshot 也阻止 0 图重发
+    await useChatStream(session).retry('server-img-a');
+    expect(sent).not.toHaveBeenCalled();
+    expect(useStore.getState().draft).toBe('看图提问');
+
+    // 2. 新发一轮：history 保留全部 18 条有效消息（不再硬截 12 条），并过滤 welcome / failed
+    await useChatStream(session).send('综合全部 9 轮上下文');
+    const sentHistory = sent.mock.calls[0][0].history ?? [];
+    expect(sentHistory.length).toBeGreaterThan(12);
+    expect(sentHistory.some((m) => m.content === '欢迎语' || m.content === '生成失败提示')).toBe(false);
+
+    // 3. context.compacted SSE 事件挂载检查点到 target_message_id 并同步 contextUsageStore
+    const anchored = useStore.getState().messages.find((m) => m.id === 'valid-a-0');
+    expect(anchored?.compactionCheckpoint?.covered_through_message_id).toBe('valid-a-0');
+    const { useContextUsageStore } = await import('../store/contextUsage');
+    expect(useContextUsageStore.getState().bySession[session]?.history_tokens).toBe(400);
+  });
+
+});
+
+describe('会话同步 409 竞态与延迟对账回归', () => {
+  const row = (id: string) => ({ id, role: 'user' as const, content: id, timestamp: 1 });
+  let counter = 0;
+  let sid = '';
+
+  beforeEach(async () => {
+    sid = `public:fixture:sync-race-${++counter}`;
+    vi.spyOn(http, 'buildAuthHeaders').mockResolvedValue({ Authorization: 'Bearer fixture' });
+    vi.spyOn(apiClient, 'getConversation').mockImplementation(async (session_id) => ({ success: true, session_id }));
+    vi.spyOn(apiClient, 'createConversation').mockImplementation(async (session_id, payload) => ({
+      success: true,
+      session_id: session_id ?? sid,
+      conversation: { version: 6, messages: payload?.messages ?? [] },
+    }));
+    useStore.getState().setAuthIdentity({ userId: 'fixture', email: null });
+    useStore.getState().setSessionId(sid);
+    useStore.setState({ messages: [], isChatLoading: false, chatLoadingBySession: {}, abortControllersBySession: {} });
+    useStore.getState().addMessage(row('A'));
+    useStore.getState().addMessage(row('B'));
+    await useStore.getState().flushConversationSync(sid);
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    useStore.getState().setAuthIdentity(null);
+    vi.restoreAllMocks();
+  });
+
+  it('生成中快照 409 且 SSE 已保存回答在延迟对账前被另一端删除时，不复活也不重传已删除回答', async () => {
+    const write = vi.mocked(apiClient.createConversation).mockRejectedValueOnce({ status: 409 });
+    vi.spyOn(apiClient, 'sendMessageStream').mockImplementation(async (body, cb) => {
+      await useStore.getState().flushConversationSync(sid);
+      const q = body.client_user_message_id!;
+      const savedReply = body.client_assistant_message_id!;
+      const remaining = [row('B'), row('E'), { ...row(q), content: 'C' }];
+      vi.mocked(apiClient.getConversation).mockResolvedValueOnce({
+        success: true,
+        session_id: sid,
+        conversation: { version: 10, messages: remaining },
+      });
+      write.mockResolvedValueOnce({ success: true, session_id: sid, conversation: { version: 11, messages: remaining } });
+      cb.onDone?.(undefined, [], {
+        response: 'Answer',
+        blocks: [],
+        persistence_status: 'saved',
+        run_status: 'completed',
+        conversation_version: 9,
+        assistant_message: { id: savedReply, role: 'assistant', content: 'Answer' },
+        user_message_id: q,
+      });
+    });
+
+    await useChatStream(sid).send('C');
+    const synced = await useStore.getState().flushConversationSync(sid);
+    expect(synced).toBe(true);
+    expect(useStore.getState().messages.map((m) => m.content)).toEqual(['B', 'E', 'C']);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('生成新回答期间删除旧回答返回 DELETE 409 时，延迟到流结束后按权威版本对账', async () => {
+    useStore.getState().addMessage({ id: 'old', role: 'assistant', content: 'old-answer', timestamp: 2 });
+    await useStore.getState().flushConversationSync(sid);
+    const del = vi.spyOn(apiClient, 'deleteConversationMessage').mockRejectedValueOnce({ status: 409 });
+    vi.mocked(apiClient.createConversation).mockImplementation(async (session_id, payload) => ({
+      success: true,
+      session_id: session_id ?? sid,
+      conversation: { version: 7, messages: payload?.messages },
+    }));
+    const get = vi.mocked(apiClient.getConversation);
+    vi.spyOn(apiClient, 'sendMessageStream').mockImplementation(async (body, cb) => {
+      await useStore.getState().flushConversationSync(sid);
+      const q = body.client_user_message_id!;
+      const a = body.client_assistant_message_id!;
+      const question = { ...row(q), content: 'C' };
+      const answer: Message = { id: a, role: 'assistant', content: 'Answer', timestamp: 4 };
+      let done = false;
+      get.mockImplementation(async (session_id) => ({
+        success: true,
+        session_id,
+        conversation: {
+          version: done ? 10 : 9,
+          messages: [row('A'), row('B'), question, { ...answer, content: done ? 'Answer' : 'loading', run_status: done ? 'completed' : 'running' }],
+        },
+      }));
+      await useStore.getState().removeMessage('old');
+      done = true;
+      cb.onDone?.(undefined, [], {
+        response: 'Answer',
+        blocks: [],
+        persistence_status: 'saved',
+        run_status: 'completed',
+        conversation_version: 10,
+        assistant_message: answer,
+        user_message_id: q,
+      });
+    });
+
+    await useChatStream(sid).send('C');
+    const synced = await useStore.getState().flushConversationSync(sid);
+    expect(synced).toBe(true);
+    expect(del).toHaveBeenCalledOnce();
+    expect(useStore.getState().messages.map((m) => m.content)).toEqual(['A', 'B', 'C', 'Answer']);
+  });
+
+  for (const outcome of ['same-answer', 'answer-deleted', 'read-failed'] as const) {
+    it(`快照 409 在回答已保存且流结束后才返回（${outcome}）`, async () => {
+      let rejectSnapshot!: (reason?: unknown) => void;
+      const snapshotPromise = new Promise<never>((_resolve, reject) => {
+        rejectSnapshot = reject;
+      });
+      const write = vi.mocked(apiClient.createConversation).mockImplementationOnce(() => snapshotPromise);
+      const read = vi.mocked(apiClient.getConversation);
+      let remote: Message[] = [];
+      vi.spyOn(apiClient, 'sendMessageStream').mockImplementation(async (body, callbacks) => {
+        await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+        const question = { ...row(body.client_user_message_id!), content: 'C' };
+        const answer: Message = { id: body.client_assistant_message_id!, role: 'assistant', content: 'Answer', timestamp: 4 };
+        remote = [row('A'), row('B'), question];
+        if (outcome !== 'answer-deleted') remote.push(answer);
+        callbacks.onDone?.(undefined, [], {
+          response: 'Answer',
+          blocks: [],
+          persistence_status: 'saved',
+          run_status: 'completed',
+          conversation_version: 9,
+          assistant_message: answer,
+          user_message_id: question.id,
+        });
+      });
+
+      await useChatStream(sid).send('C');
+      expect(useStore.getState().getConversationVersion(sid)).toBe(9);
+      const authoritative = {
+        success: true,
+        session_id: sid,
+        conversation: { version: outcome === 'answer-deleted' ? 10 : 9, messages: remote },
+      };
+      if (outcome === 'read-failed') read.mockRejectedValueOnce({ status: 503 });
+      else read.mockResolvedValueOnce(authoritative);
+      write.mockResolvedValueOnce({ ...authoritative, conversation: { version: 11, messages: remote } });
+      rejectSnapshot({ status: 409 });
+
+      await useStore.getState().flushConversationSync(sid);
+      const compactFlush = await useStore.getState().flushConversationSync(sid);
+      expect(read).toHaveBeenCalledOnce();
+      expect(useStore.getState().messages.map((m) => m.content)).toEqual(remote.map((m) => m.content));
+      expect(write).toHaveBeenCalledOnce();
+      expect(compactFlush).toBe(outcome !== 'read-failed');
+    });
+  }
 });

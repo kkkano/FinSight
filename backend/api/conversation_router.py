@@ -3,10 +3,28 @@ from __future__ import annotations
 import asyncio
 import inspect
 from dataclasses import dataclass
+import os
 from typing import Any, Callable, Optional
 
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+from backend.api.schemas import ChatMessage
 from backend.services.conversation_store import ConversationVersionConflict
+
+
+class CompactConversationRequest(BaseModel):
+    focus: str | None = Field(None, max_length=1000)
+    history: list[ChatMessage] | None = None
+    expected_version: int | None = None
+    model_config = {"extra": "ignore"}
+
+
+def _accepts_kwarg(fn: Any, name: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return name in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
 
 
 @dataclass(frozen=True)
@@ -20,6 +38,9 @@ class ConversationRouterDeps:
     get_conversation_record: Callable[[str, str], dict[str, Any] | None] | None = None
     upsert_conversation_record: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None
     delete_conversation_record: Callable[[str, str], bool] | None = None
+    delete_conversation_message: Callable[[str, str, str], dict[str, Any] | None] | None = None
+    save_compaction_checkpoint: Callable[[str, str, dict[str, Any], str], dict[str, Any] | None] | None = None
+    check_user_quota: Callable[[str], None] | None = None
 
 
 def _context_summary(session_id: str, manager: Any) -> dict[str, Any]:
@@ -247,6 +268,190 @@ def create_conversation_router(deps: ConversationRouterDeps) -> APIRouter:
             "success": True,
             "session_id": normalized,
             "cleared": cleared,
+        }
+
+    @router.delete("/api/conversations/{session_id}/messages/{message_id}")
+    async def delete_conversation_message_endpoint(
+        session_id: str,
+        message_id: str,
+        request: Request,
+        expected_version: int | None = None,
+    ):
+        normalized, user_id = _owned_session(session_id, request)
+        mid = str(message_id or "").strip()
+        if not mid or len(mid) > 128:
+            raise HTTPException(status_code=422, detail="message_id invalid")
+        record = None
+        if deps.delete_conversation_message:
+            kwargs = {"expected_version": expected_version} if (
+                expected_version is not None and _accepts_kwarg(deps.delete_conversation_message, "expected_version")
+            ) else {}
+            try:
+                record = await asyncio.to_thread(deps.delete_conversation_message, normalized, mid, user_id, **kwargs)
+            except ConversationVersionConflict as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "conversation_version_conflict", "message": "会话已更新，请刷新后重试。"},
+                ) from exc
+        return {
+            "success": True,
+            "session_id": normalized,
+            "message_id": mid,
+            "deleted": record is not None,
+            **({"conversation": record} if record is not None else {}),
+        }
+
+    @router.post("/api/conversations/{session_id}/compact")
+    async def compact_conversation_endpoint(
+        session_id: str,
+        http_request: Request,
+        payload: CompactConversationRequest | None = None,
+    ):
+        from backend.agent_runtime.config import resolve_model
+        from backend.agent_runtime.history_compaction import (
+            compact_conversation_history,
+            estimate_root_prompt_overhead,
+            make_compaction_model,
+        )
+        from backend.agent_runtime.limits import CapacityExceeded
+        from backend.agent_runtime.model import ModelProtocolError
+        from backend.services.run_context import RunContext, run_context_scope
+
+        normalized, user_id = _owned_session(session_id, http_request)
+        if deps.check_user_quota is not None:
+            try:
+                deps.check_user_quota(user_id)
+            except Exception as exc:
+                status_code = 429 if "limit" in type(exc).__name__.lower() else 503
+                raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+        record = (
+            await asyncio.to_thread(deps.get_conversation_record, normalized, user_id)
+            if deps.get_conversation_record
+            else None
+        )
+        if deps.save_compaction_checkpoint and record is None:
+            if payload is not None and payload.expected_version is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "conversation_version_conflict", "message": "压缩前会话已更新，请刷新后重试。"},
+                )
+            if deps.upsert_conversation_record and payload and payload.history:
+                try:
+                    record = await asyncio.to_thread(
+                        deps.upsert_conversation_record,
+                        normalized,
+                        {"messages": [item.model_dump(exclude_none=True) for item in payload.history]},
+                        user_id,
+                    )
+                except ConversationVersionConflict as exc:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={"code": "conversation_version_conflict", "message": "压缩前会话已更新，请刷新后重试。"},
+                    ) from exc
+            if record is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "conversation_not_synced", "message": "当前会话尚未同步到服务器，暂无法保存压缩结果，请稍后重试。"},
+                )
+        read_version = record.get("version") if isinstance(record, dict) else None
+        if (
+            payload is not None
+            and payload.expected_version is not None
+            and isinstance(read_version, int)
+            and payload.expected_version != read_version
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "conversation_version_conflict", "message": "压缩前会话已更新，请刷新后重试。"},
+            )
+        raw_messages = list((record or {}).get("messages") or [])
+        if not raw_messages and payload and payload.history and payload.expected_version is None:
+            raw_messages = [item.model_dump(exclude_none=True) for item in payload.history]
+        try:
+            model_cfg = resolve_model()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        budget_limit = int(os.getenv("FINSIGHT_AGENT_TOKEN_BUDGET", "160000"))
+        run_context = RunContext.create(owner=user_id, entry="compact", budget_seconds=90.0)
+        run_status = "failed"
+        try:
+            with run_context_scope(run_context):
+                compaction_model = make_compaction_model(
+                    model_cfg,
+                    run_context,
+                    budget_limit=budget_limit if budget_limit > 0 else None,
+                )
+                schema_tokens, system_prompt_tokens = estimate_root_prompt_overhead()
+                result = await compact_conversation_history(
+                    raw_messages,
+                    model_config=model_cfg,
+                    trigger="manual",
+                    focus=payload.focus if payload else None,
+                    run_budget_limit=budget_limit if budget_limit > 0 else None,
+                    schema_tokens=schema_tokens,
+                    system_prompt_tokens=system_prompt_tokens,
+                    budgeted_model=compaction_model,
+                    run_context=run_context,
+                )
+            run_status = "completed"
+        except CapacityExceeded as exc:
+            raise HTTPException(
+                status_code=429,
+                detail={"code": "compaction_budget_exceeded", "message": "当前压缩额度不足，请稍后重试。"},
+            ) from exc
+        except ModelProtocolError as exc:
+            if getattr(exc, "code", "") == "provider_local_quota_exhausted" or getattr(exc, "status", None) == 429:
+                raise HTTPException(
+                    status_code=429,
+                    detail={"code": exc.code, "message": "模型服务暂时限流，请稍后重试。"},
+                ) from exc
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "compaction_failed", "message": "压缩上下文失败，请稍后重试。"},
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "compaction_failed", "message": "压缩上下文失败，请稍后重试。"},
+            ) from exc
+        finally:
+            run_context.finish(run_status)
+            try:
+                await run_context.archive_usage()
+            except Exception:
+                pass
+
+        version = read_version
+        if result["status"] == "compacted" and deps.save_compaction_checkpoint:
+            save_kwargs: dict[str, Any] = {}
+            if isinstance(read_version, int) and _accepts_kwarg(deps.save_compaction_checkpoint, "expected_version"):
+                save_kwargs["expected_version"] = read_version
+            if _accepts_kwarg(deps.save_compaction_checkpoint, "expected_covered_ids"):
+                save_kwargs["expected_covered_ids"] = result.get("covered_message_ids")
+            try:
+                saved = await asyncio.to_thread(
+                    deps.save_compaction_checkpoint,
+                    normalized,
+                    result["target_message_id"],
+                    result["compaction"],
+                    user_id,
+                    **save_kwargs,
+                )
+            except ConversationVersionConflict as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "conversation_version_conflict", "message": "压缩期间会话已更新，请重新压缩。"},
+                ) from exc
+            if saved is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "compaction_save_failed", "message": "压缩结果未能保存，会话消息可能已变更，请刷新后重试。"},
+                )
+            version = saved.get("version")
+        return {
+            "success": True,
+            **result,
+            **({"conversation_version": version} if version is not None else {}),
         }
 
     return router

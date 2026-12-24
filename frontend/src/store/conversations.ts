@@ -5,12 +5,13 @@ import { sessionBelongsToIdentity, buildNewConversationSessionId, ownedSessionOr
 import { EMPTY_CHAT_SESSION_STATUS, statusForSession, createInitialAgentStatuses } from './chatSession';
 import { cancelPersist, flushPersist } from './persistScheduler';
 import { safeLocalStorageSet } from './storage';
+import { useContextUsageStore } from './contextUsage';
 
-export type ConversationsSlice = Pick<AppState, "conversationSummaries" | "conversationListStatus" | "refreshConversationSummaries" | "sessionId" | "flushConversationSync" | "clearConversationContext" | "startNewChat" | "setSessionId" | "selectConversation" | "deleteConversation">;
+export type ConversationsSlice = Pick<AppState, "conversationSummaries" | "conversationListStatus" | "refreshConversationSummaries" | "sessionId" | "flushConversationSync" | "setConversationVersion" | "getConversationVersion" | "getConversationGeneration" | "markConversationMessagesSynced" | "reconcilePendingConflict" | "clearConversationContext" | "startNewChat" | "setSessionId" | "selectConversation" | "deleteConversation">;
 
 export const createConversationsSlice = (services: ConversationServices, initialSessionId: string): StateCreator<AppState, [], [], ConversationsSlice> => (set, get) => {
   const useStore = { getState: get, setState: set };
-  const { WELCOME_MESSAGE, cancelConversationSync, createBackendConversation, flushConversationSync, deleteBackendConversation, loadConversationSummaries, upsertConversationSummary, loadMessagesForSession, getInitialMessages, needsBackendHistory, hydrateMessagesFromBackend, persistConversationSummaries, clearPersistedMessages, clearPersistedConversation } = services;
+  const { WELCOME_MESSAGE, cancelConversationSync, createBackendConversation, flushConversationSync, deleteBackendConversation, getSessionVersion, setSessionVersion, getConversationGeneration, markConversationMessagesSynced, reconcilePendingConflict, loadConversationSummaries, upsertConversationSummary, loadMessagesForSession, getInitialMessages, needsBackendHistory, hydrateMessagesFromBackend, persistConversationSummaries, clearPersistedConversation } = services;
   return {
 conversationSummaries: loadConversationSummaries(initialSessionId, getInitialMessages(initialSessionId)),
 conversationListStatus: 'idle',
@@ -20,28 +21,48 @@ sessionId: initialSessionId,
 
 flushConversationSync,
 
-clearConversationContext: () =>
-    set((state) => {
+setConversationVersion: (sessionId, version) => setSessionVersion(sessionId, version),
+
+getConversationVersion: (sessionId) => getSessionVersion(sessionId),
+
+getConversationGeneration: (sessionId) => getConversationGeneration(sessionId),
+
+markConversationMessagesSynced: (sessionId, options) => markConversationMessagesSynced(sessionId, options),
+
+reconcilePendingConflict: (sessionId) => reconcilePendingConflict(sessionId),
+
+clearConversationContext: () => {
+    const previousSessionId = useStore.getState().sessionId;
+    flushPersist(previousSessionId);
+    return set((state) => {
       const activeController = state.abortControllersBySession[state.sessionId] || state.abortController;
       activeController?.abort();
-      clearPersistedMessages(state.sessionId);
-      createBackendConversation(state.sessionId, [WELCOME_MESSAGE]);
-      const conversationSummaries = upsertConversationSummary(
-        state.conversationSummaries,
-        state.sessionId,
-        [WELCOME_MESSAGE],
-      );
+      cancelPersist(state.sessionId);
+      cancelConversationSync(state.sessionId);
+      const hasContent = state.messages.some((m) => m.id !== WELCOME_MESSAGE.id);
+      const nextSessionId = buildNewConversationSessionId(state.authIdentity);
+      safeLocalStorageSet('finsight-session-id', nextSessionId);
+      useContextUsageStore.getState().clearSessionUsage(nextSessionId);
+      // 旧会话保留在历史列表与存储中，不向旧 sessionId 发送空消息覆盖，防止刷新或研究恢复回流旧数据；
+      // 新建空页不预发空 POST，等用户实际提问后再创建权威会话记录。
+      const baseSummaries = hasContent
+        ? upsertConversationSummary(state.conversationSummaries, state.sessionId, state.messages)
+        : state.conversationSummaries;
+      const conversationSummaries = upsertConversationSummary(baseSummaries, nextSessionId, [WELCOME_MESSAGE]);
       return {
+        sessionId: nextSessionId,
         messages: [WELCOME_MESSAGE],
         conversationSummaries,
         isChatLoading: false,
         chatLoadingBySession: {
           ...state.chatLoadingBySession,
           [state.sessionId]: false,
+          [nextSessionId]: false,
         },
         chatStatusBySession: {
           ...state.chatStatusBySession,
           [state.sessionId]: EMPTY_CHAT_SESSION_STATUS,
+          [nextSessionId]: EMPTY_CHAT_SESSION_STATUS,
         },
         statusMessage: null,
         statusSince: null,
@@ -51,12 +72,13 @@ clearConversationContext: () =>
         abortControllersBySession: {
           ...state.abortControllersBySession,
           [state.sessionId]: null,
+          [nextSessionId]: null,
         },
         currentTicker: null,
         draft: '',
         draftBySession: {
           ...state.draftBySession,
-          [state.sessionId]: '',
+          [nextSessionId]: '',
         },
         agentLogs: [],
         agentStatuses: createInitialAgentStatuses(),
@@ -67,7 +89,8 @@ clearConversationContext: () =>
           updatedAt: null,
         },
       };
-    }),
+    });
+  },
 
 startNewChat: () => {
     // FE-01：切走前把当前会话 pending 的去抖写盘落定（此刻 state 仍指向旧会话，能正确落盘）
@@ -113,6 +136,8 @@ setSessionId: (sessionId) => {
       const normalized = ownedSessionOrFallback(sessionId, state.authIdentity);
       const messages = loadMessagesForSession(normalized, { preserveLoading: Boolean(state.chatLoadingBySession[normalized]) });
       safeLocalStorageSet('finsight-session-id', normalized);
+      const latestUsage = [...messages].reverse().find((item) => item.contextUsage)?.contextUsage;
+      if (latestUsage) useContextUsageStore.getState().setSessionUsage(normalized, latestUsage);
       // 空历史或中断回答只读取服务器快照，不能用旧本地内容覆盖它。
       if (needsBackendHistory(messages) && !state.chatLoadingBySession[normalized]) {
         needHydrate = true;
@@ -146,6 +171,8 @@ selectConversation: (sessionId) => {
       if (!normalized || !sessionBelongsToIdentity(normalized, state.authIdentity)) return {};
       const messages = loadMessagesForSession(normalized, { preserveLoading: Boolean(state.chatLoadingBySession[normalized]) });
       safeLocalStorageSet('finsight-session-id', normalized);
+      const latestUsage = [...messages].reverse().find((item) => item.contextUsage)?.contextUsage;
+      if (latestUsage) useContextUsageStore.getState().setSessionUsage(normalized, latestUsage);
       if (needsBackendHistory(messages) && !state.chatLoadingBySession[normalized]) {
         needHydrate = true;
         hydrateSid = normalized;

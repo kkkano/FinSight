@@ -33,8 +33,8 @@ _SEC_METRICS = ("revenue", "gross_profit", "operating_income", "net_income", "ep
 _ROW_CONTEXT = ("ticker", "market", "source", "source_url", "as_of", "source_latest_filed",
                 "currency", "unit", "units", "frequency")
 _SOURCE_FIELDS = {"id", "source_id", "data_ref", "title", "url", "snippet", "summary", "source", "source_name", "published_date", "as_of",
-                  "confidence", "type", "kind", "reliability", "quality", "currency", "unit", "period", "frequency", "price_basis", "dividends_included",
-                  "market_session", "source_timestamp", "source_time_precision", "source_time_status", "metadata", "meta", "limitations"}
+                  "confidence", "type", "kind", "reliability", "quality", "currency", "unit", "period", "period_end", "frequency", "price_basis", "dividends_included",
+                  "market_session", "source_timestamp", "source_time_precision", "source_time_status", "metadata", "meta", "limitations", "subject_binding"}
 _PROVENANCE_FIELDS = ("url", "link", "source_url", "source", "source_name", "publisher", "provider")
 _PROVENANCE_CONTAINERS = ("sources", "news", "articles", "results", "filings", "evidence", "items", "transcripts",
                           "data", "quote", "document", "structured_data", "result", "output")
@@ -329,20 +329,62 @@ class RunData:
         if isinstance(item.get("publisher"), str):
             item.setdefault("source_name", item["publisher"])
             item.setdefault("source", item["publisher"])
+        def _subject_of(obj: Any) -> str:
+            if not isinstance(obj, dict):
+                return ""
+            for container in (obj, obj.get("metadata"), obj.get("meta"), obj.get("quote"), obj.get("data")):
+                if not isinstance(container, dict):
+                    continue
+                for field in ("ticker", "symbol", "subject"):
+                    raw_val = container.get(field)
+                    if isinstance(raw_val, str) and raw_val.strip():
+                        return raw_val.strip().upper()
+            return ""
+
         url = item.get("url") or item.get("link") or item.get("source_url")
         identity = str(url or item.get("source_id") or ref)
+        curr_record = self.records.get(ref) if isinstance(getattr(self, "records", None), dict) else None
+        is_quote_record = isinstance(curr_record, dict) and (
+            curr_record.get("kind") == "quote"
+            or curr_record.get("tool") in {"get_stock_price", "get_quote"}
+            or item.get("kind") == "quote"
+        )
+        curr_subj = _subject_of(item) or (
+            _subject_of(curr_record.get("output")) if isinstance(curr_record, dict) else ""
+        ) or (
+            _subject_of(curr_record.get("inputs")) if isinstance(curr_record, dict) else ""
+        )
         source_id = self._source_identities.get(identity)
+        if source_id is not None and url and is_quote_record:
+            prev_entry = self.sources.get(source_id, {})
+            prev_ref = prev_entry.get("data_ref")
+            if prev_ref and prev_ref != ref:
+                prev_record = self.records.get(prev_ref) if isinstance(getattr(self, "records", None), dict) else None
+                prev_subj = _subject_of(prev_entry) or (
+                    _subject_of(prev_record.get("output")) if isinstance(prev_record, dict) else ""
+                ) or (
+                    _subject_of(prev_record.get("inputs")) if isinstance(prev_record, dict) else ""
+                )
+                if curr_subj and prev_subj and curr_subj != prev_subj:
+                    identity = f"{identity}#subject:{curr_subj}"
+                    source_id = self._source_identities.get(identity)
+                # 续研时同一 URL 的同一标的若产生新报价快照（不同 data_ref），拆分来源避免旧快照屏蔽新报价事实。
+                if source_id is not None and self.sources.get(source_id, {}).get("data_ref") not in (None, ref):
+                    identity = f"{identity}#ref:{ref}"
+                    source_id = self._source_identities.get(identity)
         if source_id is None:
             source_id = str(self._next_source_number)
             self._next_source_number += 1
             self._source_identities[identity] = source_id
         # 引用账本只保存来源投影；完整行情/财报仍由data_ref回读，不能在每个引用里复制整张表。
         citation = {key: item[key] for key in ("source", "source_name", "published_date", "as_of", "confidence", "type", "kind",
-                    "reliability", "quality", "currency", "unit", "period", "frequency", "price_basis", "dividends_included",
-                    "market_session", "source_timestamp", "source_time_precision", "source_time_status") if key in item}
+                    "reliability", "quality", "currency", "unit", "period", "period_end", "frequency", "price_basis", "dividends_included",
+                    "market_session", "source_timestamp", "source_time_precision", "source_time_status", "subject_binding") if key in item}
         if item.get("limitations"):
             citation["limitations"] = safe_preview(item["limitations"], max_chars=1200)
         previous = {key: value for key, value in self.sources.get(source_id, {}).items() if key in _SOURCE_FIELDS}
+        if previous.get("subject_binding") == "unverified":
+            citation["subject_binding"] = "unverified"
         title = item.get("title") or item.get("headline") or previous.get("title") or item.get("source") or "工具证据"
         for key in ("metadata", "meta"):
             if isinstance(item.get(key), dict):
@@ -350,8 +392,10 @@ class RunData:
                 citation[key] = {**previous_meta, **safe_preview(item[key], max_chars=3000)}
                 if "subject_binding" in item[key]:
                     citation[key]["subject_binding"] = item[key]["subject_binding"]
-                if previous_meta.get("subject_binding") == "unverified":
+                if previous_meta.get("subject_binding") == "unverified" or previous.get("subject_binding") == "unverified":
                     citation[key]["subject_binding"] = "unverified"
+            elif previous.get("subject_binding") == "unverified" and isinstance(previous.get(key), dict):
+                citation[key] = {**previous[key], "subject_binding": "unverified"}
         snippet = item.get("snippet") or item.get("summary") or item.get("content")
         if isinstance(snippet, str):
             citation["snippet"] = clean_text(snippet, 1500)
@@ -402,14 +446,25 @@ class RunData:
         for source in entries:
             if isinstance(output, dict):
                 from .diagnostics import safe_preview
+                output_unverified = output.get("subject_binding") == "unverified" or any(
+                    isinstance(output.get(k), dict) and output[k].get("subject_binding") == "unverified"
+                    for k in ("metadata", "meta")
+                )
                 for key in ("metadata", "meta"):
                     if isinstance(output.get(key), dict):
                         shared = safe_preview(output[key], max_chars=3000)
                         previous = source.get(key) if isinstance(source.get(key), dict) else {}
                         source[key] = {**shared, **previous}
-                        if output[key].get("subject_binding") == "unverified" or previous.get("subject_binding") == "unverified":
+                        if output_unverified or previous.get("subject_binding") == "unverified" or source.get("subject_binding") == "unverified":
                             source[key]["subject_binding"] = "unverified"
+                if output_unverified or any(
+                    isinstance(source.get(k), dict) and source[k].get("subject_binding") == "unverified"
+                    for k in ("metadata", "meta")
+                ):
+                    source["subject_binding"] = "unverified"
             source["metadata"] = {**metadata, **(source.get("metadata") or {})}
+            if source.get("subject_binding") == "unverified":
+                source["metadata"]["subject_binding"] = "unverified"
             if not source.get("kind"):
                 source["kind"] = "company_profile" if record["tool"] in {"get_company_info", "get_company_profile"} else _LEDGER_KINDS.get(kind, "unknown")
             source.setdefault("type", "tool")
@@ -429,6 +484,20 @@ class RunData:
                 for key in ("source", "source_name", "as_of", "published_date", "currency", "unit", "price_basis", "dividends_included"):
                     if origin.get(key) is not None and (not source.get(key) or source.get(key) == record["tool"]):
                         source[key] = origin[key]
+            from .evidence_facts import extract_structured_facts_from_record, is_unverified_source
+            if not is_unverified_source(source) and source.get("data_ref") == ref:
+                extracted_facts = extract_structured_facts_from_record(
+                    record,
+                    data_ref=ref,
+                    run_id=self.run_id,
+                    source_id=str(source.get("source_id") or ""),
+                    target_source=source,
+                    restrict_to_source=len(entries) > 1,
+                )
+                if extracted_facts:
+                    source["metadata"]["structured_facts"] = extracted_facts
+                elif "structured_facts" in source["metadata"] and len(entries) > 1:
+                    source["metadata"].pop("structured_facts", None)
 
     def read(self, data_ref: str, offset: int = 0, max_chars: int = 6000) -> dict:
         if data_ref not in self.records:

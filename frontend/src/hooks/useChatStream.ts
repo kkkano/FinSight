@@ -7,6 +7,7 @@ import type { ChatContext, SSECallbacks, SendMessageBody } from '../api/client';
 import { useToast } from '../components/ui';
 import { useDashboardStore } from '../store/dashboardStore';
 import { useStore } from '../store/useStore';
+import { parseServerContextUsage, useContextUsageStore } from '../store/contextUsage';
 import { ModelSelectionRequiredError } from '../store/modelSelection';
 import { zh } from '../locales/zh';
 import type { AgentLogSource, ChatRequestSnapshot, Message, ReportIR, ThinkingStep } from '../types';
@@ -14,9 +15,12 @@ import type { ChatImageInput, ReviewRevisionRequest } from '../types/runtime';
 import { injectChartMarkers, shouldGenerateChart } from '../utils/chartIntent';
 import { extractTicker, extractTickers } from '../utils/ticker';
 import { hasUnselectedSkillCommand, MAX_SELECTED_SKILLS } from '../utils/skillCommands';
+import { isValidHistoryMessage } from '../utils/chatHistory';
 import { answerForReview, applyResearchEvent, emptyResearchStream, hasMissingSources, publicResearchBlocks, researchFailureMessage, researchQualityMessage, researchText, useRuntimeMemory } from '../store/researchStream';
 
-const DEFAULT_HISTORY_LIMIT = Number(import.meta.env.VITE_CHAT_HISTORY_MAX_MESSAGES) || 12;
+export { isValidHistoryMessage };
+
+const DEFAULT_HISTORY_LIMIT = Number(import.meta.env.VITE_CHAT_HISTORY_MAX_MESSAGES) || 100;
 export const EMPTY_CHAT_RESPONSE_MESSAGE = '模型没有返回有效内容。请检查模型设置后重试。';
 
 export function hasChatOutput(content: string, report?: Partial<ReportIR> | null): boolean {
@@ -112,7 +116,7 @@ function requestHistory(messages: Message[], retryIndex: number, retryMessage?: 
   const end = originalUser ? messages.indexOf(originalUser) : retryIndex;
   const historySource = end >= 0 ? messages.slice(0, end) : messages;
   const history = retryMessage?.requestSnapshot?.history ?? historySource
-    .filter((message) => message.role === 'user' || message.role === 'assistant')
+    .filter(isValidHistoryMessage)
     .slice(-DEFAULT_HISTORY_LIMIT)
     .map((message) => ({ role: message.role, content: message.content }));
   return { originalUser, history };
@@ -151,8 +155,10 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
     if (retryMessageId && retryIndex < 0) return;
     const retryMessage = retryIndex >= 0 ? initialState.messages[retryIndex] : undefined;
     const previousRequest = retryMessage?.requestSnapshot;
-    if (retryMessageId && previousRequest?.hasTransientImages) {
-      initialState.setDraft(previousRequest.query);
+    const hasTransientImages = Boolean(previousRequest?.hasTransientImages || retryMessage?.hasTransientImages);
+    if (retryMessageId && hasTransientImages) {
+      const retryQuery = previousRequest?.query || findRetryQuery(initialState.messages, retryMessageId) || '';
+      if (retryQuery) initialState.setDraft(retryQuery);
       toast({ type: 'warning', title: '请重新附图', message: '图片仅用于原轮研究，不保存在历史中。重新选择 PNG 后发送。' });
       return;
     }
@@ -213,6 +219,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
     } else {
       initialState.addMessageToSession(requestSessionId, {
         id: aiMsgId, runId: requestRunId, replyTo: userMessageId, requestSnapshot,
+        ...(requestImages?.length ? { hasTransientImages: true } : {}),
         ...(reviewRevision ? { reviewRevision: structuredClone(reviewRevision) } : {}),
         role: 'assistant', content: '', timestamp: Date.now(), isLoading: true, runStatus: 'running', answerStatus: 'streaming',
       });
@@ -249,6 +256,15 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
     let terminalHandlingPromise: Promise<void> | null = null;
     let terminalClaimed = false;
     let recoveredFromServer = false;
+    let compactionFallbackToastShown = false;
+    const notifyCompactionFallback = (detail?: unknown) => {
+      if (compactionFallbackToastShown) return;
+      compactionFallbackToastShown = true;
+      const summaryText = typeof detail === 'string' && detail.trim()
+        ? detail.trim()
+        : '为保障本轮主研究与预算，系统已裁剪较早历史视野；原始对话仍完整保存。';
+      toast({ type: 'warning', title: '上下文视图已按预算调整', message: summaryText });
+    };
     const recoveryController = new AbortController();
     streamController.signal.addEventListener('abort', () => recoveryController.abort(), { once: true });
     const requestStartedAt = Date.now();
@@ -360,6 +376,25 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
             if (terminalClaimed || (event.run_id && event.run_id !== requestRunId)
               || (event.session_id && event.session_id !== requestSessionId)
               || (useStore.getState().authIdentity?.userId || null) !== (initialState.authIdentity?.userId || null)) return;
+            if (event.type === 'context.compacted') {
+              const checkpoint = event.payload as unknown as Message['compactionCheckpoint'] & { target_message_id?: string; context_usage?: unknown };
+              const targetId = typeof checkpoint.target_message_id === 'string' && checkpoint.target_message_id
+                ? checkpoint.target_message_id
+                : typeof checkpoint.covered_through_message_id === 'string' && checkpoint.covered_through_message_id
+                  ? checkpoint.covered_through_message_id
+                  : aiMsgId;
+              const usage = parseServerContextUsage(checkpoint.context_usage);
+              if (usage) useContextUsageStore.getState().setSessionUsage(requestSessionId, usage);
+              if (typeof checkpoint.covered_through_message_id === 'string') {
+                useStore.getState().updateMessageInSession(requestSessionId, targetId, {
+                  compactionCheckpoint: checkpoint,
+                }, { syncBackend: false });
+              }
+              return;
+            }
+            if (event.type === 'activity.updated' && event.payload?.truncated_for_window === true) {
+              notifyCompactionFallback(event.payload.summary);
+            }
             const next = applyResearchEvent(runtimeState, event);
             if (next === runtimeState) return;
             runtimeState = next;
@@ -416,6 +451,19 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
               const failureMessage = saveFailed ? '回答已生成，但未保存成功。' : researchFailureMessage(meta);
               const qualityMessage = researchQualityMessage(meta);
               serverSaved = meta?.persistence_status === 'saved';
+              const errAssistantMsg = meta?.assistant_message && typeof meta.assistant_message === 'object'
+                ? meta.assistant_message as { id?: unknown }
+                : null;
+              const canonicalId = typeof errAssistantMsg?.id === 'string' && errAssistantMsg.id ? errAssistantMsg.id : aiMsgId;
+              const savedUserId = typeof meta?.user_message_id === 'string' && meta.user_message_id ? meta.user_message_id : userMessageId;
+              if (serverSaved) {
+                useStore.getState().markConversationMessagesSynced?.(requestSessionId, {
+                  version: meta?.conversation_version,
+                  messageIds: [savedUserId, canonicalId],
+                });
+              } else if (typeof meta?.conversation_version === 'number') {
+                useStore.getState().setConversationVersion?.(requestSessionId, meta.conversation_version);
+              }
               if (typeof meta?.assistant_message?.content === 'string') fullContent = meta.assistant_message.content;
               else if (typeof meta?.response === 'string' && meta.response.trim()) fullContent = meta.response;
               const doneStep: ThinkingStep = {
@@ -467,9 +515,16 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
                 toast({ type: 'error', title: zh.chat.requestFailed, message: EMPTY_CHAT_RESPONSE_MESSAGE });
                 return;
               }
+              const contextUsage = parseServerContextUsage(meta?.metrics?.context_usage ?? meta?.assistant_message?.context_usage);
+              if (contextUsage) {
+                useContextUsageStore.getState().setSessionUsage(requestSessionId, contextUsage);
+                if (contextUsage.truncated_for_window) {
+                  notifyCompactionFallback();
+                }
+              }
               const nextFocus = meta?.current_focus || report?.ticker || guessedTicker || null;
               if (nextFocus && isRequestSessionActive()) useStore.getState().setTicker(nextFocus);
-              const canonicalId = typeof meta?.assistant_message?.id === 'string' ? meta.assistant_message.id : aiMsgId;
+              const compactionCheckpoint = (meta?.assistant_message?.compaction_checkpoint ?? meta?.compaction_checkpoint) as Message['compactionCheckpoint'] | undefined;
               updateScopedMessage(aiMsgId, {
                 id: canonicalId,
                 content: fullContent,
@@ -477,6 +532,12 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
                 runStatus: saveFailed ? 'persistence_failed' : meta?.run_status || (partial ? 'partial' : 'completed'),
                 error: deliveryFailed ? failureMessage : undefined,
                 missingSources: hasMissingSources(meta?.quality ?? meta?.report_quality),
+                ...(requestImages?.length || meta?.has_transient_images === true || meta?.assistant_message?.has_transient_images === true
+                  ? { hasTransientImages: true } : {}),
+                ...(contextUsage ? { contextUsage } : {}),
+                ...(compactionCheckpoint && typeof compactionCheckpoint.covered_through_message_id === 'string'
+                  && compactionCheckpoint.covered_through_message_id === canonicalId
+                  ? { compactionCheckpoint } : {}),
                 answerStatus: meta?.answer_status || (partial || cancelled ? 'partial' : 'complete'),
                 blocks: publicResearchBlocks(meta?.assistant_message?.blocks ?? meta?.blocks ?? runtimeState.blocks),
                 reviewRevision: meta?.assistant_message?.review_revision ?? meta?.review_revision ?? requestSnapshot.reviewRevision,
@@ -531,6 +592,19 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
                 || meta?.error_code === 'conversation_persistence_failed';
               const failureMessage = saveFailed ? '回答已生成，但未保存成功。' : researchFailureMessage(meta);
               serverSaved = meta?.persistence_status === 'saved';
+              const errAssistantMsg = meta?.assistant_message && typeof meta.assistant_message === 'object'
+                ? meta.assistant_message as { id?: unknown }
+                : null;
+              const canonicalId = typeof errAssistantMsg?.id === 'string' && errAssistantMsg.id ? errAssistantMsg.id : aiMsgId;
+              const savedUserId = typeof meta?.user_message_id === 'string' && meta.user_message_id ? meta.user_message_id : userMessageId;
+              if (serverSaved) {
+                useStore.getState().markConversationMessagesSynced?.(requestSessionId, {
+                  version: meta?.conversation_version,
+                  messageIds: [savedUserId, canonicalId],
+                });
+              } else if (typeof meta?.conversation_version === 'number') {
+                useStore.getState().setConversationVersion?.(requestSessionId, meta.conversation_version);
+              }
               thinkingSteps = [...thinkingSteps, { stage: 'error', eventType: 'error', message: failureMessage,
                 timestamp: new Date().toISOString(), result: { status: 'error', error_code: meta?.error_code,
                   reason: meta?.reason, failure_detail: String(error), recovery_action: meta?.recovery_action } }];
@@ -625,6 +699,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
         }
         current.setSessionAbortController(requestSessionId, null);
       }
+      await current.reconcilePendingConflict?.(requestSessionId);
     }
   }, [sessionId, toast]);
 

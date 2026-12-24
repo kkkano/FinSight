@@ -51,3 +51,13 @@ def _force_langgraph_deterministic_defaults(monkeypatch):
     clear_settings_caches()
 
 
+@pytest.fixture(autouse=True)
+def _reset_analysis_worker_health_cache():
+    """隔离全局 Worker 健康探测缓存，并递增代际以作废上一条测试未结束的后台探测写入。"""
+    from backend.agent_runtime import analysis
+
+    analysis.set_analysis_worker_health_cache(None)
+    yield
+    analysis.set_analysis_worker_health_cache(None)
+
+

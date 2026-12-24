@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { ToastProvider } from './ui/Toast';
 import type { Message } from '../types';
-import { ChatList } from './ChatList';
+import { CompactionDivider, ChatList } from './ChatList';
 import { useStore } from '../store/useStore';
 import { InlineChart } from './InlineChart';
 import { getRenderableMessageContent, parseSmartChartBlocks, resolveRealPriceChartRequest } from './SmartChart';
@@ -82,5 +82,53 @@ describe('message chart delivery boundary', () => {
     expect(markup).not.toContain('[CHART:');
     expect(markup).not.toContain('999999');
     expect(markup).toContain('aria-label="查看引用 1"');
+  });
+
+  it('renders an inline collapsible compaction divider at covered_through_message_id without hiding original messages', () => {
+    const checkpoint = {
+      version: 1,
+      covered_through_message_id: 'old-a1',
+      covered_message_count: 2,
+      tokens_before: 4200,
+      tokens_after: 520,
+      saved_tokens: 3680,
+      trigger: 'manual' as const,
+      focus: '保留盈利能力对比',
+      summary: {
+        user_constraints: ['保留美元口径'],
+        confirmed_facts: [
+          {
+            fact: 'AAPL FY26 营收 4100 亿美元',
+            ticker: 'AAPL',
+            metric: 'revenue',
+            period: 'FY26',
+            source_refs: [{ run_id: 'r1', source_id: 'S1' }],
+          },
+        ],
+        open_questions: ['下季度资本开支 Guidance 待补充'],
+      },
+    };
+    useStore.setState({
+      messages: [
+        { id: 'old-u1', role: 'user', content: '早期问题', timestamp: 1 },
+        { id: 'old-a1', role: 'assistant', content: '早期回答全文依然可见', timestamp: 2, compactionCheckpoint: checkpoint },
+        { id: 'new-u2', role: 'user', content: '最近问题', timestamp: 3 },
+      ],
+    });
+    const markup = renderToStaticMarkup(<MemoryRouter><ToastProvider><ChatList /></ToastProvider></MemoryRouter>);
+    expect(markup).toContain('data-testid="compaction-divider"');
+    expect(markup).toContain('已压缩 2 条历史');
+    expect(markup).toContain('早期回答全文依然可见');
+    expect(markup).toContain('最近问题');
+    expect(markup).toContain('保留美元口径');
+    expect(markup).toContain('AAPL FY26 营收 4100 亿美元');
+    expect(markup).toContain('r1:S1');
+    expect(markup).toContain('下季度资本开支 Guidance 待补充');
+    const answerPos = markup.indexOf('早期回答全文依然可见');
+    const dividerPos = markup.indexOf('data-testid="compaction-divider"');
+    const recentPos = markup.indexOf('最近问题');
+    expect(answerPos).toBeLessThan(dividerPos);
+    expect(dividerPos).toBeLessThan(recentPos);
+    expect(renderToStaticMarkup(<CompactionDivider checkpoint={checkpoint} />)).toContain('手动压缩');
   });
 });

@@ -156,11 +156,39 @@ def financial_tools() -> dict[str, ToolSpec]:
         search_open_data,
     )
 
+    from copy import deepcopy
     tools = {}
     for tool in _registered_tools():
         entry = convert_to_openai_tool(tool)["function"]
+        params = deepcopy(entry.get("parameters", schema({}, [])))
+        invoke_fn = tool.invoke
+        if tool.name == "search" and isinstance(params, dict):
+            props = dict(params.get("properties") or {})
+            props["retry_of"] = {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "重试先前失败的搜索调用时，传入失败调用的 tool_call_id。",
+            }
+            props["search_task_id"] = {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "可选检索任务标识。重写同一问题的查询时，沿用最初检索任务标识。",
+            }
+            props["target"] = {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "可选：关联的证券代码或主体名称，供重试时校验目标一致。",
+            }
+            params = {**params, "properties": props}
+            base_invoke = tool.invoke
+            invoke_fn = lambda args, _invoke=base_invoke: _invoke(
+                {k: v for k, v in args.items() if k not in {"retry_of", "target", "search_task_id"}}
+            )
         tools[tool.name] = ToolSpec(tool.name, entry.get("description", tool.name),
-                                    entry.get("parameters", schema({}, [])), tool.invoke, financial=True)
+                                    params, invoke_fn, financial=True)
     tools["get_stock_historical_data"] = ToolSpec("get_stock_historical_data", "读取统一行情网关的真实历史OHLC，支持max历史、日/周/月周期、预热交易日(warmup_bars)与确定性均线列(indicators 如 ['ma20','ma50'])；原始来源/时间/缺失必须保留，返回行可直接交给 render_chart。",
         schema({"ticker": {"type": "string"}, "period": {"type": "string", "enum": list(HISTORY_PERIODS)},
                 "interval": {"type": "string", "enum": list(HISTORY_INTERVALS)},

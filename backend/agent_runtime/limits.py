@@ -113,7 +113,8 @@ class TokenReservations:
     @contextmanager
     def hold_for_review(self):
         """在主研究和子任务共享的预算中留出核查额度，退出阶段后立即归还。"""
-        count = min(32000, max(0, (self.remaining or 0) // 5))
+        from .turn_budget import review_budget_reserve
+        count = review_budget_reserve(self.remaining, "report")
         self.reserved += count
         try:
             yield

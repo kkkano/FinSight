@@ -2,6 +2,7 @@
 
 import type { ChatContext } from '../api/contracts';
 import type { ResearchBlock, ResearchPriceLevel } from './runtime';
+import type { ServerContextUsage } from '../store/contextUsage';
 
 export type Intent = 'chat' | 'report' | 'alert' | 'followup' | 'clarify' | 'any';
 export type TraceViewMode = 'user' | 'expert' | 'dev';
@@ -162,6 +163,48 @@ export interface ChatRequestSnapshot {
   history: Array<{ role: string; content: string }>;
 }
 
+export interface CompactionFactRef {
+  run_id?: string;
+  source_id?: string;
+  data_ref?: string;
+}
+
+export interface CompactionConfirmedFact {
+  fact_id?: string;
+  fact: string;
+  subject?: string;
+  ticker?: string;
+  metric?: string;
+  value?: number;
+  period?: string;
+  period_end?: string;
+  currency?: string;
+  unit?: string;
+  as_of?: string;
+  reporting_basis?: string;
+  data_ref?: string;
+  source_refs?: CompactionFactRef[];
+}
+
+export interface CompactionSummaryPayload {
+  user_constraints: string[];
+  confirmed_facts: CompactionConfirmedFact[];
+  open_questions: string[];
+}
+
+export interface CompactionCheckpoint {
+  version: number;
+  covered_through_message_id: string;
+  covered_message_count: number;
+  tokens_before: number;
+  tokens_after: number;
+  saved_tokens?: number;
+  trigger?: 'auto' | 'manual';
+  focus?: string;
+  created_at?: string;
+  summary: CompactionSummaryPayload;
+}
+
 export interface Message {
   reviewRevision?: import('./runtime').ReviewRevisionRequest;
   priceLevels?: ResearchPriceLevel[];
@@ -169,6 +212,9 @@ export interface Message {
   runStatus?: string;
   answerStatus?: string;
   missingSources?: boolean;
+  hasTransientImages?: boolean;
+  contextUsage?: ServerContextUsage;
+  compactionCheckpoint?: CompactionCheckpoint;
   runId?: string;
   replyTo?: string;
   requestSnapshot?: ChatRequestSnapshot;

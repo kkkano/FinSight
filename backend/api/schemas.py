@@ -9,6 +9,7 @@ from backend.contracts import CHAT_REQUEST_SCHEMA_VERSION
 
 
 class ChatMessage(BaseModel):
+    id: str | None = None
     role: str = Field(..., description="message role")
     content: str = Field(..., description="message content")
 

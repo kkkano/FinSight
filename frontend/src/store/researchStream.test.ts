@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerForReview, answerVersion, applyResearchEvent, emptyResearchStream, hasMissingSources, normalizeRuntimeEvent, publicResearchBlocks, researchFailureMessage, researchQualityMessage, researchText } from './researchStream';
+import { answerForReview, answerVersion, applyResearchEvent, emptyResearchStream, hasMissingCitations, hasMissingSources, normalizeRuntimeEvent, publicResearchBlocks, researchFailureMessage, researchQualityMessage, researchText } from './researchStream';
 import type { ResearchBlock, RuntimeEvent } from '../types/runtime';
 
 const event = (seq: number, delta: string, extras: Partial<RuntimeEvent> = {}): RuntimeEvent => ({
@@ -270,10 +270,13 @@ describe('research stream identity and recovery', () => {
       .toBe('来源不足。 部分数值未通过核验。');
   });
 
-  it('does not treat local compute failures as missing external sources', () => {
+  it('does not treat local compute failures or missing citations as missing external sources', () => {
     expect(hasMissingSources({ reasons: [{ code: 'partial_compute_failure', count: 1 }] })).toBe(false);
     expect(hasMissingSources({ reasons: [{ code: 'partial_tool_failure', count: 1 }] })).toBe(true);
-    expect(hasMissingSources({ reasons: [{ code: 'missing_citations' }] })).toBe(true);
+    expect(hasMissingSources({ reasons: [{ code: 'missing_citations' }] })).toBe(false);
+    expect(hasMissingCitations({ reasons: [{ code: 'missing_citations' }] })).toBe(true);
+    expect(hasMissingCitations({ reasons: [{ code: 'unknown_citations' }] })).toBe(true);
+    expect(hasMissingCitations({ reasons: [{ code: 'partial_tool_failure' }] })).toBe(false);
   });
 
 });

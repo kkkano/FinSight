@@ -273,8 +273,8 @@ async def test_unresolved_local_compute_failure_does_not_mark_missing_sources():
         registry=SimpleNamespace(
             attempts=[
                 {"name": "get_stock_price", "inputs": {"ticker": "NVDA"}, "status": "ok"},
-                {"name": "search", "inputs": {"query": "NVDA old"}, "status": "error"},
-                {"name": "search", "inputs": {"query": "NVDA latest"}, "status": "ok"},
+                {"name": "search", "tool_call_id": "s1", "turn_index": 0, "inputs": {"query": "NVDA old", "search_task_id": "nv-latest"}, "status": "error"},
+                {"name": "search", "tool_call_id": "s2", "turn_index": 1, "inputs": {"query": "NVDA latest", "search_task_id": "nv-latest", "retry_of": "s1"}, "status": "ok"},
                 {"name": "run_python", "inputs": {"code": "1/0"}, "status": "error"},
             ]
         ),

@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
-from datetime import datetime, timezone
 import os
-from pathlib import Path
 import uuid
 
 from .blocks import join_answer_text_blocks
@@ -13,20 +11,19 @@ from .context import dumps
 from .data import RunData
 from .events import AnswerStream
 from .limits import LeaseLimiter, TokenReservations
-from .model import BudgetedModel, ModelProtocolError
+from .model import (
+    BudgetedModel,
+    ModelProtocolError,
+    _resolved_finish_reason,
+    record_finish_reasons,
+    validate_stream_completion,
+)
 from .profiles import AGENT_PROFILES
 from .financial_tools import financial_tools
 from .compactor import Compactor
 from .registry import ToolRegistry
 from .turn_budget import FINAL_INSTRUCTION as FINAL_INSTRUCTION, prepare_turn
-
-_UI_CONTEXT_KEYS = ("view", "active_symbol", "source_view", "source_tab", "tickers", "tickers_override",
-    "selection", "selections", "strict_selection", "selected_metric", "time_range", "data_refs",
-    "output_mode", "skill_ids", "selected_skills", "selected_agents", "review_revision")
-
-
-def _has_ui_value(value):
-    return value is not None and (not isinstance(value, (str, list, tuple, set, dict)) or bool(value))
+from .turn_context import _initial_messages, record_root_provider_usage, record_root_turn_context
 
 
 @dataclass(frozen=True)
@@ -64,6 +61,7 @@ class AgentRuntime:
         self.transcripts, self.compactors = {}, {}
         self.reviews, self.report_revision = [], None
         self.model_duration_seconds = {}
+        self.last_turn_context, self.compaction_checkpoint = None, None
         self.registry = self.executor = ToolRegistry(self)
 
     @property
@@ -117,37 +115,23 @@ class AgentRuntime:
         await self.registry.close()
 
 
-def _initial_messages(rt, spec, task, handles):
-    system = spec.system_prompt or (Path(__file__).resolve().parent / "prompts/system.md").read_text(encoding="utf-8")
-    system = system.replace("{skills_index}", rt.registry.skills_index())
-    profile = AGENT_PROFILES.get(spec.role)
-    if profile and not spec.system_prompt:
-        system += "\n\n" + profile.mandate_zh
-    ui = {key: rt.ui_context[key] for key in _UI_CONTEXT_KEYS if key in rt.ui_context and _has_ui_value(rt.ui_context[key])}
-    content = task
-    if spec.agent_id == "root" and rt.ui_context.get("images"):
-        content = [{"type": "text", "text": task}] + [{"type": "image_url", "image_url": {"url": item["data_url"]}}
-                                                       for item in rt.ui_context["images"]]
-    return [{"role": "system", "content": system}, *(rt.history if spec.include_history else []),
-        {"role": "user", "content": dumps({"current_date": datetime.now(timezone.utc).isoformat(),
-            "ui_context": ui, "available_data": rt.registry.context_index(handles),
-            "selected_skill_guidance": rt.registry.selected_skill_context()})},
-        {"role": "user", "content": content}]
-
-
 async def _stream_reply(rt, spec, model, messages, fitted, schemas, max_output):
-    calls, text, reasoning, finish = {}, "", "", None
+    calls, text, reasoning, choice_finishes, invalid_finish, usage = {}, "", "", {}, False, None
     stream = rt.stream_for(spec.agent_id)
     if stream:
         stream.start_turn()
-    block = spec.agent_id + "_text_" + uuid.uuid4().hex
-    rt.stages[spec.agent_id] = "model_response"
+    block, rt.stages[spec.agent_id] = spec.agent_id + "_text_" + uuid.uuid4().hex, "model_response"
     async for chunk in model.stream(fitted, schemas, max_tokens=max_output):
+        usage = chunk.get("usage") or usage
         if chunk.get("runtime_retry"):
             await rt.emit("activity.updated", {"activity_id": spec.agent_id + "_model", **chunk["runtime_retry"]}, spec.agent_id)
-        for choice in chunk.get("choices", []):
+        choices = chunk.get("choices", [])
+        _saw_valid, chunk_invalid = record_finish_reasons(choice_finishes, choices)
+        invalid_finish |= chunk_invalid
+        for choice in choices:
+            if not isinstance(choice, dict):
+                continue
             delta = choice.get("delta") or {}
-            finish = choice.get("finish_reason") or finish
             piece = delta.get("content") or ""
             if not isinstance(piece, str):
                 raise ModelProtocolError("model_invalid_content")
@@ -167,18 +151,18 @@ async def _stream_reply(rt, spec, model, messages, fitted, schemas, max_output):
                     item["id"] = call["id"]
                 for field in ("name", "arguments"):
                     item["function"][field] += (call.get("function") or {}).get(field) or ""
+    finish = _resolved_finish_reason(choice_finishes)
+    validate_stream_completion(finish, calls, invalid_finish=invalid_finish)
     if calls and not schemas:
         raise ModelProtocolError("model_unrequested_tool_call")
-    reply = {"role": "assistant", "content": text}
-    if reasoning:
-        reply["reasoning_content"] = reasoning
+    reply = {"role": "assistant", "content": text, **({"reasoning_content": reasoning} if reasoning else {})}
     if calls:
         calls = dict(sorted(calls.items()))
         reply["tool_calls"] = list(calls.values())
     messages.append(reply)
     if stream:
         await stream.finish_turn(finish, bool(calls))
-    return reply, calls, finish
+    return reply, calls, finish, usage
 
 
 async def run(rt, spec, task, handles=None, transcript=None):
@@ -197,33 +181,27 @@ async def run(rt, spec, task, handles=None, transcript=None):
 
 async def _run(rt, spec, task, handles, transcript, stream):
     model = BudgetedModel(rt, spec)
-    compactor = rt.compactors.get(spec.agent_id) if transcript is not None else None
-    if compactor is None:
-        compactor = Compactor(rt.data, model, rt.context)
+    compactor = (rt.compactors.get(spec.agent_id) if transcript is not None else None) or Compactor(rt.data, model, rt.context)
     compactor.model, compactor.context = model, rt.context
     rt.compactors[spec.agent_id] = compactor
-    if transcript is None:
-        messages = _initial_messages(rt, spec, task, handles)
-    else:
-        messages = transcript
+    tools = spec.tools if spec.tools is not None else rt.registry.available(spec.agent_id, spec.role, spec.depth)
+    messages = _initial_messages(rt, spec, task, handles, has_run_python="run_python" in tools) if transcript is None else transcript
+    if transcript is not None:
         messages.append({"role": "user", "content": task})
     rt.transcripts[spec.agent_id] = messages
     answer, initial_handles = [], set(rt.data.records)
-    tools = spec.tools if spec.tools is not None else rt.registry.available(spec.agent_id, spec.role, spec.depth)
 
     def outcome(summary, stopped):
-        return {
-            "agent_id": spec.agent_id, "role": spec.role, "summary": summary, "stopped": stopped,
-            "data_refs": [ref for ref in rt.data.records if ref not in initial_handles],
-        }
+        return {"agent_id": spec.agent_id, "role": spec.role, "summary": summary, "stopped": stopped,
+                "data_refs": [ref for ref in rt.data.records if ref not in initial_handles]}
 
     for turn in range(spec.max_turns):
         rt.context.guard()
         messages.extend(rt.drain(spec.agent_id))
-        fitted, schemas, max_output, permitted = await prepare_turn(
-            rt, spec, model, compactor, messages, tools, turn,
-        )
-        reply, calls, finish = await _stream_reply(rt, spec, model, messages, fitted, schemas, max_output)
+        fitted, schemas, max_output, permitted = await prepare_turn(rt, spec, model, compactor, messages, tools, turn)
+        record_root_turn_context(rt, spec, model, compactor, fitted, schemas, max_output)
+        reply, calls, finish, turn_usage = await _stream_reply(rt, spec, model, messages, fitted, schemas, max_output)
+        record_root_provider_usage(rt, spec, turn_usage)
         text = reply["content"]
         if finish == "length" and not calls:
             answer.append(text)

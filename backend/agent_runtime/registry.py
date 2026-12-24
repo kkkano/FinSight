@@ -14,7 +14,7 @@ from backend.services.run_context import RunCancelledError, RunDeadlineExceeded
 
 from .actions import ActionStore
 from .adapters import adapt_result, error_result
-from .adapters.catalog import TOOL_KINDS
+from .adapters.catalog import TOOL_KINDS, _RENDER_TOOL_NAMES as _RENDER_TOOLS, classify_tool_attempt
 from .analysis import render_chart, run_analysis_code
 from .context import dumps, tokens
 from .data import DatasetRowsError
@@ -26,9 +26,14 @@ from .profiles import AGENT_PROFILES
 from .svg_sanitizer import resolve_svg_bindings, sanitize_svg
 from .tool_catalog import available_tools
 from .tool_spec import ToolSpec, parse_arguments, schema as schema
-from .skills import SkillCatalog
+from .skills import SkillCatalog, format_skills_index
 
-_RENDER_TOOLS = {"render_chart", "render_table", "render_svg"}
+def _attempt_category(name: str, spec: ToolSpec | None, result: ToolResult) -> str:
+    return classify_tool_attempt(
+        name,
+        kind=result.kind,
+        financial=bool(spec is not None and spec.financial),
+    )
 
 
 def _svg_handles(args: dict) -> list[str]:
@@ -115,7 +120,7 @@ class ToolRegistry:
                 raise ValueError("selection_scope_violation")
 
     def skills_index(self):
-        return "\n".join(f"- {item['id']}（{item['name']}）: {item['description']}" for item in self.skills.catalog())
+        return format_skills_index(self.skills.catalog())
 
     def selected_skill_context(self):
         """显式选择的完整方法进入用户上下文，不模拟模型工具调用。"""
@@ -189,7 +194,8 @@ class ToolRegistry:
         return result
 
     async def _financial(self, spec, args):
-        key = hashlib.sha256(json.dumps([spec.name, args], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        cache_args = {k: v for k, v in args.items() if k != "retry_of"} if isinstance(args, dict) else args
+        key = hashlib.sha256(json.dumps([spec.name, cache_args], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         if key in self._cache:
             return self._cache[key].model_copy(deep=True)
 
@@ -222,7 +228,8 @@ class ToolRegistry:
     def _record_handles(self, spec: ToolSpec, args: dict, result: ToolResult) -> list[str]:
         name = spec.name
         if spec.financial and result.kind != "control":
-            recorded = json.loads(json.dumps(args, ensure_ascii=False, sort_keys=True))
+            clean_args = {k: v for k, v in args.items() if k != "retry_of"} if isinstance(args, dict) else args
+            recorded = json.loads(json.dumps(clean_args, ensure_ascii=False, sort_keys=True))
             handles = [self.runtime.data.record(name, recorded, result.data, envelope=result)]
         elif name == "search_memory":
             handles = [self._record_knowledge(name, args, result)]
@@ -308,8 +315,26 @@ class ToolRegistry:
         except Exception as exc:
             result = _tool_failure(exc, kind, spec)
         self._remember(result, handles, agent_id)
-        self.attempts.append({"name": name, "inputs": inputs, "status": result.status,
-                              "tool_call_id": call_id, "agent_id": agent_id, "data_refs": list(handles)})
+        retry_of = (
+            inputs.get("retry_of").strip()
+            if isinstance(inputs, dict) and isinstance(inputs.get("retry_of"), str) and inputs.get("retry_of").strip()
+            else None
+        )
+        self.attempts.append({
+            "name": name,
+            "kind": result.kind,
+            "financial": bool(spec.financial) if spec is not None else False,
+            "category": _attempt_category(name, spec, result),
+            "inputs": inputs,
+            "status": result.status,
+            "error_code": result.error.code if result.error else None,
+            "tool_call_id": call_id,
+            "agent_id": agent_id,
+            "turn_index": turn_index,
+            "call_index": call_index,
+            "retry_of": retry_of,
+            "data_refs": list(handles),
+        })
         meta = self.metadata(result)
         preview = _artifact_summary(result) if name in _RENDER_TOOLS else result
         display = to_ui(preview, name, inputs if isinstance(inputs, dict) else {})

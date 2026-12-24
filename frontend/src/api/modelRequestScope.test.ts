@@ -4,6 +4,7 @@ import { usesModelSelection } from './modelRequestScope';
 describe('model selection request scope', () => {
   it.each([
     '/api/execute', '/api/execute/resume', '/api/execute/?ticker=AAPL', '/api/predictions/generate',
+    '/api/conversations/public%3Auser%3Athread/compact',
   ])('includes the generation path %s', (path) => {
     expect(usesModelSelection(path)).toBe(true);
   });

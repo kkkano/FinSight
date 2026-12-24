@@ -243,15 +243,30 @@ describe('turn activity projection', () => {
     expect(rows[0]).toMatchObject({ kind: 'agent', label: '新闻分析师', duration: 950, status: 'done' });
   });
 
-  it('states when an old summary-only activity did not save details', () => {
+  it('renders a summary-only completed tool activity as a static row without empty details', () => {
     const row = buildTurnActivities([step('tool_end', { name: 'read_evidence', summary: '已取得结果', duration_ms: 1 })], false)[0];
     const markup = renderToStaticMarkup(<ActivityRow row={row} />);
-    expect(markup).toContain('这条记录没有保存详细信息。');
+    expect(markup).toContain('已取得结果');
+    expect(markup).not.toContain('<details');
+    expect(markup).not.toContain('tool-detail-chevron');
+    expect(markup).not.toContain('这条记录没有保存详细信息。');
     expect(markup).not.toContain('参数');
     expect(markup).not.toContain('font-medium">结果</p>');
     const legacy = buildTurnActivities([{ ...step('step_error', { name: 'get_earnings_estimates' }),
       message: 'step get_earnings_estimates error' }], false)[0];
     expect(legacy.summary).toBe('');
+  });
+
+  it('renders empty non-running tool and work rows as non-expandable static rows without chevrons', () => {
+    const emptyTool = buildTurnActivities([step('tool_end', { name: 'read_evidence', duration_ms: 1 })], false)[0];
+    const toolHtml = renderToStaticMarkup(<ActivityRow row={emptyTool} />);
+    expect(toolHtml).not.toContain('<details');
+    expect(toolHtml).not.toContain('tool-detail-chevron');
+    expect(toolHtml).not.toContain('tool-activity-summary');
+    const emptyWork = buildTurnActivities([step('activity.updated', { activity_id: 'w1', status: 'done', title: '整理来源' })], false)[0];
+    const workHtml = renderToStaticMarkup(<ActivityRow row={emptyWork} />);
+    expect(workHtml).not.toContain('<details');
+    expect(workHtml).not.toContain('tool-detail-chevron');
   });
 
   it('distinguishes completed research with evidence gaps from an interrupted run', () => {

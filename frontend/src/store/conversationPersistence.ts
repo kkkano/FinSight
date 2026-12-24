@@ -8,6 +8,7 @@ import { zh } from '../locales/zh';
 import { extractTickers } from '../utils/ticker';
 import { buildUserSessionId, sessionBelongsToIdentity, sessionsHaveSameOwner } from './sessionIdentity';
 import { safeLocalStorageSet } from './storage';
+import { parseServerContextUsage, useContextUsageStore } from './contextUsage';
 
 /** 后端同步与本地恢复共享同一个set/get闭包，模块不反向导入组合store。 */
 export const createConversationServices = (setState: StoreApi<AppState>['setState'], getState: () => AppState) => {
@@ -52,7 +53,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
       || (Array.isArray(evidence_pool) && evidence_pool.length > 0)
       || (Array.isArray(priceLevels) && priceLevels.length > 0),
     );
-    if (hasHeavyPayload) {
+    if (hasHeavyPayload || message.serverPayloadPending === true) {
       return { ...record, serverPayloadPending: true };
     }
     delete record.serverPayloadPending;
@@ -95,7 +96,92 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
   };
   
   type ConversationPayload = Parameters<typeof apiClient.createConversation>[1];
-  
+  const sessionVersions = new Map<string, number>();
+  const conversationGenerations = new Map<string, number>();
+  const syncedMessageIds = new Map<string, Set<string>>();
+  const pendingDeleteIds = new Map<string, Set<string>>();
+
+  const getConversationGeneration = (sessionId: string): number => conversationGenerations.get(sessionId) ?? 0;
+
+  const bumpConversationGeneration = (sessionId: string): number => {
+    const next = getConversationGeneration(sessionId) + 1;
+    conversationGenerations.set(sessionId, next);
+    return next;
+  };
+
+  const isConversationGenerationCurrent = (sessionId: string, expectedGen: number): boolean =>
+    getConversationGeneration(sessionId) === expectedGen;
+
+  const extractMessageIds = (raw: unknown): Set<string> => {
+    const ids = new Set<string>();
+    if (!Array.isArray(raw)) return ids;
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const id = String((item as { id?: unknown }).id || '').trim();
+      if (id && id !== WELCOME_MESSAGE.id) ids.add(id);
+    }
+    return ids;
+  };
+
+  const recordSyncedMessageIds = (sessionId: string, raw: unknown, expectedGen?: number): void => {
+    if (!sessionId || !Array.isArray(raw)) return;
+    if (expectedGen !== undefined && !isConversationGenerationCurrent(sessionId, expectedGen)) return;
+    syncedMessageIds.set(sessionId, extractMessageIds(raw));
+  };
+
+  const getKnownSyncedIdsForDelete = (
+    sessionId: string,
+    targetMessageId: string,
+    fallbackIds: ReadonlySet<string>,
+  ): Set<string> => {
+    const synced = syncedMessageIds.get(sessionId);
+    if (!synced) return new Set(fallbackIds);
+    const known = new Set(synced);
+    if (targetMessageId) known.add(targetMessageId);
+    return known;
+  };
+
+  const getSessionVersion = (sessionId: string): number | undefined => sessionVersions.get(sessionId);
+
+  const setSessionVersion = (sessionId: string, version: unknown, options?: { expectedGen?: number }): boolean => {
+    if (!sessionId || typeof version !== 'number' || !Number.isFinite(version)) return false;
+    if (options?.expectedGen !== undefined && !isConversationGenerationCurrent(sessionId, options.expectedGen)) {
+      return false;
+    }
+    const existing = sessionVersions.get(sessionId);
+    // 会话版本单调递增，迟到的低版本响应一律丢弃，杜绝版本回退。
+    if (existing !== undefined && version < existing) return false;
+    sessionVersions.set(sessionId, version);
+    return true;
+  };
+
+  const markConversationMessagesSynced = (
+    sessionId: string,
+    options: { version?: unknown; messageIds?: string[]; expectedGen?: number } = {},
+  ): boolean => {
+    if (!sessionId) return false;
+    if (options.expectedGen !== undefined && !isConversationGenerationCurrent(sessionId, options.expectedGen)) {
+      return false;
+    }
+    if (typeof options.version === 'number' && Number.isFinite(options.version)) {
+      if (!setSessionVersion(sessionId, options.version, { expectedGen: options.expectedGen })) {
+        return false;
+      }
+    }
+    const ids = (options.messageIds || [])
+      .map((id) => String(id || '').trim())
+      .filter((id) => id && id !== WELCOME_MESSAGE.id);
+    if (ids.length > 0) {
+      let existing = syncedMessageIds.get(sessionId);
+      if (!existing) {
+        existing = new Set<string>();
+        syncedMessageIds.set(sessionId, existing);
+      }
+      for (const id of ids) existing.add(id);
+    }
+    return true;
+  };
+
   interface ConversationSync {
     owner: string;
     pending: ConversationPayload;
@@ -103,23 +189,136 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
     running: Promise<void> | null;
     controller: AbortController;
     failed: boolean;
+    reconcileRetries: number;
+    needsReconcileAfterStream: boolean;
+    knownSyncedAtConflict: Set<string> | null;
   }
-  
+
   const conversationSyncs = new Map<string, ConversationSync>();
-  
+
   const cancelConversationSync = (sessionId: string) => {
     conversationSyncs.get(sessionId)?.controller.abort();
     conversationSyncs.delete(sessionId);
   };
-  
+
   const syncBelongsToCurrentUser = (sessionId: string, sync: ConversationSync) =>
     !sync.controller.signal.aborted && conversationSyncs.get(sessionId) === sync
     && useStore.getState().authIdentity?.userId === sync.owner && canSyncBackendConversation(sessionId);
-  
+
+  const deferReconcileAfterStream = (
+    sid: string,
+    opGen: number,
+    knownIdsBeforeOp?: ReadonlySet<string>,
+  ) => {
+    const queue = conversationSyncs.get(sid);
+    if (!queue || !syncBelongsToCurrentUser(sid, queue) || !isConversationGenerationCurrent(sid, opGen)) {
+      return;
+    }
+    queue.needsReconcileAfterStream = true;
+    queue.knownSyncedAtConflict ??= new Set<string>();
+    for (const messageId of knownIdsBeforeOp ?? []) queue.knownSyncedAtConflict.add(messageId);
+  };
+
+  const reconcileConversationAfterConflict = async (
+    sessionId: string,
+    knownIdsBeforeOp?: ReadonlySet<string>,
+    expectedGen?: number,
+    options?: { allowDuringLoading?: boolean },
+  ): Promise<{ merged: Message[]; keptUnsynced: boolean } | null> => {
+    const sid = String(sessionId || '').trim();
+    if (!sid || !canSyncBackendConversation(sid)) return null;
+    const ownerId = useStore.getState().authIdentity?.userId;
+    const opGen = expectedGen ?? getConversationGeneration(sid);
+    if (!options?.allowDuringLoading && useStore.getState().chatLoadingBySession[sid]) {
+      deferReconcileAfterStream(sid, opGen, knownIdsBeforeOp);
+      return null;
+    }
+    try {
+      const resp = await apiClient.getConversation(sid);
+      const latest = useStore.getState();
+      if (
+        latest.authIdentity?.userId !== ownerId
+        || !isConversationGenerationCurrent(sid, opGen)
+        || !canSyncBackendConversation(sid)
+        || (resp?.session_id && resp.session_id !== sid)
+      ) {
+        return null;
+      }
+      if (!options?.allowDuringLoading && latest.chatLoadingBySession[sid]) {
+        deferReconcileAfterStream(sid, opGen, knownIdsBeforeOp);
+        return null;
+      }
+      const conversation = resp?.conversation as Record<string, unknown> | undefined;
+      const incomingVersion = conversation?.version;
+      const currentVersion = sessionVersions.get(sid);
+      if (
+        typeof incomingVersion === 'number'
+        && Number.isFinite(incomingVersion)
+        && currentVersion !== undefined
+        && incomingVersion < currentVersion
+      ) {
+        return null;
+      }
+      setSessionVersion(sid, incomingVersion, { expectedGen: opGen });
+      const serverMessages = deserializeBackendMessages(conversation?.messages);
+      const confirmedIds = new Set<string>(knownIdsBeforeOp ?? []);
+      // 先合并冲突快照与流终态已确认 ID，再覆盖 syncedMessageIds，避免已删回答被当作本地新增复活。
+      for (const messageId of syncedMessageIds.get(sid) ?? []) confirmedIds.add(messageId);
+      recordSyncedMessageIds(sid, serverMessages, opGen);
+      const activeDeletes = pendingDeleteIds.get(sid) ?? new Set<string>();
+      const isActive = latest.sessionId === sid;
+      const currentLocal = isActive ? latest.messages : loadMessagesForSession(sid, { preserveLoading: true });
+      const localById = new Map(currentLocal.map((m) => [m.id, m]));
+      const serverIds = new Set(serverMessages.map((m) => m.id));
+      const merged: Message[] = [];
+      for (const srv of serverMessages) {
+        // 正在本地删除且尚未返回的消息不得被并发 409 对账复活。
+        if (activeDeletes.has(srv.id)) continue;
+        const local = localById.get(srv.id);
+        if (!local) {
+          merged.push(srv);
+        } else {
+          merged.push({
+            ...local,
+            ...srv,
+            ...(local.hasTransientImages || srv.hasTransientImages ? { hasTransientImages: true } : {}),
+          });
+        }
+      }
+      // 仅保留尚未在权威服务端确认过的新增本地消息；已同步但被其他设备删除的旧消息以权威结果为准（含空会话）。
+      let keptUnsynced = false;
+      if (knownIdsBeforeOp) {
+        for (const local of currentLocal) {
+          if (
+            local.id === WELCOME_MESSAGE.id
+            || serverIds.has(local.id)
+            || confirmedIds.has(local.id)
+            || activeDeletes.has(local.id)
+          ) {
+            continue;
+          }
+          merged.push(local);
+          keptUnsynced = true;
+        }
+      }
+      persistMessages(merged, sid, { syncBackend: false });
+      useStore.setState({
+        ...(isActive ? { messages: merged } : {}),
+        conversationSummaries: upsertConversationSummary(latest.conversationSummaries, sid, merged),
+      });
+      return { merged, keptUnsynced };
+    } catch {
+      // 拉取权威会话失败时保留本地已安全局部回滚的状态
+      return null;
+    }
+  };
+
   const startConversationSync = (sessionId: string, sync: ConversationSync) => {
     if (sync.running) return;
-    // 同会话只发送一个快照，等待期间的新快照合并为最新版本。
-    sync.running = Promise.resolve().then(async () => {
+    // 同会话只发送一个快照，且完成清空 sync.running 前校验 Promise 仍拥有当前队列。
+    let knownSyncedSnapshot = new Set<string>(syncedMessageIds.get(sessionId) ?? []);
+    let lastOpGen = getConversationGeneration(sessionId);
+    const runPromise = Promise.resolve().then(async () => {
       while (sync.hasPending && syncBelongsToCurrentUser(sessionId, sync)) {
         const headers = await buildAuthHeaders();
         if (!headers.Authorization || !syncBelongsToCurrentUser(sessionId, sync)) {
@@ -127,17 +326,85 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
           return;
         }
         const nextPayload = sync.pending;
+        lastOpGen = getConversationGeneration(sessionId);
+        // 仅以服务端已确认消息集作为“旧消息集合”，避免本次待传的新消息在 409 时被误删。
+        knownSyncedSnapshot = new Set<string>(syncedMessageIds.get(sessionId) ?? []);
+        const expectedVersion = sessionVersions.get(sessionId);
+        const payloadToSend = nextPayload && expectedVersion !== undefined && nextPayload.expected_version === undefined
+          ? { ...nextPayload, expected_version: expectedVersion }
+          : nextPayload;
         sync.hasPending = false;
-        await apiClient.createConversation(sessionId, nextPayload, { headers, signal: sync.controller.signal });
+        const resp = await apiClient.createConversation(sessionId, payloadToSend, { headers, signal: sync.controller.signal });
+        if (!isConversationGenerationCurrent(sessionId, lastOpGen) || !syncBelongsToCurrentUser(sessionId, sync)) {
+          return;
+        }
+        const conv = resp?.conversation as Record<string, unknown> | undefined;
+        const incomingVersion = conv?.version;
+        const versionAccepted = incomingVersion === undefined
+          ? true
+          : setSessionVersion(sessionId, incomingVersion, { expectedGen: lastOpGen });
+        if (versionAccepted) {
+          if (Array.isArray(conv?.messages)) {
+            recordSyncedMessageIds(sessionId, conv.messages, lastOpGen);
+          } else if (Array.isArray(payloadToSend?.messages)) {
+            recordSyncedMessageIds(sessionId, payloadToSend.messages, lastOpGen);
+          }
+          sync.reconcileRetries = 0;
+        }
+        if (sync.running !== runPromise) return;
       }
-    }).catch(() => {
+    }).catch(async (err: unknown) => {
       sync.failed = true;
+      const status = (err as { response?: { status?: number }; status?: number } | null)?.response?.status
+        ?? (err as { status?: number } | null)?.status;
+      if (status === 409 && isConversationGenerationCurrent(sessionId, lastOpGen)) {
+        if (useStore.getState().chatLoadingBySession[sessionId]) {
+          // 生成期间发生 409：先记录待对账快照，等本轮流终态落定后统一补一次权威读取。
+          deferReconcileAfterStream(sessionId, lastOpGen, knownSyncedSnapshot);
+          sync.hasPending = false;
+          return;
+        }
+        const hadPending = sync.hasPending;
+        const reconciled = await reconcileConversationAfterConflict(sessionId, knownSyncedSnapshot, lastOpGen);
+        if (
+          reconciled
+          && !reconciled.keptUnsynced
+          && !hadPending
+          && !sync.hasPending
+          && syncBelongsToCurrentUser(sessionId, sync)
+          && isConversationGenerationCurrent(sessionId, lastOpGen)
+        ) {
+          sync.failed = false;
+          sync.reconcileRetries = 0;
+          return;
+        }
+        if (
+          reconciled
+          && (reconciled.keptUnsynced || hadPending)
+          && sync.reconcileRetries < 1
+          && syncBelongsToCurrentUser(sessionId, sync)
+          && isConversationGenerationCurrent(sessionId, lastOpGen)
+        ) {
+          sync.reconcileRetries += 1;
+          sync.pending = {
+            title: deriveBackendTitle(reconciled.merged),
+            messages: serializeBackendMessages(reconciled.merged),
+          };
+          sync.hasPending = true;
+          sync.failed = false;
+        } else {
+          sync.hasPending = false;
+        }
+      }
     }).finally(() => {
-      sync.running = null;
-      if (sync.hasPending && !sync.failed && syncBelongsToCurrentUser(sessionId, sync)) startConversationSync(sessionId, sync);
+      if (conversationSyncs.get(sessionId) === sync && sync.running === runPromise) {
+        sync.running = null;
+        if (sync.hasPending && !sync.failed && syncBelongsToCurrentUser(sessionId, sync)) startConversationSync(sessionId, sync);
+      }
     });
+    sync.running = runPromise;
   };
-  
+
   const createBackendConversation = (sessionId: string, messages?: Message[]) => {
     if (!sessionId || !canSyncBackendConversation(sessionId)) return;
     const payload = messages
@@ -149,7 +416,8 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
     let sync = conversationSyncs.get(sessionId);
     if (!sync) {
       sync = { owner: useStore.getState().authIdentity!.userId, pending: undefined,
-        hasPending: false, running: null, controller: new AbortController(), failed: false };
+        hasPending: false, running: null, controller: new AbortController(), failed: false, reconcileRetries: 0,
+        needsReconcileAfterStream: false, knownSyncedAtConflict: null };
       conversationSyncs.set(sessionId, sync);
     }
     sync.pending = payload;
@@ -157,17 +425,141 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
     sync.failed = false;
     startConversationSync(sessionId, sync);
   };
-  
+
+  const reconcilePendingConflict = async (sessionId: string): Promise<void> => {
+    const sync = conversationSyncs.get(sessionId);
+    if (!sync || !sync.needsReconcileAfterStream) return;
+    while (sync.running) await sync.running;
+    if (!sync.needsReconcileAfterStream || !syncBelongsToCurrentUser(sessionId, sync)) return;
+    const opGen = getConversationGeneration(sessionId);
+    const knownSnapshot = sync.knownSyncedAtConflict ?? new Set<string>(syncedMessageIds.get(sessionId) ?? []);
+    const reconciled = await reconcileConversationAfterConflict(sessionId, knownSnapshot, opGen, {
+      allowDuringLoading: true,
+    });
+    if (!reconciled || !syncBelongsToCurrentUser(sessionId, sync) || !isConversationGenerationCurrent(sessionId, opGen)) {
+      return;
+    }
+    sync.needsReconcileAfterStream = false;
+    sync.knownSyncedAtConflict = null;
+    if (reconciled.keptUnsynced) {
+      sync.pending = {
+        title: deriveBackendTitle(reconciled.merged),
+        messages: serializeBackendMessages(reconciled.merged),
+      };
+      sync.hasPending = true;
+      sync.failed = false;
+      startConversationSync(sessionId, sync);
+      while (sync.running) await sync.running;
+    } else {
+      sync.hasPending = false;
+      sync.failed = false;
+    }
+  };
+
   const flushConversationSync = async (sessionId: string): Promise<boolean> => {
     const sync = conversationSyncs.get(sessionId);
-    if (!sync) return !canSyncBackendConversation(sessionId);
+    // 无待同步队列时视作已同步，区分“无待同步内容”与“同步失败”。
+    if (!sync) return true;
     while (sync.running) await sync.running;
-    return syncBelongsToCurrentUser(sessionId, sync) && !sync.failed && !sync.hasPending;
+    if (sync.needsReconcileAfterStream && !useStore.getState().chatLoadingBySession[sessionId]) {
+      await reconcilePendingConflict(sessionId);
+    }
+    return syncBelongsToCurrentUser(sessionId, sync) && !sync.failed && !sync.hasPending && !sync.needsReconcileAfterStream;
   };
-  
+
   const deleteBackendConversation = (sessionId: string) => {
+    bumpConversationGeneration(sessionId);
+    sessionVersions.delete(sessionId);
+    syncedMessageIds.delete(sessionId);
+    pendingDeleteIds.delete(sessionId);
+    cancelConversationSync(sessionId);
     if (!sessionId || !canSyncBackendConversation(sessionId)) return;
     void apiClient.deleteConversation(sessionId).catch(() => undefined);
+  };
+
+  const deleteBackendMessage = async (
+    sessionId: string,
+    messageId: string,
+  ): Promise<{ ok: boolean; deleted?: boolean; version?: number; status?: number }> => {
+    if (!sessionId || !canSyncBackendConversation(sessionId)) return { ok: true };
+    const opGen = getConversationGeneration(sessionId);
+    const owner = useStore.getState().authIdentity!.userId;
+    let sync = conversationSyncs.get(sessionId);
+    if (!sync) {
+      sync = {
+        owner,
+        pending: undefined,
+        hasPending: false,
+        running: null,
+        controller: new AbortController(),
+        failed: false,
+        reconcileRetries: 0,
+        needsReconcileAfterStream: false,
+        knownSyncedAtConflict: null,
+      };
+      conversationSyncs.set(sessionId, sync);
+    }
+    let deleting = pendingDeleteIds.get(sessionId);
+    if (!deleting) {
+      deleting = new Set<string>();
+      pendingDeleteIds.set(sessionId, deleting);
+    }
+    deleting.add(messageId);
+    // 仅从待写快照剔除被删消息 ID，保留等待期间新增的其他待同步消息。
+    if (sync.hasPending && sync.pending && Array.isArray(sync.pending.messages)) {
+      const remainingMessages = sync.pending.messages.filter(
+        (m) => !(m && typeof m === 'object' && String((m as { id?: unknown }).id || '').trim() === messageId),
+      );
+      sync.pending = { ...sync.pending, messages: remainingMessages };
+    }
+    const priorRunning = sync.running;
+    let resolveLock!: () => void;
+    const lockPromise = new Promise<void>((resolve) => {
+      resolveLock = resolve;
+    });
+    sync.running = lockPromise;
+    try {
+      if (priorRunning) await priorRunning;
+      if (!isConversationGenerationCurrent(sessionId, opGen) || !syncBelongsToCurrentUser(sessionId, sync)) {
+        return { ok: false };
+      }
+      const expectedVersion = sessionVersions.get(sessionId);
+      const resp = expectedVersion !== undefined
+        ? await apiClient.deleteConversationMessage(sessionId, messageId, expectedVersion)
+        : await apiClient.deleteConversationMessage(sessionId, messageId);
+      if (!isConversationGenerationCurrent(sessionId, opGen) || !syncBelongsToCurrentUser(sessionId, sync)) {
+        return { ok: false };
+      }
+      const nextVersion = (resp?.conversation as Record<string, unknown> | undefined)?.version;
+      setSessionVersion(sessionId, nextVersion, { expectedGen: opGen });
+      if (resp?.success !== false) {
+        syncedMessageIds.get(sessionId)?.delete(messageId);
+      }
+      return {
+        ok: resp?.success !== false,
+        deleted: resp?.deleted,
+        ...(typeof nextVersion === 'number' ? { version: nextVersion } : {}),
+      };
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number }; status?: number } | null)?.response?.status
+        ?? (err as { status?: number } | null)?.status;
+      return { ok: false, ...(typeof status === 'number' ? { status } : {}) };
+    } finally {
+      if (isConversationGenerationCurrent(sessionId, opGen)) {
+        const currentDeletes = pendingDeleteIds.get(sessionId);
+        if (currentDeletes) {
+          currentDeletes.delete(messageId);
+          if (currentDeletes.size === 0) pendingDeleteIds.delete(sessionId);
+        }
+      }
+      resolveLock();
+      if (conversationSyncs.get(sessionId) === sync && sync.running === lockPromise) {
+        sync.running = null;
+        if (sync.hasPending && !sync.failed && syncBelongsToCurrentUser(sessionId, sync)) {
+          startConversationSync(sessionId, sync);
+        }
+      }
+    }
   };
   
   const messageStorageKey = (sessionId: string): string =>
@@ -452,6 +844,12 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
       const pending = role === 'assistant' && (row.isLoading === true || row.answer_status === 'running'
         || row.run_status === 'running' || (!content.trim() && !row.report));
       const placeholder = !content.trim() || /^正在生成回答[.…\s]*$/.test(content);
+      const parsedUsage = parseServerContextUsage(row.context_usage);
+      const rawCheckpoint = row.compaction_checkpoint;
+      const compactionCheckpoint = rawCheckpoint && typeof rawCheckpoint === 'object'
+        && typeof (rawCheckpoint as Record<string, unknown>).covered_through_message_id === 'string'
+        ? rawCheckpoint as Message['compactionCheckpoint']
+        : undefined;
       out.push({
         id: String(row.id || '') || `srv-${Date.now()}-${out.length}`,
         role: role as Message['role'],
@@ -461,6 +859,9 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
         ...(Array.isArray(row.blocks) ? { blocks: publicResearchBlocks(row.blocks) } : {}),
         ...(row.review_revision && typeof row.review_revision === 'object'
           ? { reviewRevision: row.review_revision as Message['reviewRevision'] } : {}),
+        ...(row.has_transient_images === true ? { hasTransientImages: true } : {}),
+        ...(parsedUsage ? { contextUsage: parsedUsage } : {}),
+        ...(compactionCheckpoint ? { compactionCheckpoint } : {}),
         thinking: Array.isArray(row.thinking) ? row.thinking : undefined,
         evidence_pool: Array.isArray(row.evidence_pool) ? row.evidence_pool : undefined,
         priceLevels: Array.isArray(row.price_levels) ? row.price_levels : undefined,
@@ -485,49 +886,125 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
     const sid = String(sessionId || '').trim();
     if (!sid || !canSyncBackendConversation(sid)) return;
     const ownerId = useStore.getState().authIdentity?.userId;
+    const opGen = getConversationGeneration(sid);
     const originalMessages = useStore.getState().messages;
     recoverPendingRun(sid);
     void apiClient
       .getConversation(sid)
       .then((resp) => {
-        const conversation = resp?.conversation as Record<string, unknown> | undefined;
-        let restored = deserializeBackendMessages(conversation?.messages);
-        if (!restored.length) return;
-  
         const state = useStore.getState();
-        if (state.authIdentity?.userId !== ownerId || !canSyncBackendConversation(sid)
+        if (
+          state.authIdentity?.userId !== ownerId
+          || !isConversationGenerationCurrent(sid, opGen)
+          || !canSyncBackendConversation(sid)
           || (resp.session_id && resp.session_id !== sid)
-          || state.sessionId !== sid || state.messages !== originalMessages || state.chatLoadingBySession[sid]) return;
+          || state.sessionId !== sid
+          || state.chatLoadingBySession[sid]
+        ) {
+          return;
+        }
+        const conversation = resp?.conversation as Record<string, unknown> | undefined;
+        if (!setSessionVersion(sid, conversation?.version, { expectedGen: opGen }) && conversation?.version !== undefined) {
+          return;
+        }
+        let restored = deserializeBackendMessages(conversation?.messages);
+        recordSyncedMessageIds(sid, restored, opGen);
+        if (!restored.length) return;
+        const syncContextUsage = (msgs: Message[]) => {
+          const latestUsage = [...msgs].reverse().find((item) => item.contextUsage)?.contextUsage;
+          if (latestUsage) useContextUsageStore.getState().setSessionUsage(sid, latestUsage);
+        };
+        const patchPendingOnly = (): boolean => {
+          if (!state.messages.some((item) => item.serverPayloadPending === true)) return false;
+          const restoredById = new Map(restored.map((item) => [item.id, item]));
+          let changed = false;
+          const patched = state.messages.map((item) => {
+            if (item.serverPayloadPending !== true) return item;
+            const serverItem = restoredById.get(item.id);
+            if (!serverItem) return item;
+            const hasServerHeavy = Boolean(
+              serverItem.blocks?.length || serverItem.report || serverItem.thinking?.length
+              || serverItem.evidence_pool?.length || serverItem.priceLevels?.length
+              || serverItem.contextUsage || serverItem.compactionCheckpoint,
+            );
+            if (!hasServerHeavy) return item;
+            changed = true;
+            const merged: Message = {
+              ...item,
+              ...serverItem,
+              error: serverItem.error ?? item.error,
+              ...(item.hasTransientImages || serverItem.hasTransientImages ? { hasTransientImages: true } : {}),
+            };
+            delete merged.serverPayloadPending;
+            return merged;
+          });
+          if (!changed) return false;
+          persistMessages(patched, sid, { syncBackend: false });
+          useStore.setState({
+            messages: patched,
+            conversationSummaries: upsertConversationSummary(state.conversationSummaries, sid, patched),
+          });
+          syncContextUsage(patched);
+          return true;
+        };
+        if (state.messages !== originalMessages) {
+          patchPendingOnly();
+          return;
+        }
+        let canReplaceAll = true;
         if (!isEmptyLocalHistory(state.messages)) {
           const lastUser = [...state.messages].reverse().find((message) => message.role === 'user');
           const index = restored.findIndex((message) => message.role === 'user' && message.id === lastUser?.id);
-          if (index < 0 || restored[index].content !== lastUser?.content) return;
-          let answer = restored[index + 1];
-          if (answer?.role === 'user') {
-            // 旧客户端缺少消息 ID 时，服务器在同文旧问题后写入带 run 绑定的标准问题/回答。
-            // 尾部必须全部是同文、已完成且逐轮绑定的配对；保留每个真实 run，只合并旧副本。
-            const tail = restored.slice(index + 1);
-            if (lastUser?.runId || restored[index].runId || tail.length < 2 || tail.length % 2 !== 0) return;
-            for (let offset = 0; offset < tail.length; offset += 2) {
-              const canonicalUser = tail[offset];
-              const canonicalAnswer = tail[offset + 1];
-              if (canonicalUser.role !== 'user' || canonicalUser.id === lastUser?.id
-                || canonicalUser.content !== lastUser?.content || !canonicalUser.runId
-                || canonicalAnswer.role !== 'assistant' || canonicalAnswer.runId !== canonicalUser.runId
-                || canonicalAnswer.replyTo !== canonicalUser.id || canonicalAnswer.isLoading || canonicalAnswer.error
-                || canonicalAnswer.content === zh.chat.savedAnswerInterrupted
-                || canonicalAnswer.content === zh.chat.missingSavedAnswer) return;
+          if (index < 0 || restored[index].content !== lastUser?.content) {
+            canReplaceAll = false;
+          } else {
+            let answer = restored[index + 1];
+            if (answer?.role === 'user') {
+              // 旧客户端缺少消息 ID 时，服务器在同文旧问题后写入带 run 绑定的标准问题/回答。
+              // 尾部必须全部是同文、已完成且逐轮绑定的配对；保留每个真实 run，只合并旧副本。
+              const tail = restored.slice(index + 1);
+              if (lastUser?.runId || restored[index].runId || tail.length < 2 || tail.length % 2 !== 0) {
+                canReplaceAll = false;
+              } else {
+                for (let offset = 0; offset < tail.length; offset += 2) {
+                  const canonicalUser = tail[offset];
+                  const canonicalAnswer = tail[offset + 1];
+                  if (canonicalUser.role !== 'user' || canonicalUser.id === lastUser?.id
+                    || canonicalUser.content !== lastUser?.content || !canonicalUser.runId
+                    || canonicalAnswer.role !== 'assistant' || canonicalAnswer.runId !== canonicalUser.runId
+                    || canonicalAnswer.replyTo !== canonicalUser.id || canonicalAnswer.isLoading || canonicalAnswer.error
+                    || canonicalAnswer.content === zh.chat.savedAnswerInterrupted
+                    || canonicalAnswer.content === zh.chat.missingSavedAnswer) {
+                    canReplaceAll = false;
+                    break;
+                  }
+                }
+                if (canReplaceAll) {
+                  answer = tail[1];
+                  restored = [...restored.slice(0, index), ...restored.slice(index + 1)];
+                }
+              }
             }
-            answer = tail[1];
-            restored = [...restored.slice(0, index), ...restored.slice(index + 1)];
+            if (canReplaceAll && (index < 0 || answer?.role !== 'assistant'
+              || (!answer.runId && (answer.content === zh.chat.savedAnswerInterrupted || answer.content === zh.chat.missingSavedAnswer)))) {
+              canReplaceAll = false;
+            }
           }
-          if (index < 0 || answer?.role !== 'assistant'
-            || (!answer.runId && (answer.content === zh.chat.savedAnswerInterrupted || answer.content === zh.chat.missingSavedAnswer))) return;
+        }
+        if (!canReplaceAll) {
+          patchPendingOnly();
+          return;
         }
   
         const localById = new Map(state.messages.map((message) => [message.id, message]));
         const recovered = restored.map((message) => {
-          const merged: Message = { ...localById.get(message.id), ...message, error: message.error };
+          const local = localById.get(message.id);
+          const merged: Message = {
+            ...local,
+            ...message,
+            error: message.error,
+            ...(local?.hasTransientImages || message.hasTransientImages ? { hasTransientImages: true } : {}),
+          };
           delete merged.serverPayloadPending;
           return merged;
         });
@@ -540,6 +1017,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
             recovered,
           ),
         });
+        syncContextUsage(recovered);
         recoverPendingRun(sid);
       })
       .catch(() => undefined);
@@ -578,10 +1056,15 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
                 const localBlocks = localMessages.find((row) => row.id === pending.id)?.blocks;
                 const blocks = Array.isArray(message?.blocks) ? message.blocks
                   : Array.isArray(result?.blocks) ? result.blocks : localBlocks;
+                const parsedUsage = parseServerContextUsage(result?.metrics?.context_usage ?? message?.context_usage);
+                if (parsedUsage) useContextUsageStore.getState().setSessionUsage(sessionId, parsedUsage);
                 useStore.getState().updateMessageInSession(sessionId, pending.id, {
                   id: run.assistant_message_id || pending.id, content, isLoading: false,
                   timestamp: typeof run.created_at === 'number' && run.created_at > 0 ? run.created_at * 1000 : pending.timestamp,
                   missingSources: hasMissingSources((result as { quality?: unknown } | undefined)?.quality),
+                  ...(result?.has_transient_images === true || message?.has_transient_images === true || pending.hasTransientImages ? { hasTransientImages: true } : {}),
+                  ...(parsedUsage ? { contextUsage: parsedUsage } : {}),
+                  ...(message?.compaction_checkpoint ? { compactionCheckpoint: message.compaction_checkpoint } : result?.compaction_checkpoint ? { compactionCheckpoint: result.compaction_checkpoint } : {}),
                   runStatus: run.status, answerStatus: message?.answer_status || result?.answer_status,
                   ...(Array.isArray(blocks) ? { blocks: publicResearchBlocks(blocks) } : {}),
                   reviewRevision: message?.review_revision || result?.review_revision || pending.reviewRevision,
@@ -648,9 +1131,16 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
         writtenRaw = serialized;
       } else {
         const compact = JSON.stringify(lightweight.map(
-          ({ id, role, content, timestamp, isLoading, error, canRetry, serverPayloadPending }) => ({
+          ({ id, role, content, timestamp, isLoading, error, canRetry, serverPayloadPending, hasTransientImages, runId, replyTo, runStatus, answerStatus, contextUsage, compactionCheckpoint }) => ({
             id, role, content, timestamp, isLoading, error, canRetry,
             ...(serverPayloadPending ? { serverPayloadPending: true } : {}),
+            ...(hasTransientImages ? { hasTransientImages: true } : {}),
+            ...(runId ? { runId } : {}),
+            ...(replyTo ? { replyTo } : {}),
+            ...(runStatus ? { runStatus } : {}),
+            ...(answerStatus ? { answerStatus } : {}),
+            ...(contextUsage ? { contextUsage } : {}),
+            ...(compactionCheckpoint ? { compactionCheckpoint } : {}),
           }),
         ));
         if (compact.length <= 262_144 && safeLocalStorageSet(storageKey, compact)) {
@@ -699,7 +1189,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
     }
     window.localStorage.removeItem(storageKey);
   };
-  return { WELCOME_MESSAGE, conversationSyncs, cancelConversationSync, createBackendConversation, flushConversationSync, deleteBackendConversation, loadConversationSummaries, refreshConversationSummaries, cancelConversationList, upsertConversationSummary, loadMessagesForSession, getInitialMessages, needsBackendHistory, hydrateMessagesFromBackend, persistMessages, persistConversationSummaries, appendMessageForSession, patchMessageForSession, clearPersistedMessages, clearPersistedConversation };
+  return { WELCOME_MESSAGE, conversationSyncs, cancelConversationSync, createBackendConversation, flushConversationSync, deleteBackendConversation, deleteBackendMessage, reconcileConversationAfterConflict, reconcilePendingConflict, markConversationMessagesSynced, getKnownSyncedIdsForDelete, getConversationGeneration, isConversationGenerationCurrent, getSessionVersion, setSessionVersion, loadConversationSummaries, refreshConversationSummaries, cancelConversationList, upsertConversationSummary, loadMessagesForSession, getInitialMessages, needsBackendHistory, hydrateMessagesFromBackend, persistMessages, persistConversationSummaries, appendMessageForSession, patchMessageForSession, clearPersistedMessages, clearPersistedConversation };
 };
 
 export type ConversationServices = ReturnType<typeof createConversationServices>;

@@ -21,6 +21,7 @@ class SystemRouterDeps:
     # Optional so small isolated routers/tests can keep using the original
     # dependency contract. The production app injects the RAG probe.
     get_rag_health: Callable[[], dict[str, Any]] | None = None
+    get_analysis_worker_health: Callable[[], dict[str, Any]] | None = None
 
 
 def _read_component(check: Callable[[], dict[str, str]], *, failure_code: str) -> dict[str, str]:
@@ -136,6 +137,18 @@ def _safe_rag_health(deps: SystemRouterDeps) -> dict[str, Any]:
     return value
 
 
+def _safe_analysis_worker_health(deps: SystemRouterDeps) -> dict[str, Any]:
+    if deps.get_analysis_worker_health is None:
+        return {"status": "disabled", "ready": False, "error_code": "analysis_worker_probe_unconfigured"}
+    try:
+        value = deps.get_analysis_worker_health()
+    except Exception:
+        return {"status": "degraded", "ready": False, "error_code": "analysis_worker_health_failed"}
+    if not isinstance(value, dict):
+        return {"status": "degraded", "ready": False, "error_code": "analysis_worker_health_invalid"}
+    return value
+
+
 def _readiness_components(deps: SystemRouterDeps) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """Collect the minimal dependencies needed to serve a real request."""
     production = _is_production_profile()
@@ -198,6 +211,18 @@ def _readiness_components(deps: SystemRouterDeps) -> tuple[dict[str, dict[str, A
     components["rag"] = rag_component
     if not rag_ready:
         failures.append("rag")
+
+    worker_raw = _safe_analysis_worker_health(deps)
+    _worker_ready, worker_component = _component_ready(
+        worker_raw,
+        required=False,
+        allow_degraded=True,
+        default_error_code="analysis_worker_unavailable",
+    )
+    worker_component["required"] = False
+    if "can_accept_job" in worker_raw:
+        worker_component["can_accept_job"] = bool(worker_raw["can_accept_job"])
+    components["analysis_worker"] = worker_component
 
     # Profile is intentionally included in the component map for operators,
     # while the top-level field remains easy for probes to parse.

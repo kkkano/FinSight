@@ -6,6 +6,17 @@ const ALPHA = 'controlled-alpha';
 const BETA = 'controlled-beta';
 const SESSION = `public:${ALPHA}:default`;
 const audits = new WeakMap<Page, { mockedApi: string[]; blockedExternal: string[]; pageErrors: string[] }>();
+interface ControlledServerTurn {
+  sessionId: string;
+  runId: string;
+  userMessageId: string;
+  assistantMessageId: string;
+  query: string;
+  response: string;
+  runStatus: string;
+  blocks: Array<Record<string, unknown>>;
+}
+const serverTurns = new WeakMap<Page, { active?: ControlledServerTurn; bySession: Map<string, ControlledServerTurn[]> }>();
 type Frame = Record<string, unknown>;
 
 const json = (route: Route, body: unknown) => route.fulfill({
@@ -15,6 +26,25 @@ const json = (route: Route, body: unknown) => route.fulfill({
 async function installControlledApp(page: Page, options: { seeded?: boolean; supportsTools?: boolean } = {}) {
   const audit = { mockedApi: [] as string[], blockedExternal: [] as string[], pageErrors: [] as string[] };
   audits.set(page, audit);
+  const turnStore = { active: undefined as ControlledServerTurn | undefined, bySession: new Map<string, ControlledServerTurn[]>() };
+  serverTurns.set(page, turnStore);
+  await page.exposeFunction('__recordControlledPost', (post: Record<string, unknown>) => {
+    const sid = String(post.session_id || SESSION);
+    const turn: ControlledServerTurn = {
+      sessionId: sid,
+      runId: String(post.run_id || ''),
+      userMessageId: String(post.client_user_message_id || ''),
+      assistantMessageId: String(post.client_assistant_message_id || ''),
+      query: String(post.query || ''),
+      response: '',
+      runStatus: 'running',
+      blocks: [],
+    };
+    turnStore.active = turn;
+    const list = turnStore.bySession.get(sid) || [];
+    list.push(turn);
+    turnStore.bySession.set(sid, list);
+  });
   page.on('pageerror', (error) => audit.pageErrors.push(error.message));
   await page.context().route('**/*', (route) => {
     const url = new URL(route.request().url());
@@ -86,9 +116,17 @@ async function installControlledApp(page: Page, options: { seeded?: boolean; sup
     if (path.startsWith('/api/execute/runs/')) return json(route, {
       run_id: path.split('/').at(-1), session_id: `public:${owner}:default`, status: 'running', result: null,
     });
-    if (path.startsWith('/api/conversations/') && request.method() === 'GET') return json(route, {
-      success: true, conversation: { messages: [] },
-    });
+    if (path.startsWith('/api/conversations/') && request.method() === 'GET') {
+      const sid = decodeURIComponent(path.slice('/api/conversations/'.length));
+      const turns = turnStore.bySession.get(sid) || [];
+      const messages = turns.flatMap((turn, index) => turn.response ? [
+        { id: turn.userMessageId, role: 'user', content: turn.query, timestamp: index * 2 + 1 },
+        { id: turn.assistantMessageId, role: 'assistant', content: turn.response, timestamp: index * 2 + 2,
+          run_id: turn.runId, reply_to: turn.userMessageId, run_status: turn.runStatus,
+          answer_status: 'answered', blocks: turn.blocks },
+      ] : []);
+      return json(route, { success: true, session_id: sid, conversation: { messages } });
+    }
     return json(route, { success: true, session_id: SESSION, items: [], count: 0, messages: [],
       models: [], profile: {}, subscriptions: [], data: {}, agents: [] });
   });
@@ -150,6 +188,8 @@ async function installControlledApp(page: Page, options: { seeded?: boolean; sup
       if (url.pathname === '/api/execute' && init?.method === 'POST') {
         request = JSON.parse(String(init.body));
         fixture.posts.push(request);
+        const recorder = (window as unknown as { __recordControlledPost?: (post: Record<string, unknown>) => Promise<void> }).__recordControlledPost;
+        if (recorder) void recorder(request);
         seq = 0;
         const stream = new ReadableStream<Uint8Array>({
           start(next) {
@@ -172,6 +212,17 @@ async function installControlledApp(page: Page, options: { seeded?: boolean; sup
 }
 
 async function emit(page: Page, frame: Frame) {
+  const turn = serverTurns.get(page)?.active;
+  if (turn && frame.type === 'plan.updated') {
+    const payload = frame.payload as { steps?: unknown[] } | undefined;
+    if (Array.isArray(payload?.steps)) {
+      const existingIndex = turn.blocks.findIndex((item) => item.id === 'research-plan');
+      const revision = existingIndex >= 0 ? Number(turn.blocks[existingIndex].revision || 0) + 1 : 1;
+      const planBlock = { id: 'research-plan', kind: 'plan', steps: payload.steps, revision };
+      if (existingIndex >= 0) turn.blocks[existingIndex] = planBlock;
+      else turn.blocks.push(planBlock);
+    }
+  }
   await page.evaluate((value) => (window as unknown as { controlledAcceptance: { emit: (frame: Frame) => void } }).controlledAcceptance.emit(value), frame);
 }
 
@@ -184,6 +235,11 @@ async function send(page: Page, query = '分析 AAPL') {
 }
 
 async function finish(page: Page, response: string, extra: Frame = {}) {
+  const turn = serverTurns.get(page)?.active;
+  if (turn) {
+    turn.response = response;
+    turn.runStatus = String(extra.run_status || 'completed');
+  }
   await emit(page, { type: 'done', response, persistence_status: 'saved', run_status: 'completed', ...extra });
   await expect(page.getByTestId('chat-stop-btn')).toHaveCount(0);
 }
@@ -670,6 +726,9 @@ test('G4 provider raw reasoning requires the explicit account preference', async
   await finish(page, '回答正文不受显示开关影响。');
   await expect(page.getByTestId('reasoning-block')).toHaveCount(0);
   await page.getByTestId('chat-model-switcher').click();
+  if (await page.getByTestId('open-model-settings').isVisible().catch(() => false)) {
+    await page.getByTestId('open-model-settings').click();
+  }
   await page.getByRole('checkbox', { name: '显示供应商原始推理', exact: true }).check();
   await page.getByRole('button', { name: '关闭设置', exact: true }).click();
   const process = page.getByLabel('研究过程').getByRole('button').first();

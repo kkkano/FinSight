@@ -91,6 +91,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/conversations/{session_id}/compact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compact Conversation Endpoint */
+        post: operations["compact_conversation_endpoint_api_conversations__session_id__compact_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/conversations/{session_id}/messages/{message_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Conversation Message Endpoint */
+        delete: operations["delete_conversation_message_endpoint_api_conversations__session_id__messages__message_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/dashboard": {
         parameters: {
             query?: never;
@@ -999,6 +1033,8 @@ export interface components {
              * @description message content
              */
             content: string;
+            /** Id */
+            id?: string | null;
             /**
              * Role
              * @description message role
@@ -1015,6 +1051,15 @@ export interface components {
             strict_selection?: boolean | null;
             /** Trace Raw Override */
             trace_raw_override?: ("on" | "off" | "inherit") | null;
+        };
+        /** CompactConversationRequest */
+        CompactConversationRequest: {
+            /** Expected Version */
+            expected_version?: number | null;
+            /** Focus */
+            focus?: string | null;
+            /** History */
+            history?: components["schemas"]["ChatMessage"][] | null;
         };
         /** Coverage */
         Coverage: {
@@ -2177,6 +2222,75 @@ export interface operations {
             header?: never;
             path: {
                 session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compact_conversation_endpoint_api_conversations__session_id__compact_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CompactConversationRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_conversation_message_endpoint_api_conversations__session_id__messages__message_id__delete: {
+        parameters: {
+            query?: {
+                expected_version?: number | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+                message_id: string;
             };
             cookie?: never;
         };

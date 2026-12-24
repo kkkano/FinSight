@@ -456,7 +456,8 @@ def _buffered_sse_response(
 def _request_ui_context(request: ExecuteRequest, user_id: str) -> dict[str, Any]:
     ui_context = request.context.model_dump(exclude_none=True) if request.context else {}
     if request.history:
-        ui_context["session_history"] = [item.model_dump() for item in request.history[-12:]]
+        from backend.agent_runtime.history_compaction import filter_valid_history
+        ui_context["session_history"] = filter_valid_history([item.model_dump(exclude_none=True) for item in request.history[-100:]])
     if request.tickers:
         ui_context["tickers_override"] = request.tickers
     if request.budget is not None:
@@ -549,7 +550,7 @@ def create_execution_router(deps: ExecutionRouterDeps) -> APIRouter:
             "strict_selection": strict_selection, "tickers": request.tickers,
             "analysis_depth": request.analysis_depth, "source": request.source,
             "context": request.context.model_dump(exclude_none=True) if request.context else None,
-            "history": [message.model_dump() for message in (request.history or [])],
+            "history": [message.model_dump(exclude_none=True) for message in (request.history or [])],
             "resume_from_run_id": request.resume_from_run_id,
             **({"review_revision": request.review_revision.model_dump()} if request.review_revision else {}),
             **({"skill_ids": request.skill_ids} if request.skill_ids else {}),
@@ -623,19 +624,61 @@ def create_execution_router(deps: ExecutionRouterDeps) -> APIRouter:
                 return await asyncio.to_thread(store.checkpoint, run_id, snapshot, user_id=user_id)
             pipeline_extra["checkpoint"] = checkpoint
         ui_context = _request_ui_context(request, user_id)
+        auth_messages: list[dict[str, Any]] | None = None
+        conv_version: int | None = None
+        auth_history_read_failed = False
+        stop_before_id = (existing or {}).get("user_message_id") or request.client_user_message_id
+        if store is not None:
+            try:
+                from backend.services.conversation_store import get_conversation_store
+                conv_store = get_conversation_store()
+                record = await asyncio.to_thread(conv_store.get, thread_id, user_id=user_id)
+                if isinstance(record, dict) and isinstance(record.get("messages"), list):
+                    auth_messages = record["messages"]
+                    if isinstance(record.get("version"), int):
+                        conv_version = record["version"]
+            except Exception as exc:
+                auth_history_read_failed = True
+                logger.warning("读取会话历史上下文失败 run_id=%s error_type=%s", run_id, type(exc).__name__)
         if retry_review_only:
             ui_context["retry_review_only"] = True
             ui_context["review_query"] = parent.get("query") or request.query
-        if (store is not None and not request.resume_from_run_id
-                and not request.review_revision and hasattr(store, "recent_run_ids")):
+        fallback_recent_runs: list[str] | None = None
+        can_query_recent_fallback = (
+            store is not None
+            and auth_messages is None
+            and not auth_history_read_failed
+            and not stop_before_id
+            and not request.resume_from_run_id
+            and not request.review_revision
+            and hasattr(store, "recent_run_ids")
+        )
+        if can_query_recent_fallback:
             try:
-                previous_run_ids = await asyncio.to_thread(
+                fallback_recent_runs = await asyncio.to_thread(
                     store.recent_run_ids, thread_id, run_id, user_id=user_id, limit=5
                 )
-                if previous_run_ids:
-                    ui_context["auto_restore_run_ids"] = previous_run_ids
             except Exception as exc:
                 logger.warning("读取前序运行记录失败 run_id=%s error_type=%s", run_id, type(exc).__name__)
+        elif auth_history_read_failed:
+            fallback_recent_runs = []
+        from backend.agent_runtime.history_compaction import resolve_history_boundary
+        boundary = resolve_history_boundary(
+            auth_messages,
+            fallback_messages=ui_context.get("session_history"),
+            stop_before_message_id=stop_before_id,
+            current_run_id=run_id,
+            conversation_version=conv_version,
+            recent_run_ids=fallback_recent_runs,
+            auth_read_failed=auth_history_read_failed,
+        )
+        ui_context["history_boundary"] = boundary
+        if boundary["authoritative"]:
+            ui_context["authoritative_history"] = boundary["valid_messages"]
+            if stop_before_id:
+                ui_context["stop_before_message_id"] = stop_before_id
+        if not request.resume_from_run_id and not request.review_revision:
+            ui_context["auto_restore_run_ids"] = boundary["allowed_restore_run_ids"]
         pipeline = _native_pipeline_with_preflight(
             deps=_build_execution_deps(deps, _persist_callback(store, run_id, user_id)),
             query=request.query,

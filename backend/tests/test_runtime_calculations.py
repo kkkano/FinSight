@@ -335,7 +335,7 @@ async def test_financial_worker_result_inherits_input_sources_without_rewriting_
         return httpx.Response(200, json={"status": "ok", "result": output})
 
     monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_URL", "https://worker.example")
-    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", "test-only-key")
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", "test-only-key-0123456789abcdef012345")
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(worker), **kwargs))
     result = await run_analysis_code(data, "result = finsight.financial_ratios(frames['" + handle + "'])", [handle], timeout=2)
     derived = data.records[result["data_refs"][0]]
@@ -357,7 +357,7 @@ async def test_hypothetical_code_is_only_sent_to_worker(monkeypatch):
         return httpx.Response(200, json={"status": "ok", "result": {"rows": [{"hypothesis": 6}]}})
 
     monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_URL", "https://worker.example")
-    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", "test-only-key")
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", "test-only-key-0123456789abcdef012345")
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original_client(transport=httpx.MockTransport(worker), **kwargs))
     data = RunData("test", "session", "run", "纯假设")
     code = "raise RuntimeError('此代码不能在 Web 进程执行')"

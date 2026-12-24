@@ -241,7 +241,8 @@ async def security_gate(request: Request, call_next):
     public_request = _is_public_request(request)
     api_key = None
     model_user = None
-    from backend.services.model_selection import is_model_generation_path, require_model_access
+    from backend.agent_runtime.model_options import is_model_generation_path
+    from backend.services.model_selection import require_model_access
     if request.url.path == "/api/models/test" or (is_model_generation_path(request.url.path) and request.headers.get("x-finsight-model")):
         try:
             model_user = await asyncio.to_thread(require_model_access, request)

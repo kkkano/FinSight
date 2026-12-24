@@ -9,12 +9,16 @@ export type ModelTestSelection =
   | (Omit<Extract<ModelSelection, { source: 'custom' }>, 'context_acknowledged'> & { context_acknowledged?: boolean });
 
 export interface ModelCapabilities {
+  model_id?: string | null;
   vision?: boolean | null;
   native_tool_calls?: boolean | null;
   supports_tools?: boolean | null;
   streaming?: boolean | null;
   streaming_tool_calls?: boolean | null;
   context_window?: number | null;
+  max_output?: number | null;
+  capability_source?: string | null;
+  capability_verified_at?: string | null;
   reasoning_output_kind?: string;
   capability_status?: 'supported' | 'unsupported' | 'unknown' | 'temporary_error';
   provider: string;
@@ -22,6 +26,7 @@ export interface ModelCapabilities {
   icon_url: string | null;
   effort_options: string[];
   default_effort: string | null;
+  effort_statuses?: Record<string, { status: string; source?: string; reason?: string; verified_at?: string }>;
   docs_url: string | null;
 }
 

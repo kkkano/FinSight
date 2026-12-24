@@ -297,7 +297,9 @@ def test_rundata_ttl_corruption_safety_and_dirty_save_skip(tmp_path, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_strict_selection_filters_unselected_handles_across_context_read_python_and_artifact(tmp_path):
+async def test_strict_selection_filters_unselected_handles_across_context_read_python_and_artifact(tmp_path, monkeypatch):
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_URL", "http://worker.invalid")
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", "fixture-worker-token-0123456789abcdef")
     ctx = RunContext.create(owner="alice", entry="chat", budget_seconds=60)
     async def noop(*_args, **_kwargs):
         return None

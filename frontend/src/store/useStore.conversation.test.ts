@@ -58,8 +58,8 @@ describe('useStore conversation lifecycle', () => {
     const state = useStore.getState();
     state.setAuthIdentity(null);
     state.setAuthIdentity({ userId: 'test-user', email: null });
-    state.setSessionId('public:test-user:default');
     state.clearConversationContext();
+    state.setSessionId('public:test-user:default');
     await useStore.getState().flushConversationSync(useStore.getState().sessionId);
     vi.clearAllMocks();
   });
@@ -79,7 +79,7 @@ describe('useStore conversation lifecycle', () => {
     expect(useStore.getState().conversationListStatus).toBe('idle');
   });
 
-  it('clears the current conversation context without rotating session id', () => {
+  it('clears the current conversation context by rotating to a clean session id and keeping old history isolated', async () => {
     const state = useStore.getState();
     const controller = new AbortController();
 
@@ -90,12 +90,14 @@ describe('useStore conversation lifecycle', () => {
     state.setExecutionState('Searching', 42);
     state.setLoading(true);
     state.setAbortController(controller);
+    await state.flushConversationSync('public:test-user:default');
+    vi.clearAllMocks();
 
     state.clearConversationContext();
 
     const next = useStore.getState();
     expect(controller.signal.aborted).toBe(true);
-    expect(next.sessionId).toBe('public:test-user:default');
+    expect(next.sessionId).not.toBe('public:test-user:default');
     expect(next.messages).toHaveLength(1);
     expect(next.messages[0].id).toBe('welcome');
     expect(next.draft).toBe('');
@@ -104,6 +106,9 @@ describe('useStore conversation lifecycle', () => {
     expect(next.statusMessage).toBeNull();
     expect(next.executionProgress).toBeNull();
     expect(next.abortController).toBeNull();
+    await next.flushConversationSync(next.sessionId);
+    expect(apiClient.createConversation).not.toHaveBeenCalledWith('public:test-user:default', expect.anything(), expect.anything());
+    expect(next.conversationSummaries.some((item) => item.sessionId === 'public:test-user:default' && item.messageCount > 0)).toBe(true);
   });
 
   it('keeps anonymous sessions local without calling protected conversation APIs', async () => {
@@ -827,5 +832,514 @@ describe('useStore conversation lifecycle', () => {
     });
     expect(useStore.getState().messages.filter((message) => message.replyTo === 'canonical-question')).toHaveLength(1);
     expect(useStore.getState().messages.at(-1)?.content).toBe('Canonical final text');
+  });
+
+  it('deletes a single message via backend API and invalidates stale local compaction checkpoints', async () => {
+    const deleteMessageSpy = vi.spyOn(apiClient, 'deleteConversationMessage').mockResolvedValue({
+      success: true,
+      session_id: 'public:test-user:default',
+      message_id: 'u1',
+      deleted: true,
+    });
+    useStore.setState({ messages: [] });
+    const state = useStore.getState();
+    state.addMessage({ id: 'u1', role: 'user', content: '第1问', timestamp: 1 });
+    state.addMessage({
+      id: 'a1',
+      role: 'assistant',
+      content: '第1答',
+      timestamp: 2,
+      compactionCheckpoint: {
+        version: 1,
+        covered_through_message_id: 'a1',
+        covered_message_count: 2,
+        tokens_before: 1000,
+        tokens_after: 200,
+        summary: { user_constraints: [], confirmed_facts: [], open_questions: [] },
+      },
+    });
+    state.addMessage({
+      id: 'a2',
+      role: 'assistant',
+      content: '第2答',
+      timestamp: 3,
+      compactionCheckpoint: {
+        version: 1,
+        covered_through_message_id: 'a1',
+        covered_message_count: 2,
+        tokens_before: 1000,
+        tokens_after: 200,
+        summary: { user_constraints: [], confirmed_facts: [], open_questions: [] },
+      },
+    });
+
+    const deletePromise = state.removeMessage('u1');
+    const remaining = useStore.getState().messages;
+    expect(remaining.some((m) => m.id === 'u1')).toBe(false);
+    expect(remaining.every((m) => m.compactionCheckpoint === undefined)).toBe(true);
+
+    expect(await deletePromise).toBe(true);
+    expect(deleteMessageSpy).toHaveBeenCalledWith('public:test-user:default', 'u1');
+  });
+
+  it('rolls back local message removal and compaction checkpoints if backend deletion fails', async () => {
+    vi.spyOn(apiClient, 'deleteConversationMessage').mockRejectedValueOnce(new Error('network error'));
+    useStore.setState({ messages: [] });
+    const state = useStore.getState();
+    state.addMessage({ id: 'u1', role: 'user', content: '第1问', timestamp: 1 });
+    state.addMessage({
+      id: 'a1',
+      role: 'assistant',
+      content: '第1答',
+      timestamp: 2,
+      compactionCheckpoint: {
+        version: 1,
+        covered_through_message_id: 'a1',
+        covered_message_count: 2,
+        tokens_before: 1000,
+        tokens_after: 200,
+        summary: { user_constraints: [], confirmed_facts: [], open_questions: [] },
+      },
+    });
+
+    const ok = await state.removeMessage('u1');
+
+    expect(ok).toBe(false);
+    const restored = useStore.getState().messages;
+    expect(restored.some((m) => m.id === 'u1')).toBe(true);
+    expect(restored.find((m) => m.id === 'a1')?.compactionCheckpoint?.covered_through_message_id).toBe('a1');
+  });
+
+  it('serializes message deletion behind in-flight snapshot sync and uses refreshed session version', async () => {
+    let resolveCreate: ((value: Awaited<ReturnType<typeof apiClient.createConversation>>) => void) | undefined;
+    vi.spyOn(apiClient, 'createConversation').mockImplementation(
+      () => new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    const deleteMessageSpy = vi.spyOn(apiClient, 'deleteConversationMessage').mockResolvedValue({
+      success: true,
+      session_id: 'public:test-user:default',
+      message_id: 'u1',
+      deleted: true,
+      conversation: { session_id: 'public:test-user:default', version: 6 },
+    });
+    useStore.setState({ messages: [] });
+    const state = useStore.getState();
+    state.addMessage({ id: 'u1', role: 'user', content: '第1问', timestamp: 1 });
+    state.addMessage({ id: 'a1', role: 'assistant', content: '第1答', timestamp: 2 });
+
+    await vi.waitFor(() => {
+      expect(resolveCreate).toBeTypeOf('function');
+    });
+    const pendingDelete = state.removeMessage('u1');
+    await Promise.resolve();
+    expect(deleteMessageSpy).not.toHaveBeenCalled();
+
+    resolveCreate!({
+      success: true,
+      session_id: 'public:test-user:default',
+      conversation: { session_id: 'public:test-user:default', version: 5 },
+    });
+    expect(await pendingDelete).toBe(true);
+    expect(deleteMessageSpy).toHaveBeenCalledTimes(1);
+    expect(deleteMessageSpy).toHaveBeenCalledWith('public:test-user:default', 'u1', 5);
+    expect(useStore.getState().getConversationVersion('public:test-user:default')).toBe(6);
+  });
+
+  it('preserves newly added questions and answers added during an in-flight failed delete (local surgical rollback)', async () => {
+    const state = useStore.getState();
+    useStore.setState({ messages: [] });
+    state.addMessage({ id: 'A', role: 'user', content: 'A', timestamp: 1 });
+    await state.flushConversationSync(state.sessionId);
+
+    let rejectDelete!: (err: Error) => void;
+    const deleteSpy = vi.spyOn(apiClient, 'deleteConversationMessage').mockImplementation(
+      () => new Promise((_, reject) => {
+        rejectDelete = reject;
+      }),
+    );
+
+    const pendingDelete = state.removeMessage('A');
+    await vi.waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledTimes(1);
+      expect(rejectDelete).toBeTypeOf('function');
+    });
+
+    state.addMessage({ id: 'B', role: 'user', content: 'B', timestamp: 2 });
+    expect(useStore.getState().messages.map((m) => m.id)).toEqual(['B']);
+
+    rejectDelete(new Error('offline'));
+    expect(await pendingDelete).toBe(false);
+    await state.flushConversationSync(state.sessionId);
+    expect(useStore.getState().messages.map((m) => m.id)).toEqual(['A', 'B']);
+  });
+
+  it('keeps delete queue lock intact after prior snapshot settles so subsequent writes wait and carry incremented version', async () => {
+    const state = useStore.getState();
+    useStore.setState({ messages: [] });
+    let resolveCreate!: (value: Awaited<ReturnType<typeof apiClient.createConversation>>) => void;
+    let resolveDelete!: (value: Awaited<ReturnType<typeof apiClient.deleteConversationMessage>>) => void;
+    const writeSpy = vi.spyOn(apiClient, 'createConversation').mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveCreate = resolve;
+      }),
+    );
+    const deleteSpy = vi.spyOn(apiClient, 'deleteConversationMessage').mockImplementationOnce(
+      () => new Promise((resolve) => {
+        resolveDelete = resolve;
+      }),
+    );
+
+    state.addMessage({ id: 'A', role: 'user', content: 'A', timestamp: 1 });
+    await vi.waitFor(() => {
+      expect(writeSpy).toHaveBeenCalledTimes(1);
+      expect(resolveCreate).toBeTypeOf('function');
+    });
+
+    const pendingDelete = state.removeMessage('A');
+    resolveCreate({
+      success: true,
+      session_id: state.sessionId,
+      conversation: { session_id: state.sessionId, version: 5 },
+    });
+    await vi.waitFor(() => {
+      expect(deleteSpy).toHaveBeenCalledTimes(1);
+      expect(resolveDelete).toBeTypeOf('function');
+    });
+
+    state.addMessage({ id: 'B', role: 'user', content: 'B', timestamp: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const writesBeforeDeleteSettled = writeSpy.mock.calls.length;
+
+    resolveDelete({
+      success: true,
+      deleted: true,
+      message_id: 'A',
+      session_id: state.sessionId,
+      conversation: { session_id: state.sessionId, version: 6 },
+    });
+    expect(await pendingDelete).toBe(true);
+    await state.flushConversationSync(state.sessionId);
+
+    expect(writesBeforeDeleteSettled).toBe(1);
+    expect(writeSpy).toHaveBeenCalledTimes(2);
+    expect(writeSpy.mock.calls[1][1]?.expected_version).toBe(6);
+  });
+
+  it('drops messages deleted on another device during 409 reconciliation (including empty authoritative session)', async () => {
+    const sid = 'public:test-user:reconcile-409';
+    useStore.getState().setSessionId(sid);
+    const state = useStore.getState();
+    useStore.setState({ messages: [] });
+    state.setConversationVersion(sid, 1);
+    state.addMessage({ id: 'A', role: 'user', content: 'A', timestamp: 1 });
+    state.addMessage({ id: 'B', role: 'user', content: 'B', timestamp: 2 });
+    await state.flushConversationSync(sid);
+
+    // 场景 1：另一设备已删除 A，服务器仅剩 B
+    vi.spyOn(apiClient, 'deleteConversationMessage').mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 }));
+    vi.spyOn(apiClient, 'getConversation').mockResolvedValueOnce({
+      success: true,
+      session_id: sid,
+      conversation: {
+        session_id: sid,
+        version: 2,
+        messages: [{ id: 'B', role: 'user', content: 'B', timestamp: 2 }],
+      },
+    });
+    expect(await state.removeMessage('A')).toBe(false);
+    await vi.waitFor(() => {
+      expect(useStore.getState().messages.map((m) => m.id)).toEqual(['B']);
+    });
+
+    // 场景 2：另一设备已清空全部消息，服务器返回空数组
+    useStore.setState({
+      messages: [
+        { id: 'A', role: 'user', content: 'A', timestamp: 1 },
+        { id: 'B', role: 'user', content: 'B', timestamp: 2 },
+      ],
+    });
+    vi.spyOn(apiClient, 'deleteConversationMessage').mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 }));
+    vi.spyOn(apiClient, 'getConversation').mockResolvedValueOnce({
+      success: true,
+      session_id: sid,
+      conversation: { session_id: sid, version: 3, messages: [] },
+    });
+    expect(await state.removeMessage('A')).toBe(false);
+    await vi.waitFor(() => {
+      expect(useStore.getState().messages).toEqual([]);
+      expect(state.getConversationVersion(sid)).toBe(3);
+    });
+  });
+
+  it('ignores stale lower-version reconciliation responses and late delete rollbacks after deleting conversation', async () => {
+    const sid = 'public:test-user:reconcile-stale';
+    useStore.getState().setSessionId(sid);
+    const state = useStore.getState();
+    useStore.setState({ messages: [] });
+    state.setConversationVersion(sid, 8);
+    state.addMessage({ id: 'A', role: 'user', content: 'A', timestamp: 1 });
+    await state.flushConversationSync(sid);
+
+    // 场景 3：迟到的版本 7 对账响应不得让版本从 8 回退到 7
+    const deleteMsgSpy = vi.spyOn(apiClient, 'deleteConversationMessage')
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 }));
+    vi.spyOn(apiClient, 'getConversation').mockResolvedValueOnce({
+      success: true,
+      session_id: sid,
+      conversation: {
+        session_id: sid,
+        version: 7,
+        messages: [{ id: 'OLD', role: 'user', content: 'OLD', timestamp: 1 }],
+      },
+    });
+    expect(await state.removeMessage('A')).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(state.getConversationVersion(sid)).toBe(8);
+    expect(useStore.getState().messages.map((m) => m.id)).toEqual(['A']);
+
+    // 场景 4：删除单条消息期间删除整个会话，随后单条删除失败不得复活会话
+    deleteMsgSpy.mockClear();
+    let rejectDelete!: (err: Error) => void;
+    deleteMsgSpy.mockImplementationOnce(
+      () => new Promise((_, reject) => {
+        rejectDelete = reject;
+      }),
+    );
+    const pendingDelete = state.removeMessage('A');
+    await vi.waitFor(() => {
+      expect(deleteMsgSpy).toHaveBeenCalledTimes(1);
+      expect(rejectDelete).toBeTypeOf('function');
+    });
+
+    vi.spyOn(apiClient, 'deleteConversation').mockResolvedValueOnce({ success: true, session_id: sid });
+    state.deleteConversation(sid);
+    expect(useStore.getState().conversationSummaries.some((item) => item.sessionId === sid)).toBe(false);
+
+    rejectDelete(new Error('offline'));
+    expect(await pendingDelete).toBe(false);
+    expect(useStore.getState().conversationSummaries.some((item) => item.sessionId === sid)).toBe(false);
+  });
+
+  it('handles all four 409 sync/delete races without losing new messages or resurrecting deletions', async () => {
+    // 竞态 1：发送新消息 B 的 POST 遇 409（另一设备已删 A），A 不复活、B 保留并按新版本自动重传
+    const sid1 = 'public:test-user:race-post-409';
+    useStore.getState().setSessionId(sid1);
+    const s1 = useStore.getState();
+    useStore.setState({ messages: [] });
+    s1.setConversationVersion(sid1, 1);
+    const writeSpy = vi.spyOn(apiClient, 'createConversation');
+    writeSpy.mockResolvedValueOnce({
+      success: true,
+      session_id: sid1,
+      conversation: { session_id: sid1, version: 2, messages: [{ id: 'A', role: 'user', content: 'A', timestamp: 1 }] },
+    });
+    s1.addMessage({ id: 'A', role: 'user', content: 'A', timestamp: 1 });
+    await s1.flushConversationSync(sid1);
+
+    writeSpy.mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 }));
+    vi.spyOn(apiClient, 'getConversation').mockResolvedValueOnce({
+      success: true,
+      session_id: sid1,
+      conversation: { session_id: sid1, version: 3, messages: [] },
+    });
+    writeSpy.mockResolvedValueOnce({
+      success: true,
+      session_id: sid1,
+      conversation: { session_id: sid1, version: 4, messages: [{ id: 'B', role: 'user', content: 'B', timestamp: 2 }] },
+    });
+    s1.addMessage({ id: 'B', role: 'user', content: 'B', timestamp: 2 });
+    await s1.flushConversationSync(sid1);
+    await vi.waitFor(() => {
+      expect(useStore.getState().messages.map((m) => m.id)).toEqual(['B']);
+      expect(s1.getConversationVersion(sid1)).toBe(4);
+    });
+    expect(writeSpy.mock.calls.at(-1)?.[1]?.expected_version).toBe(3);
+
+    // 竞态 2：排队上传 B 期间删除 A，delete 不清空 B 的 pending，删完按新版本上传 B
+    const sid2 = 'public:test-user:race-delete-keeps-pending';
+    useStore.getState().setSessionId(sid2);
+    const s2 = useStore.getState();
+    useStore.setState({ messages: [] });
+    s2.setConversationVersion(sid2, 5);
+    let resolveFirstWrite!: (val: { success: boolean; session_id: string; conversation: { session_id: string; version: number; messages: Array<Record<string, unknown>> } }) => void;
+    const writeSpy2 = vi.spyOn(apiClient, 'createConversation')
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirstWrite = resolve; }))
+      .mockResolvedValueOnce({
+        success: true,
+        session_id: sid2,
+        conversation: { session_id: sid2, version: 8, messages: [{ id: 'B', role: 'user', content: 'B', timestamp: 2 }] },
+      });
+    const delSpy2 = vi.spyOn(apiClient, 'deleteConversationMessage').mockResolvedValueOnce({
+      success: true,
+      deleted: true,
+      message_id: 'A',
+      session_id: sid2,
+      conversation: { session_id: sid2, version: 7 },
+    });
+    s2.addMessage({ id: 'A', role: 'user', content: 'A', timestamp: 1 });
+    await vi.waitFor(() => {
+      expect(resolveFirstWrite).toBeTypeOf('function');
+    });
+    s2.addMessage({ id: 'B', role: 'user', content: 'B', timestamp: 2 });
+    const pendingDel2 = s2.removeMessage('A');
+    resolveFirstWrite({
+      success: true,
+      session_id: sid2,
+      conversation: { session_id: sid2, version: 6, messages: [{ id: 'A', role: 'user', content: 'A', timestamp: 1 }] },
+    });
+    expect(await pendingDel2).toBe(true);
+    await s2.flushConversationSync(sid2);
+    expect(delSpy2).toHaveBeenCalledWith(sid2, 'A', 6);
+    expect(writeSpy2.mock.calls.at(-1)?.[1]?.expected_version).toBe(7);
+    expect((writeSpy2.mock.calls.at(-1)?.[1]?.messages ?? []).map((m) => m.id)).toEqual(['B']);
+
+    // 竞态 3：存在未同步新消息 B 时删除 A 遇 409（另一设备已删 A 并新增 C），结果保留 [C, B]
+    const sid3 = 'public:test-user:race-delete-409-keeps-unsynced';
+    useStore.getState().setSessionId(sid3);
+    const s3 = useStore.getState();
+    useStore.setState({ messages: [] });
+    s3.setConversationVersion(sid3, 1);
+    vi.spyOn(apiClient, 'createConversation').mockResolvedValueOnce({
+      success: true,
+      session_id: sid3,
+      conversation: { session_id: sid3, version: 2, messages: [{ id: 'A', role: 'user', content: 'A', timestamp: 1 }] },
+    });
+    s3.addMessage({ id: 'A', role: 'user', content: 'A', timestamp: 1 });
+    await s3.flushConversationSync(sid3);
+
+    useStore.setState({
+      messages: [
+        { id: 'A', role: 'user', content: 'A', timestamp: 1 },
+        { id: 'B', role: 'user', content: 'B', timestamp: 2 },
+      ],
+    });
+    vi.spyOn(apiClient, 'deleteConversationMessage').mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 }));
+    vi.spyOn(apiClient, 'getConversation').mockResolvedValueOnce({
+      success: true,
+      session_id: sid3,
+      conversation: { session_id: sid3, version: 3, messages: [{ id: 'C', role: 'user', content: 'C', timestamp: 3 }] },
+    });
+    expect(await s3.removeMessage('A')).toBe(false);
+    expect(useStore.getState().messages.map((m) => m.id)).toEqual(['C', 'B']);
+
+    // 竞态 4：删除 A 在途时若 POST 遇 409 返回仍含 A 的快照，不得复活正在删除的 A
+    const sid4 = 'public:test-user:race-inflight-delete-no-resurrect';
+    useStore.getState().setSessionId(sid4);
+    const s4 = useStore.getState();
+    useStore.setState({ messages: [] });
+    s4.setConversationVersion(sid4, 1);
+    let rejectPost4!: (err: Error) => void;
+    let resolveDel4!: (val: { success: boolean; deleted: boolean; message_id: string; session_id: string; conversation: { session_id: string; version: number } }) => void;
+    vi.spyOn(apiClient, 'createConversation').mockImplementationOnce(
+      () => new Promise((_, reject) => { rejectPost4 = reject; }),
+    );
+    vi.spyOn(apiClient, 'deleteConversationMessage').mockImplementationOnce(
+      () => new Promise((resolve) => { resolveDel4 = resolve; }),
+    );
+    vi.spyOn(apiClient, 'getConversation').mockResolvedValueOnce({
+      success: true,
+      session_id: sid4,
+      conversation: { session_id: sid4, version: 2, messages: [{ id: 'A', role: 'user', content: 'A', timestamp: 1 }] },
+    });
+    s4.addMessage({ id: 'A', role: 'user', content: 'A', timestamp: 1 });
+    await vi.waitFor(() => {
+      expect(rejectPost4).toBeTypeOf('function');
+    });
+    const pendingDel4 = s4.removeMessage('A');
+    rejectPost4(Object.assign(new Error('conflict'), { status: 409 }));
+    await vi.waitFor(() => {
+      expect(resolveDel4).toBeTypeOf('function');
+    });
+    expect(useStore.getState().messages.map((m) => m.id)).toEqual([]);
+    resolveDel4({
+      success: true,
+      deleted: true,
+      message_id: 'A',
+      session_id: sid4,
+      conversation: { session_id: sid4, version: 3 },
+    });
+    expect(await pendingDel4).toBe(true);
+    expect(useStore.getState().messages.map((m) => m.id)).toEqual([]);
+  });
+
+  it('reconciles pending 409 conflicts after stream ends and tracks SSE-saved message IDs', async () => {
+    const sid = 'public:test-user:round5-stream-reconcile';
+    vi.spyOn(apiClient, 'createConversation').mockResolvedValueOnce({
+      success: true,
+      session_id: sid,
+      conversation: { session_id: sid, version: 6, messages: [{ id: 'A', role: 'user', content: 'A', timestamp: 1 }, { id: 'B', role: 'user', content: 'B', timestamp: 2 }] },
+    });
+    useStore.getState().setSessionId(sid);
+    useStore.setState({ messages: [] });
+    useStore.getState().addMessage({ id: 'A', role: 'user', content: 'A', timestamp: 1 });
+    useStore.getState().addMessage({ id: 'B', role: 'user', content: 'B', timestamp: 2 });
+    await useStore.getState().flushConversationSync(sid);
+
+    // 1. 模拟生成期间快照写入遇 409 -> 标记待对账，流结束后 reconcilePendingConflict 拉取权威会话
+    vi.mocked(apiClient.createConversation).mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 }));
+    vi.spyOn(apiClient, 'getConversation').mockResolvedValueOnce({
+      success: true,
+      session_id: sid,
+      conversation: {
+        session_id: sid,
+        version: 9,
+        messages: [
+          { id: 'B', role: 'user', content: 'B', timestamp: 2 },
+          { id: 'E', role: 'user', content: 'E', timestamp: 3 },
+          { id: 'C', role: 'user', content: 'C', timestamp: 4 },
+          { id: 'Ans1', role: 'assistant', content: 'Answer', timestamp: 5 },
+        ],
+      },
+    });
+    useStore.getState().setSessionLoading(sid, true);
+    useStore.getState().addMessage({ id: 'C', role: 'user', content: 'C', timestamp: 4 });
+    useStore.getState().addMessage({ id: 'Ans1', role: 'assistant', content: 'Answer', timestamp: 5 });
+    await useStore.getState().flushConversationSync(sid);
+    useStore.getState().setSessionLoading(sid, false);
+    await useStore.getState().reconcilePendingConflict(sid);
+    expect(useStore.getState().messages.map((m) => m.id)).toEqual(['B', 'E', 'C', 'Ans1']);
+    expect(useStore.getState().getConversationVersion(sid)).toBe(9);
+    expect(await useStore.getState().flushConversationSync(sid)).toBe(true);
+
+    // 2. SSE 已确认保存的新消息 ID 被另一设备删除后，下一次 409 合并不再重新上传该消息
+    useStore.getState().markConversationMessagesSynced(sid, {
+      version: 10,
+      messageIds: ['Q2', 'Ans2'],
+    });
+    useStore.getState().addMessage({ id: 'Q2', role: 'user', content: 'Q2', timestamp: 6 });
+    useStore.getState().addMessage({ id: 'Ans2', role: 'assistant', content: 'Ans2', timestamp: 7 });
+    const write = vi.mocked(apiClient.createConversation)
+      .mockClear()
+      .mockRejectedValueOnce(Object.assign(new Error('conflict'), { status: 409 }))
+      .mockResolvedValueOnce({
+        success: true,
+        session_id: sid,
+        conversation: { session_id: sid, version: 12 },
+      });
+    vi.mocked(apiClient.getConversation).mockResolvedValueOnce({
+      success: true,
+      session_id: sid,
+      conversation: {
+        session_id: sid,
+        version: 11,
+        messages: [
+          { id: 'B', role: 'user', content: 'B', timestamp: 2 },
+          { id: 'Q2', role: 'user', content: 'Q2', timestamp: 6 },
+        ],
+      },
+    });
+    useStore.getState().addMessage({ id: 'D', role: 'user', content: 'D', timestamp: 8 });
+    expect(await useStore.getState().flushConversationSync(sid)).toBe(true);
+    const uploadedIds = (write.mock.calls.at(-1)?.[1]?.messages ?? []).map((m: { id?: string }) => m.id);
+    expect(uploadedIds).not.toContain('Ans2');
+    expect(useStore.getState().messages.map((m) => m.id)).toEqual(['B', 'Q2', 'D']);
+
+    // 3. 迟到的低版本 SSE saved 标记不得覆盖已同步版本或已同步消息 ID
+    expect(useStore.getState().markConversationMessagesSynced(sid, { version: 5, messageIds: ['stale'] })).toBe(false);
+    expect(useStore.getState().getConversationVersion(sid)).toBe(12);
+    // 无待同步队列的会话 flushConversationSync 返回 true
+    expect(await useStore.getState().flushConversationSync('public:test-user:never-synced')).toBe(true);
   });
 });

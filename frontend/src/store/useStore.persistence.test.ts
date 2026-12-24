@@ -181,6 +181,61 @@ describe('existing store persistence contract', () => {
     });
   });
 
+  it('retains serverPayloadPending across subsequent text saves and backfills older messages even with newer turns', async () => {
+    const heavyBlock = {
+      id: 'heavy-1',
+      kind: 'artifact' as const,
+      seq: 1,
+      artifact: { artifact_id: 'chart_heavy', kind: 'chart' as const, title: '估值走势', data: { rows: [] }, source_refs: [] },
+    };
+    const { useStore } = await import('./useStore');
+    const state = useStore.getState();
+    state.setAuthIdentity({ userId: owner, email: null });
+    state.setSessionId(session);
+    state.addMessage({ id: 'u-old', role: 'user', content: '旧提问', timestamp: 10 });
+    state.addMessage({
+      id: 'a-old', role: 'assistant', content: '旧回答', timestamp: 11, runId: 'r-old',
+      runStatus: 'completed', answerStatus: 'answered', isLoading: false,
+      hasTransientImages: true,
+      blocks: [heavyBlock] as unknown as Message['blocks'],
+    });
+    // 模拟重进页只剩下本地轻量快照（含 serverPayloadPending + hasTransientImages），又发了一轮新提问但后端尚未拉取到完整载荷
+    await useStore.getState().flushConversationSync(session);
+    vi.resetModules();
+    const { useStore: reloadedStore } = await import('./useStore');
+    reloadedStore.getState().setAuthIdentity({ userId: owner, email: null });
+    // 添加一条后续轻量纯文字消息并落盘：旧消息的 serverPayloadPending 与 hasTransientImages 不可被擦除
+    reloadedStore.getState().addMessage({ id: 'u-new', role: 'user', content: '新提问', timestamp: 20 });
+    await reloadedStore.getState().flushConversationSync(session);
+    const localAfterNewTurn = JSON.parse(values.get(`finsight-messages:${session}`)!) as Message[];
+    const oldPersisted = localAfterNewTurn.find((m) => m.id === 'a-old');
+    expect(oldPersisted?.serverPayloadPending).toBe(true);
+    expect(oldPersisted?.hasTransientImages).toBe(true);
+
+    // 刷新后，即便 localStorage 有更新的 u-new，也按 message.id 把 a-old 的 heavyBlock 回填进来
+    vi.resetModules();
+    const { apiClient } = await import('../api/client');
+    vi.mocked(apiClient.getConversation).mockResolvedValueOnce({
+      success: true,
+      session_id: session,
+      conversation: {
+        messages: [
+          { id: 'u-old', role: 'user', content: '旧提问', timestamp: 10 },
+          { id: 'a-old', role: 'assistant', content: '旧回答', timestamp: 11, blocks: [heavyBlock], has_transient_images: true },
+          { id: 'u-new', role: 'user', content: '新提问', timestamp: 20 },
+        ],
+      },
+    });
+    const finalStore = await import('./useStore');
+    finalStore.useStore.getState().setAuthIdentity({ userId: owner, email: null });
+    await vi.waitFor(() => {
+      const hydrated = finalStore.useStore.getState().messages.find((m) => m.id === 'a-old');
+      expect(hydrated?.blocks).toEqual([heavyBlock]);
+      expect(hydrated?.serverPayloadPending).toBeUndefined();
+      expect(finalStore.useStore.getState().messages.some((m) => m.id === 'u-new')).toBe(true);
+    });
+  });
+
   it('keeps per-owner research preferences and excludes model credentials', async () => {
     const { useStore, normalizePersistedEntryMode } = await import('./useStore');
     const { useModelSelectionStore } = await import('./modelSelection');

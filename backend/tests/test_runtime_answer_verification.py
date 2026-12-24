@@ -110,14 +110,30 @@ def test_computation_inherits_all_declared_inputs_without_borrowing_unrelated_so
 @pytest.mark.asyncio
 async def test_wrong_progress_does_not_poison_correct_final_answer(monkeypatch):
     tools = {"get_stock_price": tool("get_stock_price", lambda _: {"price": 42, "currency": "USD"})}
-    turns = [finish("先确认，AAPL股价999美元。") + call("get_stock_price", {"ticker": "AAPL"}),
-             finish("AAPL股价42美元。")]
+    turns = [
+        [{"choices": [{"delta": {"content": "先确认，AAPL股价999美元。"}, "finish_reason": None}]}]
+        + call("get_stock_price", {"ticker": "AAPL"}),
+        finish("AAPL股价42美元。"),
+    ]
     events, model = await run(monkeypatch, "查AAPL价格", tools, turns=turns)
     done = events[-1]
     assert done["response"] == "AAPL股价42美元。" and done["answer_status"] == "answered"
     assert len(model.inputs) == 2 and model.turns == [] and done["metrics"]["tool_calls"] == 1
     assert any(event.get("content") == "先确认，AAPL股价999美元。" for event in events)
     assert not any(event["type"].startswith("review.") for event in events)
+
+
+@pytest.mark.asyncio
+async def test_conflicting_stop_and_tool_calls_fails_with_unpublished_partial(monkeypatch):
+    tools = {"get_stock_price": tool("get_stock_price", lambda _: {"price": 42, "currency": "USD"})}
+    turns = [
+        finish("先确认，AAPL股价999美元。") + call("get_stock_price", {"ticker": "AAPL"}),
+        finish("AAPL股价42美元。"),
+    ]
+    events, model = await run(monkeypatch, "查AAPL价格", tools, turns=turns)
+    done = events[-1]
+    assert done["type"] == "error" and done["error_code"] == "model_incomplete_response"
+    assert done["publishable"] is False and len(model.inputs) == 1
 
 
 @pytest.mark.asyncio

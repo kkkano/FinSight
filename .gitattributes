@@ -79,3 +79,5 @@ frontend/src/hooks/useChatStream.test.ts -text whitespace=cr-at-eol
 frontend/src/hooks/useChatStream.ts -text whitespace=cr-at-eol
 
 backend/agent_runtime/registry.py -text whitespace=cr-at-eol
+backend/agent_runtime/analysis.py -text whitespace=cr-at-eol
+backend/agent_runtime/diagnostics.py -text whitespace=cr-at-eol

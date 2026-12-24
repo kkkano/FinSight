@@ -82,6 +82,8 @@ jobs:
         run: pytest -q tests/retrieval_eval/test_retrieval_eval_runner.py
       - name: Run rag_qualityV2 fast tests
         run: pytest -q tests/rag_qualityV2
+      - name: Run RAG and deployment contract tests
+        run: pytest -q tests/rag_quality tests/unit
 
   stage4-retrieval-gate:
     name: Stage 4 - Retrieval Gate
@@ -136,6 +138,42 @@ jobs:
           PY
           python -m alembic upgrade head
           pytest -q backend/tests/test_rag_postgres_isolation.py backend/tests/test_research_run_postgres.py backend/tests/test_prediction_service_postgres.py backend/tests/test_report_directory_postgres.py backend/tests/test_runtime_checkpoint_postgres.py
+      - name: Verify non-superuser RLS isolation
+        env:
+          FINSIGHT_TEST_POSTGRES_DSN: postgresql+psycopg://finsight_rls_tester:finsight_rls_tester@127.0.0.1:5432/finsight_test_platform
+          FINSIGHT_RUNTIME_PROFILE: test
+          FINSIGHT_LLM_REQUIRED: "false"
+        run: |
+          python - <<'PY'
+          import psycopg
+          with psycopg.connect("host=127.0.0.1 port=5432 user=postgres password=postgres dbname=finsight_test_platform", autocommit=True) as conn:
+              conn.execute("""
+                  DO $$
+                  BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'finsight_rls_tester') THEN
+                      CREATE ROLE finsight_rls_tester LOGIN PASSWORD 'finsight_rls_tester' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+                    END IF;
+                  END $$;
+              """)
+              conn.execute("GRANT CONNECT, CREATE ON DATABASE finsight_test_platform TO finsight_rls_tester")
+          PY
+          python - <<'PY'
+          import subprocess, sys
+          proc = subprocess.run(
+              [
+                  sys.executable, "-m", "pytest", "-q", "-rs",
+                  "backend/tests/test_research_run_postgres.py",
+                  "-k", "test_missing_rls_owner_cannot_read_messages_for_non_superuser",
+              ],
+              capture_output=True,
+              text=True,
+          )
+          print(proc.stdout, end="")
+          if proc.stderr:
+              print(proc.stderr, end="", file=sys.stderr)
+          if proc.returncode != 0 or "1 passed" not in proc.stdout or "skipped" in proc.stdout.lower():
+              raise SystemExit("RLS non-superuser check failed or was skipped")
+          PY
       # 重型推理依赖只装在显式语义检索 gate，不进入 API/常规测试环境。
       - name: Verify retrieval dependency versions
         run: |

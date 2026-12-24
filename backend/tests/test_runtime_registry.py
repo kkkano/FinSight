@@ -195,6 +195,8 @@ async def test_python_uses_isolated_helper_and_tracks_derived_refs(runtime, monk
         ref = data.record("run_analysis_code", {"dataset_refs": dataset_refs}, output)
         return {"status": "ok", "result": output, "data_refs": [ref]}
 
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_URL", "http://worker.invalid")
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", "fixture-worker-token-0123456789abcdef")
     monkeypatch.setattr("backend.agent_runtime.registry.run_analysis_code", compute)
     registry = ToolRegistry(runtime)
     result = await registry.execute(call("run_python", {"code": "result = 1", "handles": [handle]}), "root", "root")
@@ -216,6 +218,8 @@ async def test_pure_assumption_python_allows_empty_handles_without_financial_sou
         ref = data.record("run_analysis_code", {"dataset_refs": []}, result)
         return {"status": "ok", "result": result, "data_refs": [ref]}
 
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_URL", "http://worker.invalid")
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", "fixture-worker-token-0123456789abcdef")
     monkeypatch.setattr("backend.agent_runtime.registry.run_analysis_code", compute)
     registry = ToolRegistry(runtime)
     result = await registry.execute(call("run_python", {"code": "result = 3 * 20", "handles": []}), "root", "research_lead")

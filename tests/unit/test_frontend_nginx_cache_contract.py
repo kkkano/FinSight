@@ -8,7 +8,7 @@ NGINX_CONFIG = ROOT / "frontend" / "nginx.conf"
 def test_service_worker_release_files_are_never_immutable() -> None:
     config = NGINX_CONFIG.read_text(encoding="utf-8")
     release_location = (
-        "location ~ ^/(?:sw\\.js|registerSW\\.js|manifest\\.webmanifest)$"
+        "location ~ ^/(?:sw\\.js|registerSW\\.js|manifest\\.webmanifest|app-version\\.json)$"
     )
 
     release_offset = config.index(release_location)
@@ -44,4 +44,7 @@ def test_service_worker_registration_is_versioned_by_image_tag() -> None:
     assert "navigator.serviceWorker.register(${JSON.stringify(serviceWorkerUrl)}" in vite_config
     assert "injectRegister: false" in vite_config
     assert "ARG FRONTEND_BUILD_ID=local" in dockerfile
-    assert "FRONTEND_BUILD_ID: ${IMAGE_TAG:-local}" in compose
+    tag = "${FRONTEND_IMAGE_TAG:-${IMAGE_TAG:-local}}"
+    frontend = compose.split("\n  frontend:\n", 1)[1].split("\n  prediction-watchdog:", 1)[0]
+    assert f"image: finsight-frontend:{tag}" in frontend
+    assert f"FRONTEND_BUILD_ID: {tag}" in frontend

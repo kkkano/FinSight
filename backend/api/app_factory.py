@@ -331,6 +331,7 @@ def create_app() -> FastAPI:
         expose_headers=["X-Run-Id"],
     )
 
+    from backend.agent_runtime.analysis import probe_analysis_worker_health
     system_router = create_system_router(
         SystemRouterDeps(
             metrics_enabled=METRICS_ENABLED,
@@ -340,6 +341,7 @@ def create_app() -> FastAPI:
             get_database_health=database_health,
             get_market_data_health=market_data_health,
             get_rag_health=_rag_health,
+            get_analysis_worker_health=probe_analysis_worker_health,
         )
     )
     user_router = create_user_router()
@@ -361,6 +363,13 @@ def create_app() -> FastAPI:
             delete_conversation_record=lambda session_id, user_id: get_conversation_store().delete(
                 session_id, user_id=user_id
             ),
+            delete_conversation_message=lambda session_id, message_id, user_id, **kwargs: get_conversation_store().delete_message(
+                session_id, message_id, user_id=user_id, **kwargs
+            ),
+            save_compaction_checkpoint=lambda session_id, target_message_id, checkpoint, user_id, **kwargs: get_conversation_store().save_compaction_checkpoint(
+                session_id, target_message_id, checkpoint, user_id=user_id, **kwargs
+            ),
+            check_user_quota=check_user_quota,
         )
     )
     market_router = create_market_router(

@@ -12,7 +12,7 @@ import time
 from backend.services.run_context import RunCancelledError, RunContext, run_context_scope
 
 from .citations import references
-from .context import dumps
+from .context import dumps, tokens
 from .events import AnswerStream
 from .loop import AgentSpec, run
 from .limits import CapacityExceeded
@@ -72,7 +72,7 @@ async def _within_budget(runtime, seconds, operation):
 
 
 async def initial_answer(runtime):
-    if getattr(runtime, "report_title", None) or getattr(runtime, "ui_context", {}).get("review_revision"):
+    if should_review(runtime):
         with runtime.budget.hold_for_review():
             return await _generate_answer(runtime)
     return await _generate_answer(runtime)
@@ -210,6 +210,87 @@ def build_report(runtime, response, quality):
                      "source_count": len(citations), "report_quality": quality}}
 
 
+def _context_breakdown(runtime) -> dict | None:
+    """优先返回实际模型请求发包前采集的上下文分项及供应商 usage；缺省时回退到 transcript 统计，并合并历史裁剪状态。"""
+    from .turn_budget import AUTO_COMPACT_RATIO, compute_effective_input_budget
+
+    projection = getattr(runtime, "history_projection", None)
+
+    def _with_projection(payload: dict) -> dict:
+        if isinstance(projection, dict) and projection.get("truncated_for_window"):
+            payload["truncated_for_window"] = True
+            if projection.get("fallback_reason"):
+                payload["fallback_reason"] = projection["fallback_reason"]
+            if isinstance(projection.get("omitted_messages"), int):
+                payload["omitted_messages"] = projection["omitted_messages"]
+        return payload
+
+    captured = getattr(runtime, "last_turn_context", None)
+    if isinstance(captured, dict) and isinstance(captured.get("context_window"), int) and captured["context_window"] > 0:
+        return _with_projection(deepcopy(captured))
+    model_cfg = getattr(getattr(runtime, "model", None), "config", None)
+    window = getattr(model_cfg, "context_window", None)
+    transcripts = getattr(runtime, "transcripts", None)
+    root_messages = transcripts.get("root") if isinstance(transcripts, dict) else None
+    if not isinstance(window, int) or window <= 0 or not isinstance(root_messages, list):
+        return None
+    system_tokens = 0
+    history_tokens = 0
+    tool_tokens = 0
+    assistant_tokens = 0
+    for msg in root_messages:
+        if not isinstance(msg, dict):
+            continue
+        role = msg.get("role")
+        count = tokens(msg)
+        if role == "system":
+            system_tokens += count
+        elif role == "user":
+            history_tokens += count
+        elif role == "tool":
+            tool_tokens += count
+        elif role == "assistant":
+            if msg.get("tool_calls"):
+                tool_tokens += count
+            else:
+                assistant_tokens += count
+    used = system_tokens + history_tokens + tool_tokens + assistant_tokens
+    max_output = getattr(model_cfg, "max_output", 8192) or 8192
+    run_budget_max = getattr(getattr(runtime, "budget", None), "maximum", 0) or 0
+    output_mode = (getattr(runtime, "ui_context", None) or {}).get("output_mode")
+    if not output_mode and getattr(runtime, "report_title", None):
+        output_mode = "report"
+    effective_budget = compute_effective_input_budget(
+        window=window,
+        max_output=int(max_output),
+        system_tokens=system_tokens,
+        run_budget_limit=run_budget_max if run_budget_max > 0 else None,
+        output_mode=output_mode,
+        review_enabled=should_review(runtime),
+    )
+    return _with_projection({
+        "context_window": window,
+        "max_output": getattr(model_cfg, "max_output", None),
+        "effective_input_budget": effective_budget,
+        "history_budget": effective_budget,
+        "auto_compact_ratio": AUTO_COMPACT_RATIO,
+        "auto_compact_threshold": int(effective_budget * AUTO_COMPACT_RATIO),
+        "history_budget_ratio": round(min(1.0, history_tokens / max(1, effective_budget)), 4),
+        "used_tokens": used,
+        "estimated_input_tokens": used,
+        "system_tokens": system_tokens,
+        "history_tokens": history_tokens,
+        "tool_tokens": tool_tokens,
+        "current_input_tokens": 0,
+        "assistant_tokens": assistant_tokens,
+        "measurement_source": "estimated_input",
+        "model": getattr(model_cfg, "model", None),
+        "effort": getattr(model_cfg, "effort", None),
+        "session_id": getattr(runtime, "session_id", None),
+        "run_id": getattr(getattr(runtime, "context", None), "run_id", None),
+    })
+
+
 async def completed_event(runtime, result, sink, deps):
     result = await review_delivery(runtime, result, sink)
     response = runtime.report_revision["content"] if runtime.report_revision else runtime.root_content
@@ -221,38 +302,179 @@ async def completed_event(runtime, result, sink, deps):
             key = str(value)
             if key in runtime.data.sources:
                 selected.add(key)
-    # 同一工具/同标的的后续成功可视为已补齐前一次失败；本地计算/渲染失败与外部资料缺失分开记录，
-    # 避免纯计算或绘图报错触发前端“补取缺失资料”。
-    local_tools = {
-        "run_python", "run_analysis_code", "render_table", "render_chart", "render_svg",
-        "read_data", "update_plan", "load_skill",
+    # 按执行顺序与结构化类别/目标口径判定未恢复失败；仅外部资料缺口触发前端“补取缺失资料”。
+    from .adapters.catalog import classify_tool_attempt
+    series_tools = {
+        "get_stock_historical_data", "get_price_history", "get_us_extended_hours", "get_market_benchmark_history",
+    }
+    search_tools = {
+        "search", "web_search", "search_news",
     }
 
-    def _attempt_scope(row: dict) -> tuple[str | None, str | None]:
+    def _first_str(inputs: dict, fields: tuple[str, ...]) -> str | None:
+        for field in fields:
+            value = inputs.get(field)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+        return None
+
+    def _classify_attempt(row: dict) -> str:
+        return classify_tool_attempt(
+            str(row.get("name") or ""),
+            kind=row.get("kind"),
+            financial=bool(row.get("financial")),
+            explicit_category=row.get("category"),
+        )
+
+    def _attempt_scope(row: dict, category: str) -> tuple:
         name = row.get("name")
-        if name in local_tools:
-            return (name, None)
         inputs = row.get("inputs") if isinstance(row.get("inputs"), dict) else {}
-        for field in ("ticker", "symbol", "endpoint", "indicator"):
-            target = inputs.get(field)
-            if isinstance(target, str) and target.strip():
-                return (name, target.strip().upper())
-        return (name, None)
+        if category == "compute":
+            # 不同计算脚本即便使用同一批 handles 也不能互相抵消，只接受显式 retry_of。
+            return (category, name, "call", row.get("tool_call_id"))
+        if category == "render":
+            return (
+                category,
+                name,
+                _first_str(inputs, ("handle",)),
+                _first_str(inputs, ("chart_type",)),
+                _first_str(inputs, ("title",)),
+                _first_str(inputs, ("replaces_artifact_id",)),
+            )
+        if category == "control":
+            if name == "propose_action":
+                ticker = _first_str(inputs, ("ticker",))
+                return (category, name, inputs.get("kind"), ticker.upper() if ticker else None)
+            return (category, name, dumps(inputs))
+        if name in series_tools:
+            target = _first_str(inputs, ("ticker", "symbol", "benchmark", "index"))
+            return (
+                category,
+                name,
+                target.upper() if target else None,
+                inputs.get("period"),
+                inputs.get("interval"),
+                inputs.get("session"),
+                inputs.get("start_date"),
+                inputs.get("end_date"),
+            )
+        if name == "data_api_call":
+            endpoint = _first_str(inputs, ("endpoint",))
+            params = inputs.get("params") if isinstance(inputs.get("params"), dict) else {}
+            return (category, name, endpoint, dumps(params))
+        if name in {"fetch_url_content", "fetch_url"}:
+            return (category, name, _first_str(inputs, ("url",)))
+        if name in search_tools:
+            from backend.config.ticker_mapping import normalize_ticker
+            task = _first_str(inputs, ("search_task_id", "task_id"))
+            target = _first_str(inputs, ("ticker", "symbol", "entity", "target"))
+            query_text = _first_str(inputs, ("query",))
+            key = " ".join(query_text.lower().split()) if query_text else row.get("tool_call_id")
+            return (category, name, row.get("agent_id"), task, normalize_ticker(target) if target else None, key)
+        target = _first_str(inputs, ("ticker", "symbol", "endpoint", "indicator", "series_id", "cik", "holder"))
+        qualifier = _first_str(inputs, ("period", "statement", "form", "table", "report_type", "frequency", "metric"))
+        return (category, name, target.upper() if target else None, qualifier)
 
-    succeeded_scopes = {
-        _attempt_scope(row) for row in runtime.registry.attempts
-        if row.get("status") != "error"
-    }
-    latest_attempts = {}
-    for row in runtime.registry.attempts:
-        key = (row.get("name"), json.dumps(row.get("inputs"), sort_keys=True, default=str))
-        latest_attempts[key] = row
-    unresolved_errors = [
-        row for row in latest_attempts.values()
-        if row.get("status") == "error" and _attempt_scope(row) not in succeeded_scopes
+    attempts = list(getattr(runtime.registry, "attempts", []) or [])
+    annotated = []
+    for row in attempts:
+        category = _classify_attempt(row)
+        annotated.append((row, category, _attempt_scope(row, category)))
+
+    def _is_strictly_later_turn(earlier: dict, later: dict) -> bool:
+        t_earlier = earlier.get("turn_index")
+        t_later = later.get("turn_index")
+        if type(t_earlier) is int and type(t_later) is int:
+            return t_later > t_earlier
+        return True
+
+    def _retry_target(row: dict) -> str | None:
+        direct = row.get("retry_of")
+        if isinstance(direct, str) and direct.strip():
+            return direct.strip()
+        inputs = row.get("inputs")
+        if isinstance(inputs, dict):
+            raw = inputs.get("retry_of")
+            if isinstance(raw, str) and raw.strip():
+                return raw.strip()
+        return None
+
+    def _compatible_retry_tool(earlier_name: str, later_name: str) -> bool:
+        if earlier_name == later_name:
+            return True
+        if earlier_name in search_tools and later_name in search_tools:
+            return True
+        if earlier_name in series_tools and later_name in series_tools:
+            return True
+        url_tools = {"fetch_url_content", "fetch_url"}
+        if earlier_name in url_tools and later_name in url_tools:
+            return True
+        return False
+
+    def _retry_matches_target(earlier: dict, later: dict, category: str, earlier_scope: tuple, later_scope: tuple) -> bool:
+        earlier_agent = earlier.get("agent_id")
+        later_agent = later.get("agent_id")
+        if earlier_agent and later_agent and earlier_agent != later_agent:
+            return False
+        earlier_name = str(earlier.get("name") or "")
+        later_name = str(later.get("name") or "")
+        if not _compatible_retry_tool(earlier_name, later_name):
+            return False
+        if category == "compute":
+            # 计算任务必须使用相同输入 handles，避免无关数据集计算掩盖原失败。
+            earlier_inputs = earlier.get("inputs") if isinstance(earlier.get("inputs"), dict) else {}
+            later_inputs = later.get("inputs") if isinstance(later.get("inputs"), dict) else {}
+            e_raw = earlier_inputs.get("handles") if isinstance(earlier_inputs.get("handles"), list) else earlier_inputs.get("dataset_refs")
+            l_raw = later_inputs.get("handles") if isinstance(later_inputs.get("handles"), list) else later_inputs.get("dataset_refs")
+            e_handles = tuple(sorted({str(h).strip() for h in (e_raw or []) if isinstance(h, str) and h.strip()}))
+            l_handles = tuple(sorted({str(h).strip() for h in (l_raw or []) if isinstance(h, str) and h.strip()}))
+            return e_handles == l_handles
+        if earlier_name in search_tools:
+            if earlier_scope[2:5] != later_scope[2:5]:
+                return False
+            # 仅在显式携带一致 search_task_id 时允许改写查询重试，否则要求规范化查询完全一致。
+            return bool(earlier_scope[3] or earlier_scope[5] == later_scope[5])
+        return earlier_scope == later_scope
+
+    unresolved_by_input: dict[tuple, tuple[dict, str]] = {}
+    # 倒序沿显式 retry_of 关系传递恢复，保留每一跳的角色、任务、主体与轮次先后检查。
+    recovered_indices: set[int] = set()
+    for index in reversed(range(len(annotated))):
+        row, category, scope = annotated[index]
+        if row.get("status") != "error":
+            continue
+        row_call_id = row.get("tool_call_id")
+        recovered = any(
+            (later.get("status") == "ok" or (later_index in recovered_indices and _retry_target(later) is not None))
+            and later_category == category
+            and _is_strictly_later_turn(row, later)
+            and (
+                (
+                    isinstance(row_call_id, str)
+                    and bool(row_call_id)
+                    and _retry_target(later) == row_call_id
+                    and _retry_matches_target(row, later, category, scope, later_scope)
+                )
+                or (_retry_target(later) is None and later_scope == scope)
+            )
+            for later_index, (later, later_category, later_scope) in enumerate(annotated[index + 1:], index + 1)
+        )
+        if recovered:
+            recovered_indices.add(index)
+            continue
+        dedupe_key = (row.get("name"), dumps(row.get("inputs") if isinstance(row.get("inputs"), dict) else {}))
+        unresolved_by_input.setdefault(dedupe_key, (row, category))
+
+    data_errors = [row for row, category in unresolved_by_input.values() if category == "data"]
+    compute_errors = [row for row, category in unresolved_by_input.values() if category == "compute"]
+    render_errors = [row for row, category in unresolved_by_input.values() if category == "render"]
+    control_errors = [row for row, category in unresolved_by_input.values() if category == "control"]
+    subagent_errors = [row for row in control_errors if row.get("name") in {"spawn_agents", "delegate_research"}]
+    action_errors = [row for row in control_errors if row.get("name") == "propose_action"]
+    other_control_errors = [
+        row for row in control_errors
+        if row.get("name") not in {"spawn_agents", "delegate_research", "propose_action"}
     ]
-    local_errors = [row for row in unresolved_errors if row.get("name") in local_tools]
-    data_errors = [row for row in unresolved_errors if row.get("name") not in local_tools]
     reasons = []
     if runtime.unknown_artifact_refs:
         reasons.append({"code": "unknown_artifact_refs", "severity": "warn",
@@ -261,8 +483,16 @@ async def completed_event(runtime, result, sink, deps):
         reasons.append({"code": "unknown_citations", "severity": "warn", "source_ids": cited["unknown"]})
     if data_errors:
         reasons.append({"code": "partial_tool_failure", "severity": "warn", "count": len(data_errors)})
-    if local_errors:
-        reasons.append({"code": "partial_compute_failure", "severity": "warn", "count": len(local_errors)})
+    if compute_errors:
+        reasons.append({"code": "partial_compute_failure", "severity": "warn", "count": len(compute_errors)})
+    if render_errors:
+        reasons.append({"code": "partial_render_failure", "severity": "warn", "count": len(render_errors)})
+    if subagent_errors:
+        reasons.append({"code": "subagent_execution_failed", "severity": "warn", "count": len(subagent_errors)})
+    if action_errors:
+        reasons.append({"code": "action_proposal_failed", "severity": "warn", "count": len(action_errors)})
+    if other_control_errors:
+        reasons.append({"code": "partial_control_failure", "severity": "warn", "count": len(other_control_errors)})
     if result["stopped"] in {"revision_failed", "revision_empty"}:
         reasons.append({"code": result["stopped"], "severity": "warn"})
     elif result["stopped"] != "completed":
@@ -295,6 +525,19 @@ async def completed_event(runtime, result, sink, deps):
                "publishable": not blocked, "review": review}
     await asyncio.to_thread(runtime.data.save)
     report = build_report(runtime, response, quality) if runtime.report_title else None
+    context_usage = _context_breakdown(runtime)
+    model_cfg = getattr(getattr(runtime, "model", None), "config", None)
+    metrics = {**runtime.context.usage.summary(), "tool_calls": runtime.tool_count,
+               "runtime": "agent_runtime", "stopped": result["stopped"]}
+    if model_cfg is not None:
+        metrics.update({
+            "model": getattr(model_cfg, "model", None),
+            "effort": getattr(model_cfg, "effort", None),
+            "context_window": getattr(model_cfg, "context_window", None),
+            "max_output": getattr(model_cfg, "max_output", None),
+        })
+    if context_usage is not None:
+        metrics["context_usage"] = context_usage
     event = {**sink.snapshot(), "type": "done", "schema_version": "2", "run_id": runtime.context.run_id,
              "response": response, "reviews": deepcopy(runtime.reviews), "report_revision": deepcopy(runtime.report_revision),
              "review_revision": deepcopy(runtime.ui_context.get("review_revision")),
@@ -305,8 +548,11 @@ async def completed_event(runtime, result, sink, deps):
              "quality_blocked": blocked, "tickers": list(runtime.observed_tickers), "price_levels": [],
              "current_focus": next(iter(runtime.observed_tickers), None), "actions": list(runtime.actions.values()),
              "evidence_pool": [source for key, source in runtime.data.sources.items() if str(key) in selected],
-             "metrics": {**runtime.context.usage.summary(), "tool_calls": runtime.tool_count,
-                         "runtime": "agent_runtime", "stopped": result["stopped"]}}
+             "metrics": metrics}
+    if getattr(runtime, "compaction_checkpoint", None):
+        event["compaction_checkpoint"] = deepcopy(runtime.compaction_checkpoint)
+    if getattr(runtime, "ui_context", None) and runtime.ui_context.get("images"):
+        event["has_transient_images"] = True
     return event
 
 

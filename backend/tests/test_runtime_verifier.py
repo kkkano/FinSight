@@ -148,6 +148,11 @@ async def test_review_reads_actual_data_and_calculates_with_shared_identity_with
         calculated.append(ref)
         return {"status": "ok", "result": output, "data_refs": [ref]}
 
+    from backend.agent_runtime import analysis
+
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_URL", "http://worker.invalid")
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", "fixture-worker-token-0123456789abcdef")
+    analysis.set_analysis_worker_health_cache({"status": "ok", "ready": True})
     monkeypatch.setattr(registry, "run_analysis_code", calculate)
     result = await verifier.review_answer(runtime, ANSWER, max_seconds=90)
 

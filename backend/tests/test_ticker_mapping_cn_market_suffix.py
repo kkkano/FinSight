@@ -35,3 +35,10 @@ def test_crypto_alias_still_matches_as_standalone_token():
     meta = extract_tickers("Compare ETH with BTC quickly.")
 
     assert meta["tickers"] == ["ETH-USD", "BTC-USD"]
+
+
+def test_company_name_followed_by_fiscal_period_is_preserved():
+    assert extract_tickers("NVIDIA Q4 earnings")["tickers"] == ["NVDA"]
+    assert extract_tickers("Apple FY25 revenue")["tickers"] == ["AAPL"]
+    assert extract_tickers("腾讯 0700.HK 估值")["tickers"] == ["0700.HK"]
+    assert extract_tickers("阿里巴巴(BABA)财报")["tickers"] == ["BABA"]

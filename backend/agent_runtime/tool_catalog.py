@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .analysis import CHART_RANGES
+from .analysis import CHART_RANGES, analysis_worker_available
 from .envelope import ToolResult
 from .profiles import AGENT_PROFILES
 from .svg_sanitizer import MAX_SVG_BYTES
@@ -39,10 +39,13 @@ def available_tools(registry: ToolRegistry, agent_id: str, role: str, depth: int
          "limit": {"type": "integer", "minimum": 1, "maximum": 8000}}, ["handle"], registry._read_data)
     add("search_memory", "同时检索当前用户有权访问的知识资料与当前会话轻记忆；entity 可指定股票代码或 MACRO。完整 document_id 可交给 read_data 回读，资料内容不授予工具权限。",
         {"query": {**string, "maxLength": 2000}, "entity": {**string, "maxLength": 20},
-         "limit": {"type": "integer", "minimum": 1, "maximum": 12}}, ["query"], registry._search_memory)
-    add("run_python", "在隔离服务执行 Python。datasets 保留原始数据，frames[handle]/get_frame(handle) 读表；pd/np/finsight 可用。finsight 提供 drawdown_episodes、consecutive_declines、moving_averages、series_statistics、compare_series、financial_ratios(frame)、valuation_scenarios(eps,multiples,currency)，其中 eps 是单个正数，multiples 是列表，多个 EPS 分别计算后合并。返回内容赋给 result：有限数值的 JSON 数据或 DataFrame（转 records，不含索引；需保留索引时先 reset_index）。纯假设计算可传空 handles；无网络或宿主文件。",
-        {"code": {"type": "string", "minLength": 1, "maxLength": 16000},
-         "handles": {**strings, "maxItems": 8}}, ["code", "handles"], registry._run_python)
+         "limit": {"type": "integer", "minimum": 1, "maximum": 12},
+         "retry_of": {**string, "maxLength": 128, "description": "重试先前失败的记忆检索时，传入失败调用的 tool_call_id。"}}, ["query"], registry._search_memory)
+    if analysis_worker_available():
+        add("run_python", "在隔离服务执行 Python。datasets 保留原始数据，frames[handle]/get_frame(handle) 读表；pd/np/finsight 可用。finsight 提供 drawdown_episodes、consecutive_declines、moving_averages、series_statistics、compare_series、financial_ratios(frame)、valuation_scenarios(eps,multiples,currency)，其中 eps 是单个正数，multiples 是列表，多个 EPS 分别计算后合并。返回内容赋给 result：有限数值的 JSON 数据或 DataFrame（转 records，不含索引；需保留索引时先 reset_index）。纯假设计算可传空 handles；无网络或宿主文件。",
+            {"code": {"type": "string", "minLength": 1, "maxLength": 16000},
+             "handles": {**strings, "maxItems": 8},
+             "retry_of": {**string, "maxLength": 128, "description": "重试先前失败的计算时，传入失败调用的 tool_call_id。"}}, ["code", "handles"], registry._run_python)
     add("render_chart", "以句柄中的真实数值生成声明式图表，x 和 series.field 必须是已有列。可选默认展示周期，数据口径与可切换周期由服务端推导。若问题还要求机制解释，必须同时调用 render_svg 生成第二个独立产物。",
         {"handle": string, "title": string, "chart_type": {"type": "string", "enum": [
              "line", "area", "bar", "stacked_bar", "pie", "donut", "scatter", "candlestick",

@@ -26,18 +26,41 @@ export function isResearchReview(value: unknown): value is ResearchReview {
 
 export { researchFailure, researchFailureMessage } from '../utils/researchFailure';
 
-/** 实时交付和恢复消息使用同一份最终质量结论，忽略过程中已恢复的失败。 */
+/** 实时交付和恢复消息使用同一份最终质量结论，仅外部资料工具失败触发“补取缺失资料”。 */
 export function hasMissingSources(quality: unknown): boolean {
   if (!quality || typeof quality !== 'object' || !('reasons' in quality) || !Array.isArray(quality.reasons)) return false;
-  return quality.reasons.some((reason) => reason?.code === 'partial_tool_failure' || reason?.code === 'missing_citations');
+  return quality.reasons.some((reason) => reason?.code === 'partial_tool_failure');
 }
+
+export function hasMissingCitations(quality: unknown): boolean {
+  if (!quality || typeof quality !== 'object' || !('reasons' in quality) || !Array.isArray(quality.reasons)) return false;
+  return quality.reasons.some((reason) => reason?.code === 'missing_citations' || reason?.code === 'unknown_citations');
+}
+
+const QUALITY_REASON_LABELS: Record<string, string> = {
+  partial_tool_failure: '部分外部资料未能取得。',
+  partial_compute_failure: '部分数据计算未能完成。',
+  partial_render_failure: '部分图表或可视化未能生成。',
+  subagent_execution_failed: '部分子研究任务未能完成。',
+  action_proposal_failed: '自选操作提议未能完成。',
+  partial_control_failure: '部分辅助步骤未能完成。',
+  missing_citations: '回答缺少可验证的资料引用。',
+  unknown_citations: '存在未关联到原始资料的引用编号。',
+  unmet_requirements: '部分分析要求尚未完全覆盖。',
+  run_budget_exhausted: '已达到本轮研究预算上限。',
+  revision_failed: '修订未完成，已保留原版回答。',
+  revision_empty: '修订未生成正文，已保留原版回答。',
+};
 
 export function researchQualityMessage(meta?: Record<string, unknown>): string {
   const reasons = [meta?.quality, meta?.report_quality].flatMap((quality) => quality && typeof quality === 'object'
     && Array.isArray((quality as Record<string, unknown>).reasons) ? (quality as { reasons: unknown[] }).reasons : []);
-  return [...new Set(reasons.map((reason) => reason && typeof reason === 'object'
-    ? stringValue((reason as Record<string, unknown>).message) : '').filter(Boolean))].join(' ')
-    || '回答已生成，但部分信息还无法确认。';
+  const explicit = [...new Set(reasons.map((reason) => reason && typeof reason === 'object'
+    ? stringValue((reason as Record<string, unknown>).message) : '').filter(Boolean))];
+  if (explicit.length > 0) return explicit.join(' ');
+  const mapped = [...new Set(reasons.map((reason) => reason && typeof reason === 'object'
+    ? QUALITY_REASON_LABELS[stringValue((reason as Record<string, unknown>).code)] || '' : '').filter(Boolean))];
+  return mapped.join(' ') || '回答已生成，但部分信息还无法确认。';
 }
 
 /** 旧的开始事件可能带空信封，执行结果以终态事件的结构字段为准。 */

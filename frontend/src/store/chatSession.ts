@@ -6,6 +6,7 @@ import type { ConversationServices } from './conversationPersistence';
 import { sessionBelongsToIdentity } from './sessionIdentity';
 import { cancelPersist, schedulePersist } from './persistScheduler';
 import { safeLocalStorageSet } from './storage';
+import { useContextUsageStore } from './contextUsage';
 import { zh } from '../locales/zh';
 
 export const createInitialAgentStatuses = (): Record<AgentLogSource, AgentStatus> => ({
@@ -63,7 +64,7 @@ export const createChatSessionSlice = (services: ConversationServices, initial: 
  initialSessionId: string; initialTraceRawEnabled: boolean; initialTraceViewMode: TraceViewMode; initialTraceRawShowRawJson: boolean;
 }): StateCreator<AppState, [], [], ChatSessionSlice> => (set, get) => {
   const useStore = { getState: get, setState: set };
-  const { upsertConversationSummary, loadMessagesForSession, getInitialMessages, persistMessages, appendMessageForSession, patchMessageForSession } = services;
+  const { upsertConversationSummary, loadMessagesForSession, getInitialMessages, persistMessages, appendMessageForSession, patchMessageForSession, deleteBackendMessage, reconcileConversationAfterConflict, getKnownSyncedIdsForDelete, getConversationGeneration, isConversationGenerationCurrent } = services;
   const { initialSessionId, initialTraceRawEnabled, initialTraceViewMode, initialTraceRawShowRawJson } = initial;
   return {
 messages: getInitialMessages(initialSessionId),
@@ -226,15 +227,106 @@ updateLastMessage: (content) =>
       return { messages: next };
     }),
 
-removeMessage: (id) =>
-    set((state) => {
-      const next = state.messages.filter((m) => m.id !== id);
-      persistMessages(next, state.sessionId);
-      return {
-        messages: next,
-        conversationSummaries: upsertConversationSummary(state.conversationSummaries, state.sessionId, next),
-      };
-    }),
+removeMessage: (id) => {
+    const snapshot = useStore.getState();
+    const targetSessionId = snapshot.sessionId;
+    const targetUserId = snapshot.authIdentity?.userId || null;
+    const opGeneration = getConversationGeneration(targetSessionId);
+    const previousMessages = snapshot.messages;
+    const preExistingIds = new Set(previousMessages.map((m) => m.id));
+    const previousSummaries = snapshot.conversationSummaries;
+    const previousUsage = useContextUsageStore.getState().bySession[targetSessionId];
+    const deletedIndex = previousMessages.findIndex((m) => m.id === id);
+    const removedMessage = deletedIndex >= 0 ? previousMessages[deletedIndex] : undefined;
+    const prevAnchorIds = deletedIndex > 0 ? previousMessages.slice(0, deletedIndex).reverse().map((m) => m.id) : [];
+    const nextAnchorIds = deletedIndex >= 0 ? previousMessages.slice(deletedIndex + 1).map((m) => m.id) : [];
+    const strippedCheckpoints = new Map<string, NonNullable<typeof removedMessage>['compactionCheckpoint']>();
+    const positions = new Map(previousMessages.map((m, idx) => [m.id, idx]));
+    const next = previousMessages
+      .filter((m) => m.id !== id)
+      .map((m) => {
+        if (!m.compactionCheckpoint) return m;
+        const coveredIdx = positions.get(m.compactionCheckpoint.covered_through_message_id);
+        if (deletedIndex < 0 || coveredIdx === undefined || deletedIndex <= coveredIdx) {
+          strippedCheckpoints.set(m.id, m.compactionCheckpoint);
+          const copy = { ...m };
+          delete copy.compactionCheckpoint;
+          return copy;
+        }
+        return m;
+      });
+    // 单条删除走同会话串行写入队列，先清空未发快照再调后端；失败时仅按消息 ID 局部回滚，保留等待期间产生的新消息。
+    persistMessages(next, targetSessionId, { syncBackend: false });
+    useContextUsageStore.getState().clearSessionUsage(targetSessionId);
+    set({
+      messages: next,
+      conversationSummaries: upsertConversationSummary(previousSummaries, targetSessionId, next),
+    });
+    if (!targetUserId || !sessionBelongsToIdentity(targetSessionId, snapshot.authIdentity)) {
+      return Promise.resolve(true);
+    }
+    return deleteBackendMessage(targetSessionId, id).then((res) => {
+      if (res.ok) return true;
+      const latest = useStore.getState();
+      // 整段会话删除、切换账号或归属失效时丢弃迟到回调，严禁复活已删除会话。
+      if (
+        !isConversationGenerationCurrent(targetSessionId, opGeneration)
+        || (latest.authIdentity?.userId || null) !== targetUserId
+        || !sessionBelongsToIdentity(targetSessionId, latest.authIdentity)
+      ) {
+        return false;
+      }
+      const isCurrentActive = latest.sessionId === targetSessionId;
+      const baseMessages = isCurrentActive
+        ? latest.messages
+        : loadMessagesForSession(targetSessionId, { preserveLoading: Boolean(latest.chatLoadingBySession[targetSessionId]) });
+
+      const restored = [...baseMessages];
+      if (removedMessage && !restored.some((m) => m.id === removedMessage.id)) {
+        let insertIdx = Math.min(Math.max(0, deletedIndex), restored.length);
+        const prevAnchor = prevAnchorIds.find((anchorId) => restored.some((m) => m.id === anchorId));
+        if (prevAnchor) {
+          insertIdx = restored.findIndex((m) => m.id === prevAnchor) + 1;
+        } else {
+          const nextAnchor = nextAnchorIds.find((anchorId) => restored.some((m) => m.id === anchorId));
+          if (nextAnchor) {
+            insertIdx = restored.findIndex((m) => m.id === nextAnchor);
+          }
+        }
+        restored.splice(insertIdx, 0, removedMessage);
+      }
+
+      const restoredIds = new Set(restored.map((m) => m.id));
+      const finalRestored = restored.map((m) => {
+        if (m.compactionCheckpoint) return m;
+        const cp = strippedCheckpoints.get(m.id);
+        if (cp && restoredIds.has(cp.covered_through_message_id)) {
+          return { ...m, compactionCheckpoint: cp };
+        }
+        return m;
+      });
+
+      persistMessages(finalRestored, targetSessionId, { syncBackend: false });
+      if (previousUsage && !useContextUsageStore.getState().bySession[targetSessionId]) {
+        useContextUsageStore.getState().setSessionUsage(targetSessionId, previousUsage);
+      }
+      if (isCurrentActive) {
+        set({
+          messages: finalRestored,
+          conversationSummaries: upsertConversationSummary(latest.conversationSummaries, targetSessionId, finalRestored),
+        });
+      } else {
+        set({
+          conversationSummaries: upsertConversationSummary(latest.conversationSummaries, targetSessionId, finalRestored),
+        });
+      }
+      if (res.status === 409) {
+        const knownServerIds = getKnownSyncedIdsForDelete(targetSessionId, id, preExistingIds);
+        return reconcileConversationAfterConflict(targetSessionId, knownServerIds, opGeneration).then(() => false);
+      }
+      return false;
+    });
+  },
 
 setLoading: (loading) =>
     set((state) => ({

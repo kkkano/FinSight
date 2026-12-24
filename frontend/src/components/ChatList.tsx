@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Check, Copy, RefreshCcw, Trash2, Download, ExternalLink, Link2, ChartNoAxesCombined, ShieldCheck, CircleAlert } from 'lucide-react';
+import { Check, Copy, RefreshCcw, Trash2, Download, ExternalLink, Link2, ChartNoAxesCombined, ShieldCheck, CircleAlert, Minimize2, ChevronRight } from 'lucide-react';
 import clsx from 'clsx';
 import { InlineChart } from './InlineChart';
 import {
@@ -30,7 +30,8 @@ import { EvidenceSources } from './source/EvidenceSources';
 import { SourceIcons } from './source/SourceIcon';
 import { ReportView } from './report';
 import { useStore } from '../store/useStore';
-import type { ChartType, ThinkingStep, ReportIR, EvidenceItem, Message } from '../types/index';
+import type { ChartType, ThinkingStep, ReportIR, EvidenceItem, Message, CompactionCheckpoint } from '../types/index';
+import { formatTokenCount } from './chat/contextUsageUtils';
 import { useToast } from './ui/Toast';
 import {
   MESSAGE_ACTION_LABELS,
@@ -298,11 +299,132 @@ const FlatMessageImpl: React.FC<{
 
 export const FlatMessage = React.memo(FlatMessageImpl, areMessagePropsEqual);
 
+export const CompactionDivider: React.FC<{ checkpoint: CompactionCheckpoint }> = ({ checkpoint }) => {
+  const saved = typeof checkpoint.saved_tokens === 'number'
+    ? checkpoint.saved_tokens
+    : Math.max(0, (checkpoint.tokens_before || 0) - (checkpoint.tokens_after || 0));
+  const summary = checkpoint.summary;
+  const triggerLabel = checkpoint.trigger === 'manual' ? '手动压缩' : '自动压缩';
+
+  return (
+    <div className={styles.compactionDivider} data-testid="compaction-divider">
+      <details className={styles.compactionDetails}>
+        <summary className={styles.compactionSummary}>
+          <Minimize2 size={13} className="shrink-0" />
+          <span className="truncate">
+            已压缩 {checkpoint.covered_message_count} 条历史 · 节省 {formatTokenCount(saved)} tokens
+          </span>
+          <span className="shrink-0 rounded bg-t-hover px-1.5 py-0.5 text-[10.5px] text-t-text3">{triggerLabel}</span>
+          {checkpoint.focus && (
+            <span className="hidden sm:inline truncate max-w-36 text-[11px] text-t-text3">· {checkpoint.focus}</span>
+          )}
+          <span className={styles.compactionChevron}>
+            <ChevronRight size={13} />
+          </span>
+        </summary>
+        <div className={styles.compactionBody}>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-t-text3">
+            <span>覆盖历史至锚点消息 · 摘要保留关键约束与来源证据</span>
+            <span className="num">
+              {formatTokenCount(checkpoint.tokens_before)} → {formatTokenCount(checkpoint.tokens_after)} tokens
+            </span>
+          </div>
+          {summary.user_constraints.length > 0 && (
+            <div>
+              <p className="font-medium text-t-text">用户约束</p>
+              <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                {summary.user_constraints.map((item, idx) => <li key={idx}>{item}</li>)}
+              </ul>
+            </div>
+          )}
+          {summary.confirmed_facts.length > 0 && (
+            <div>
+              <p className="font-medium text-t-text">已确认事实</p>
+              <ul className="mt-1 space-y-1">
+                {summary.confirmed_facts.map((fact, idx) => {
+                  const meta = [
+                    fact.subject || fact.ticker,
+                    fact.metric,
+                    fact.period_end || fact.period,
+                    fact.currency,
+                    fact.reporting_basis,
+                  ].filter(Boolean).join(' · ');
+                  const refs = (fact.source_refs || [])
+                    .map((ref) => (ref.run_id && ref.source_id ? `${ref.run_id}:${ref.source_id}` : ref.source_id || ''))
+                    .filter(Boolean);
+                  return (
+                    <li key={idx} className="rounded bg-t-surface/70 px-2 py-1 border border-t-line">
+                      <span>{fact.fact}</span>
+                      {(meta || refs.length > 0) && (
+                        <span className="ml-2 text-[11px] text-t-text3">
+                          {meta ? `[${meta}] ` : ''}
+                          {refs.length > 0 ? `来源: ${refs.join(', ')}` : ''}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          {summary.open_questions.length > 0 && (
+            <div>
+              <p className="font-medium text-t-text">待跟进 / 待核实</p>
+              <ul className="mt-1 list-disc pl-4 space-y-0.5 text-t-text3">
+                {summary.open_questions.map((item, idx) => <li key={idx}>{item}</li>)}
+              </ul>
+            </div>
+          )}
+        </div>
+      </details>
+    </div>
+  );
+};
+
+function checkpointTimeMs(value: unknown): number {
+  if (typeof value !== 'string' || !value.trim()) return 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function resolveActiveCompactionPlacement(visibleMessages: Message[]): { index: number; position: 'after' | 'before'; checkpoint: CompactionCheckpoint } | null {
+  const indexById = new Map<string, number>();
+  visibleMessages.forEach((msg, idx) => {
+    indexById.set(msg.id, idx);
+  });
+  let bestAfter: { index: number; position: 'after'; checkpoint: CompactionCheckpoint } | null = null;
+  let fallbackBefore: { index: number; position: 'before'; checkpoint: CompactionCheckpoint } | null = null;
+  visibleMessages.forEach((msg, idx) => {
+    const cp = msg.compactionCheckpoint;
+    if (!cp || !cp.summary) return;
+    const coveredId = cp.covered_through_message_id;
+    const anchorIdx = coveredId ? indexById.get(coveredId) : undefined;
+    const createdMs = checkpointTimeMs(cp.created_at);
+    if (anchorIdx !== undefined) {
+      const bestCreatedMs = bestAfter ? checkpointTimeMs(bestAfter.checkpoint.created_at) : 0;
+      if (!bestAfter || anchorIdx > bestAfter.index || (anchorIdx === bestAfter.index && createdMs >= bestCreatedMs)) {
+        bestAfter = { index: anchorIdx, position: 'after', checkpoint: cp };
+      }
+    } else {
+      const fallbackCreatedMs = fallbackBefore ? checkpointTimeMs(fallbackBefore.checkpoint.created_at) : 0;
+      if (!fallbackBefore || idx > fallbackBefore.index || (idx === fallbackBefore.index && createdMs >= fallbackCreatedMs)) {
+        fallbackBefore = { index: idx, position: 'before', checkpoint: cp };
+      }
+    }
+  });
+  return bestAfter ?? fallbackBefore;
+}
+
 export const ChatList: React.FC = () => {
   const messages = useStore((state) => state.messages);
-  const visibleMessages = messages.some((message) => message.role === 'user') ? messages.filter((message) => message.id !== 'welcome') : messages;
+  const visibleMessages = useMemo(
+    () => (messages.some((message) => message.role === 'user') ? messages.filter((message) => message.id !== 'welcome') : messages),
+    [messages],
+  );
+  const compactionPlacement = useMemo(() => resolveActiveCompactionPlacement(visibleMessages), [visibleMessages]);
   const sessionId = useStore((state) => state.sessionId);
   const removeMessage = useStore((state) => state.removeMessage);
+  const { toast } = useToast();
   const chatStream = useChatStream(sessionId);
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -351,10 +473,26 @@ export const ChatList: React.FC = () => {
       touchY.current = y;
     }}
     className="relative min-h-0 flex-1 overflow-y-auto px-4 pb-6 pt-8 sm:px-6">
-    <div ref={contentRef} className="flow-root">{visibleMessages.map((msg) => <FlatMessage key={msg.id} msg={msg}
-      onRetry={() => void chatStream.retry(msg.id)} onDelete={() => removeMessage(msg.id)}
-      onSupplement={() => void chatStream.supplement(msg.id)}
-      onRevise={(reviewId) => void chatStream.revise(msg.id, reviewId)} />)}</div>
+    <div ref={contentRef} className="flow-root">{visibleMessages.map((msg, idx) => (
+      <React.Fragment key={msg.id}>
+        {compactionPlacement?.position === 'before' && compactionPlacement.index === idx && (
+          <CompactionDivider checkpoint={compactionPlacement.checkpoint} />
+        )}
+        <FlatMessage msg={msg}
+          onRetry={() => void chatStream.retry(msg.id)} onDelete={() => {
+            void removeMessage(msg.id).then((ok) => {
+              if (!ok) {
+                toast({ type: 'error', title: '删除消息失败', message: '未能同步删除到服务器，已恢复原消息，请稍后重试。' });
+              }
+            });
+          }}
+          onSupplement={() => void chatStream.supplement(msg.id)}
+          onRevise={(reviewId) => void chatStream.revise(msg.id, reviewId)} />
+        {compactionPlacement?.position === 'after' && compactionPlacement.index === idx && (
+          <CompactionDivider checkpoint={compactionPlacement.checkpoint} />
+        )}
+      </React.Fragment>
+    ))}</div>
     {showJump && <div className={styles.jumpWrap}><button type="button" className={styles.jumpButton}
       onClick={() => { pinned.current = true; setShowJump(false); followLatest(); }}
       aria-label={zh.chat.backToLatest}>↓ {zh.chat.backToLatest}</button></div>}

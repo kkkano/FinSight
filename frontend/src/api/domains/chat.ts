@@ -109,6 +109,43 @@ async deleteConversation(sessionId: string): Promise<{
     return response.data;
   },
 
+async deleteConversationMessage(sessionId: string, messageId: string, expectedVersion?: number): Promise<{
+    success: boolean;
+    session_id: string;
+    message_id: string;
+    deleted?: boolean;
+    conversation?: Record<string, unknown>;
+  }> {
+    const response = await api.delete(
+      `/api/conversations/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}`,
+      typeof expectedVersion === 'number' ? { params: { expected_version: expectedVersion } } : undefined,
+    );
+    return response.data;
+  },
+
+  async compactConversation(
+    sessionId: string,
+    payload: {
+      focus?: string;
+      history?: Array<{ id?: string; role: string; content: string }>;
+      expected_version?: number;
+    } = {},
+  ): Promise<{
+    success: boolean;
+    status: 'compacted' | 'noop';
+    reason?: string;
+    message?: string;
+    target_message_id?: string;
+    compaction?: Record<string, unknown> | null;
+    context_usage?: Record<string, unknown> | null;
+    conversation_version?: number;
+  }> {
+    const response = await api.post(`/api/conversations/${encodeURIComponent(sessionId)}/compact`, payload, {
+      timeout: 95_000,
+    });
+    return response.data;
+  },
+
 // 流式发送消息 - SSE 逐字输出
   async sendMessageStream(
     body: Contracts.SendMessageBody,

@@ -424,3 +424,18 @@ async def test_cli_output_limits_use_exec_and_kill_cli(monkeypatch, stream_name)
     assert spawn.call_args.args[0] == "docker"
     assert "shell" not in spawn.call_args.kwargs
     assert process.returncode == -9
+
+
+def test_analysis_worker_available_triggers_background_health_probe_on_cold_start(monkeypatch):
+    from backend.agent_runtime import analysis
+
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_URL", "http://worker.cold-start.invalid")
+    monkeypatch.setenv("FINSIGHT_ANALYSIS_WORKER_TOKEN", TOKEN)
+    analysis.set_analysis_worker_health_cache(None)
+    triggered: list[str] = []
+    monkeypatch.setattr(analysis, "_schedule_worker_health_refresh", lambda url: triggered.append(url))
+    try:
+        assert analysis.analysis_worker_available() is True
+        assert triggered == ["http://worker.cold-start.invalid"]
+    finally:
+        analysis.set_analysis_worker_health_cache(None)

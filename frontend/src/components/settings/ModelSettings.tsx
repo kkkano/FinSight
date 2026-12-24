@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { isAxiosError } from 'axios';
-import { CheckCircle, Cpu, LoaderCircle, RefreshCw } from 'lucide-react';
+import { CheckCircle, LoaderCircle, RefreshCw } from 'lucide-react';
 import { apiClient } from '../../api/client';
 import { useModelSelectionStore, validateCustomModelSelection } from '../../store/modelSelection';
 import type { ModelCapabilities, ModelTestSelection } from '../../store/modelSelection';
@@ -10,6 +10,7 @@ import { Card } from '../ui/Card';
 import { Input } from '../ui/Input';
 import { zh } from '../../locales/zh';
 import { researchFailureMessage } from '../../utils/researchFailure';
+import { ModelIcon } from './ModelIcon';
 
 const selectClassName = 'w-full bg-fin-bg border border-fin-border rounded-lg px-3 py-2 text-fin-text text-sm focus:border-fin-primary outline-none';
 
@@ -212,9 +213,7 @@ export function ModelSettings() {
         <h3 className="text-sm font-medium text-fin-text">模型选择</h3>
         <p className="mt-1 text-xs text-fin-muted">聊天、报告和个股 AI 判断统一使用此模型。</p>
         <div className="mt-2 flex items-center gap-2 text-xs text-fin-muted" data-testid="current-model">
-          {metadata?.icon_url ? (
-            <img src={metadata.icon_url} alt="" className="h-5 w-5 rounded object-contain" />
-          ) : <Cpu size={16} aria-hidden="true" />}
+          <ModelIcon iconUrl={metadata?.icon_url} model={currentLabel} provider={metadata?.provider} size={18} />
           <span>当前使用：<span className="text-fin-text">{currentLabel}</span></span>
           {selection?.effort ? <span>· {selection.effort}</span> : null}
         </div>
@@ -311,9 +310,7 @@ export function ModelSettings() {
 
       {selectedCapabilities ? (
         <div className="flex items-center gap-2 text-xs text-fin-muted">
-          {selectedCapabilities.icon_url ? (
-            <img src={selectedCapabilities.icon_url} alt="" className="h-5 w-5 rounded object-contain" />
-          ) : <Cpu size={16} aria-hidden="true" />}
+          <ModelIcon iconUrl={selectedCapabilities.icon_url} model={selectedCapabilities.label} provider={selectedCapabilities.provider} size={18} />
           <span>{selectedCapabilities.provider}</span>
           {selectedCapabilities.docs_url ? (
             <a href={selectedCapabilities.docs_url} target="_blank" rel="noopener noreferrer" className="text-fin-primary hover:underline">官方文档</a>

@@ -13,6 +13,7 @@ from sqlalchemy import text
 
 from backend.services.conversation_store import (
     _authenticated_user_id,
+    _canonical_message,
     _canonical_messages,
     _configure_owner,
     _epoch,
@@ -99,8 +100,7 @@ class PostgresResearchRunStore:
                 current = _locked_thread(conn, owner, row["session_id"], create=False)
                 row = self._get(conn, owner, run_id, lock=True)
                 if current and row and row["status"] == "running" and row["lease_expired"]:
-                    previous = next((m for m in _canonical_messages(conn, owner, row["session_id"])
-                                     if m.get("id") == row["assistant_message_id"]), {})
+                    previous = _canonical_message(conn, owner, row["session_id"], row["assistant_message_id"])
                     self._finish_locked(conn, owner, row, current, {
                         "type": "error", "code": "run_interrupted", "run_status": "interrupted",
                         "message": "生成进程已中断，已保留本次提问。请主动重新生成；恢复不会自动重复调用模型。",
@@ -227,8 +227,9 @@ class PostgresResearchRunStore:
             row = self._get(conn, owner, run_id, lock=True)
             if not current or not row or row["status"] != "running" or row["worker_id"] != WORKER_ID:
                 raise ResearchRunConflict("run no longer accepts checkpoints")
-            previous = next((m for m in _canonical_messages(conn, owner, row["session_id"])
-                             if m.get("id") == row["assistant_message_id"]), {})
+            previous = _canonical_message(conn, owner, row["session_id"], row["assistant_message_id"])
+            if previous.get("deleted") is True:
+                raise ResearchRunConflict("message was deleted")
             old = previous.get("runtime_snapshot") or {}
             if (old.get("stream_epoch") == snapshot.get("stream_epoch")
                     and int(old.get("committed_seq", -1)) >= int(snapshot.get("committed_seq", 0))):
@@ -244,7 +245,7 @@ class PostgresResearchRunStore:
                        "publishable": False, "blocks": safe_blocks, "runtime_snapshot": safe,
                        "artifacts": snapshot.get("artifacts", []), "thinking": thinking}
             self._insert_message(conn, owner, row, message, finalize=True)
-            messages = _merge_messages(current["messages"], [], _canonical_messages(conn, owner, row["session_id"]))
+            messages = _merge_messages(current["messages"], [], [message])
             _write_thread(conn, owner, row["session_id"], current, messages)
             return safe
 
@@ -253,8 +254,7 @@ class PostgresResearchRunStore:
             row = self._get(conn, owner, run_id)
             if row is None:
                 return None
-            message = next((m for m in _canonical_messages(conn, owner, row["session_id"])
-                            if m.get("id") == row["assistant_message_id"]), {})
+            message = _canonical_message(conn, owner, row["session_id"], row["assistant_message_id"])
             return message.get("runtime_snapshot")
 
     def finish(self, run_id: str, event: dict[str, Any], *, user_id: str) -> dict[str, Any]:
@@ -317,6 +317,15 @@ class PostgresResearchRunStore:
             message["report_revision"] = payload["report_revision"]
         if isinstance(payload.get("review_revision"), dict):
             message["review_revision"] = payload["review_revision"]
+        if payload.get("has_transient_images") is True:
+            message["has_transient_images"] = True
+        context_usage = payload.get("context_usage")
+        if not isinstance(context_usage, dict) and isinstance(payload.get("metrics"), dict):
+            context_usage = payload["metrics"].get("context_usage")
+        if isinstance(context_usage, dict):
+            message["context_usage"] = context_usage
+        if isinstance(payload.get("compaction_checkpoint"), dict):
+            message["compaction_checkpoint"] = payload["compaction_checkpoint"]
         if status == "completed" and payload.get("publishable") is True and isinstance(payload.get("report"), dict):
             report_obj = payload["report"]
             report_meta = report_obj.get("meta") if isinstance(report_obj.get("meta"), dict) else {}
@@ -341,8 +350,38 @@ class PostgresResearchRunStore:
             }
             payload["report_index"] = report_index_receipt
             message["report_index"] = report_index_receipt
-        self._insert_message(conn, owner, row, message, finalize=True)
-        messages = _merge_messages(current["messages"], [], _canonical_messages(conn, owner, row["session_id"]))
+        previous_assistant = _canonical_message(conn, owner, row["session_id"], row["assistant_message_id"])
+        if previous_assistant.get("deleted") is True:
+            message["deleted"] = True
+        else:
+            self._insert_message(conn, owner, row, message, finalize=True)
+        canonical_rows = _canonical_messages(conn, owner, row["session_id"])
+        messages = _merge_messages(current["messages"], [], canonical_rows)
+        if any(isinstance(item, dict) and isinstance(item.get("compaction_checkpoint"), dict) for item in messages):
+            from backend.agent_runtime.history_compaction import filter_valid_history, is_checkpoint_valid_for_history
+            valid_messages = filter_valid_history(messages)
+            canonical_by_id = {str(item.get("id") or ""): item for item in canonical_rows if isinstance(item, dict) and item.get("id")}
+            cleaned_messages: list[dict[str, Any]] = []
+            for item in messages:
+                if not isinstance(item, dict) or not isinstance(item.get("compaction_checkpoint"), dict):
+                    cleaned_messages.append(item)
+                    continue
+                valid_cp, _ = is_checkpoint_valid_for_history(item["compaction_checkpoint"], valid_messages)
+                if valid_cp:
+                    cleaned_messages.append(item)
+                    continue
+                cleaned = {k: v for k, v in item.items() if k != "compaction_checkpoint"}
+                cleaned_messages.append(cleaned)
+                mid = str(item.get("id") or "").strip()
+                if mid and mid in canonical_by_id:
+                    conn.execute(
+                        text(
+                            "UPDATE conversation_messages SET payload=CAST(:payload AS jsonb) "
+                            "WHERE user_id=:owner AND session_id=:sid AND message_id=:message_id"
+                        ),
+                        {"owner": owner, "sid": row["session_id"], "message_id": mid, "payload": jsonb_text(cleaned)},
+                    )
+            messages = cleaned_messages
         thread = _write_thread(conn, owner, row["session_id"], current, messages)
         payload.update({
             "run_id": row["run_id"], "session_id": row["session_id"], "run_status": status,

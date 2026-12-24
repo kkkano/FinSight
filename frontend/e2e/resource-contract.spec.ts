@@ -11,6 +11,11 @@ async function setup(page: Page) {
     sessionStorage.setItem('finsight-welcome-gate-passed', '1');
   });
   await installAuthenticatedSession(page);
+  await page.route(/https:\/\/((?:qt|web\.ifzq)\.gtimg\.cn|(?:[a-z0-9-]+\.)?eastmoney\.com|api\.tickertick\.com)\/.*/, (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ data: {}, stories: [] }),
+  }));
   await page.route('**/health', (route) => json(route, { status: 'healthy' }));
   await page.route('**://*/api/**', (route) => {
     const url = new URL(route.request().url());

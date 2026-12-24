@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import threading
 from collections import deque
@@ -12,7 +13,9 @@ from fastapi import APIRouter, HTTPException, Request
 from backend.services.model_selection import (
     ModelSelectionError, require_model_user, default_model_id,
 )
-from backend.agent_runtime.model_options import model_capabilities, resolve_selection, system_models
+from backend.agent_runtime.model_options import (
+    model_capabilities, record_effort_observation, resolve_selection, system_models,
+)
 
 router = APIRouter(prefix="/api/models", tags=["Models"])
 PROVIDER_FAILURE_MESSAGE = "连接未成功，请检查配置或稍后重试"
@@ -107,6 +110,13 @@ async def test_model(request: Request):
             ), timeout=60)
         elapsed = round((time.monotonic() - started) * 1000)
         if not response.is_success:
+            if selected.effort and response.status_code in {400, 422}:
+                err_body = (response.text or "").replace(selected.api_key, "")
+                if re.search(r"reasoning_effort|\beffort\b", err_body, re.I):
+                    record_effort_observation(
+                        selected.model, selected.base_url, selected.effort,
+                        supported=False, reason=f"http_{response.status_code}",
+                    )
             return {"success": False, "model": selected.model, "latency_ms": elapsed,
                     "message": PROVIDER_FAILURE_MESSAGE}
         data = response.json()
@@ -118,8 +128,17 @@ async def test_model(request: Request):
         message = choices[0].get("message") if choices else None
         if message is not None and not isinstance(message, dict):
             raise ValueError("invalid completion message")
+        from backend.agent_runtime.model import is_valid_finish_reason
         content = (message or {}).get("content")
-        completed = bool(content) and choices[0].get("finish_reason") != "length"
+        finish_reason = choices[0].get("finish_reason") if choices else None
+        completed = (
+            isinstance(content, str)
+            and bool(content.strip())
+            and is_valid_finish_reason(finish_reason)
+            and finish_reason == "stop"
+        )
+        if completed and selected.effort:
+            record_effort_observation(selected.model, selected.base_url, selected.effort, supported=True)
         return {"success": completed, "model": selected.model, "latency_ms": elapsed,
                 "message": "连接成功，模型已返回完整回复" if completed else PROVIDER_FAILURE_MESSAGE}
     except (httpx.HTTPError, asyncio.TimeoutError, ValueError, KeyError, TypeError):

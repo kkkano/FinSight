@@ -51,7 +51,8 @@ class Review(BaseModel):
 
 def should_review(runtime: AgentRuntime) -> bool:
     """仅正式报告与显式修订进入事后核查。"""
-    return bool(runtime.report_title or runtime.ui_context.get("review_revision"))
+    from .turn_budget import should_review_enabled
+    return should_review_enabled(runtime)
 
 
 async def review_answer(runtime: AgentRuntime, answer: str, model=None, max_seconds: float = REVIEW_TIMEOUT_SECONDS) -> dict:
@@ -93,11 +94,17 @@ async def review_answer(runtime: AgentRuntime, answer: str, model=None, max_seco
         reviewer._knowledge = runtime._knowledge
         reviewer._agent_roles[review_id] = "reviewer"
         allowed = reviewer.registry.available(review_id, "reviewer", depth=1)
-        tools = {name: allowed[name] for name in ("read_data", "run_python")}
+        tools = {name: allowed[name] for name in ("read_data", "run_python") if name in allowed}
         tools["submit_review"] = ToolSpec("submit_review", "提交结构化核查标注；quote 必须逐字存在于给定回答。不能修改回答。",
             Review.model_json_schema(), submit_review, enveloped=True)
+        verifier_prompt = (Path(__file__).with_name("prompts") / "verifier.md").read_text(encoding="utf-8")
+        if "run_python" not in tools:
+            verifier_prompt = verifier_prompt.replace(
+                "用 run_python 重算，不要凭印象判断。",
+                "当前未启用隔离 Python 计算服务，请直接对照 read_data 原始数值核查，无法验证的计算标明待核实。",
+            )
         spec = AgentSpec(agent_id=review_id, role="reviewer", max_turns=4, depth=1, model=selected_model,
-            system_prompt=(Path(__file__).with_name("prompts") / "verifier.md").read_text(encoding="utf-8"),
+            system_prompt=verifier_prompt,
             tools=tools, terminal_tools=("submit_review",), include_history=False, emit_reasoning=False)
         artifact_summaries = []
         for artifact in published_artifacts(runtime.data):

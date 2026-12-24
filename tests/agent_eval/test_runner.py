@@ -931,7 +931,7 @@ async def test_eval_entry_switch_keeps_same_per_turn_budget_for_both_runtimes(tm
     monkeypatch.setattr(httpx.AsyncClient, "send", forbidden_send)
     model = ModelConfig("fixture", "https://fixture.invalid/v1", "fixture-key")
     result = await runner.run_case(case, model, None, args, workspace / "tests/agent_eval")
-    assert len(seen) == 2 and all(299 < seconds <= 300 for seconds in seen)
+    assert len(seen) == 2 and all(args.timeout - 1 < seconds <= args.timeout + 1e-6 for seconds in seen)
     assert result["structure"]["completed"] is True
     assert run_budget_seconds("investment_report") == 600
     event_path = runner.resolve_evaluation_file(result["events_path"])

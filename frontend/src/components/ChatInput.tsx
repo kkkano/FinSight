@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { ModelPickerButton } from './settings/ModelPickerButton';
+import { ContextUsageRing } from './chat/ContextUsageRing';
 import type { KeyboardEvent } from 'react';
 import { ArrowUp, FileText, Paperclip, Sparkles, Square, X, Plus, ImagePlus, Loader2 } from 'lucide-react';
 
+import { apiClient } from '../api/client';
 import { useChatStream } from '../hooks/useChatStream';
 import { usePngAttachments } from '../hooks/usePngAttachments';
 import { MAX_PNG_ATTACHMENTS } from '../utils/pngAttachments';
@@ -13,12 +15,17 @@ import { useDashboardStore } from '../store/dashboardStore';
 import { useStore } from '../store/useStore';
 import { safeLocalStorageSet } from '../store/storage';
 import { useModelSelectionStore } from '../store/modelSelection';
+import { parseServerContextUsage, useContextUsageStore } from '../store/contextUsage';
+import { formatTokenCount } from './chat/contextUsageUtils';
+import { useToast } from './ui/Toast';
 import { TICKER_PATTERN } from '../utils/ticker';
 import { AiDisclaimer } from './common/AiDisclaimer';
 import { buildChatSuggestions } from './chatSuggestions';
 import { SelectedSkills, SkillPicker } from "./chat/SkillPicker";
 import { useSkillPicker } from "./chat/SkillPicker.utils";
-import { hasUnselectedSkillCommand, removeSkillCommand } from '../utils/skillCommands';
+import { hasUnselectedSkillCommand, parseCompactCommand, removeSkillCommand } from '../utils/skillCommands';
+import { isValidHistoryMessage } from '../utils/chatHistory';
+import type { CompactionCheckpoint } from '../types/index';
 import type { ResearchSkill } from '../types/runtime';
 import styles from './chat/ChatDesign.module.css';
 
@@ -62,8 +69,10 @@ const readFootnoteHidden = (): boolean => {
 export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDashboardRequest }) => {
   const [input, setInput] = useState('');
   const [sendingInstruction, setSendingInstruction] = useState(false);
+  const [compacting, setCompacting] = useState(false);
   const [outputMode, setOutputMode] = useState<'chat' | 'investment_report'>('chat');
   const [footnoteHidden, setFootnoteHidden] = useState<boolean>(readFootnoteHidden);
+  const { toast } = useToast();
   const isChatLoading = useStore((state) => state.isChatLoading);
   const modelMetadata = useModelSelectionStore((state) => state.metadata);
   const unsupportedModel = modelMetadata?.native_tool_calls === false || modelMetadata?.supports_tools === false || modelMetadata?.capability_status === 'unsupported';
@@ -98,9 +107,117 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
     inputRef.current?.focus();
   };
 
+  const runCompact = async (focus?: string) => {
+    if (compacting || isChatLoading) return;
+    const initialState = useStore.getState();
+    const targetSessionId = initialState.sessionId || sessionId;
+    const targetUserId = initialState.authIdentity?.userId ?? null;
+    const targetGeneration = initialState.getConversationGeneration?.(targetSessionId);
+    const isSameOwnerAndGeneration = (state: ReturnType<typeof useStore.getState>) =>
+      (state.authIdentity?.userId ?? null) === targetUserId
+      && (targetGeneration === undefined || state.getConversationGeneration?.(targetSessionId) === targetGeneration);
+    const isStillCurrentTarget = () => {
+      const latest = useStore.getState();
+      return latest.sessionId === targetSessionId && isSameOwnerAndGeneration(latest);
+    };
+    const initialHistory = initialState.messages.filter(isValidHistoryMessage);
+    if (!initialHistory.length) {
+      toast({ type: 'info', title: '暂无可压缩历史', message: '请先开始对话后再压缩上下文。' });
+      return;
+    }
+    setCompacting(true);
+    try {
+      const synced = await useStore.getState().flushConversationSync(targetSessionId);
+      if (!isStillCurrentTarget()) return;
+      if (!synced) {
+        toast({ type: 'error', title: '压缩上下文失败', message: '当前会话尚未同步到服务器，请稍后重试。' });
+        return;
+      }
+      const latestState = useStore.getState();
+      const expectedVersion = latestState.getConversationVersion?.(targetSessionId);
+      const hasConfirmedVersion = typeof expectedVersion === 'number';
+      const history = hasConfirmedVersion
+        ? undefined
+        : latestState.messages
+          .filter(isValidHistoryMessage)
+          .map((msg) => ({ id: msg.id, role: msg.role, content: msg.content }));
+      if (!hasConfirmedVersion && (!history || !history.length)) {
+        toast({ type: 'info', title: '暂无可压缩历史', message: '请先开始对话后再压缩上下文。' });
+        return;
+      }
+      const result = await apiClient.compactConversation(targetSessionId, {
+        ...(focus ? { focus } : {}),
+        ...(hasConfirmedVersion ? { expected_version: expectedVersion } : { history }),
+      });
+      const afterState = useStore.getState();
+      if (!isSameOwnerAndGeneration(afterState)) return;
+      const currentVersion = afterState.getConversationVersion?.(targetSessionId);
+      if (
+        typeof result.conversation_version === 'number'
+        && typeof currentVersion === 'number'
+        && result.conversation_version < currentVersion
+      ) {
+        return;
+      }
+      if (typeof result.conversation_version === 'number') {
+        afterState.setConversationVersion?.(targetSessionId, result.conversation_version);
+      }
+      const stillActive = afterState.sessionId === targetSessionId;
+      if (result.status === 'noop') {
+        if (stillActive) {
+          toast({ type: 'info', title: '无需压缩', message: result.message || '当前对话较短或已整理完成，无需重复压缩。' });
+        }
+        return;
+      }
+      if (result.status === 'compacted' && result.compaction) {
+        const checkpoint = result.compaction as unknown as CompactionCheckpoint;
+        const targetId = result.target_message_id || checkpoint.covered_through_message_id;
+        if (targetId) {
+          afterState.updateMessageInSession(
+            targetSessionId,
+            targetId,
+            { compactionCheckpoint: checkpoint },
+            { syncBackend: false },
+          );
+        }
+        const parsedUsage = parseServerContextUsage(result.context_usage);
+        if (parsedUsage) {
+          useContextUsageStore.getState().setSessionUsage(targetSessionId, parsedUsage);
+        }
+        if (stillActive) {
+          const saved = typeof checkpoint.saved_tokens === 'number' ? checkpoint.saved_tokens : 0;
+          toast({
+            type: 'success',
+            title: '已压缩历史上下文',
+            message: saved > 0
+              ? `已归纳 ${checkpoint.covered_message_count} 条历史，节省约 ${formatTokenCount(saved)} tokens。`
+              : `已整理 ${checkpoint.covered_message_count} 条早期历史。`,
+          });
+        }
+      }
+    } catch (err: unknown) {
+      if (!isStillCurrentTarget()) return;
+      const detail = (err as { response?: { data?: { detail?: unknown } } } | null)?.response?.data?.detail;
+      const detailMessage = detail && typeof detail === 'object' && typeof (detail as { message?: unknown }).message === 'string'
+        ? (detail as { message: string }).message
+        : typeof detail === 'string'
+          ? detail
+          : '模型总结服务暂时不可用，原对话未受影响，请稍后重试。';
+      toast({ type: 'error', title: '压缩上下文失败', message: detailMessage });
+    } finally {
+      setCompacting(false);
+    }
+  };
+
   const handleSend = () => {
+    const compactCmd = !isChatLoading && !png.attachments.length ? parseCompactCommand(input) : null;
+    if (compactCmd) {
+      setComposerText('');
+      void runCompact(compactCmd.focus);
+      return;
+    }
     const text = input.trim() || (png.attachments.length ? '请分析我附上的图片，说明可读信息与不确定性。' : '');
-    if (!text || hasSkillCommand || sendingInstruction || unsupportedModel || unsupportedVision || png.reading) return;
+    if (!text || hasSkillCommand || sendingInstruction || compacting || unsupportedModel || unsupportedVision || png.reading) return;
     if (isChatLoading) {
       setSendingInstruction(true);
       void chatStream.steer(text).then((accepted) => { if (accepted) setComposerText(''); }).finally(() => setSendingInstruction(false));
@@ -293,12 +410,24 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
           {!isChatLoading && <button type="button" data-testid="chat-report-toggle-btn"
             onClick={() => setOutputMode(outputMode === 'investment_report' ? 'chat' : 'investment_report')}
             disabled={!canGenerateReport} aria-pressed={outputMode === 'investment_report'}
-            className={`${styles.composerAction} ${outputMode === 'investment_report' ? styles.composerActionActive : ''} disabled:opacity-45`}
+            aria-label="深度研究"
+            className={`${styles.composerAction} ${outputMode === 'investment_report' ? styles.composerActionActive : ''} disabled:opacity-45 whitespace-nowrap shrink-0`}
             title={canGenerateReport ? zh.chat.reportEnabledTitle : zh.chat.reportDisabledTitle}>
             <FileText size={15} />
-            <span>深度研究</span>
+            <span className="sm:hidden">深研</span>
+            <span className="hidden sm:inline">深度研究</span>
           </button>}
-          <div className={styles.composerModel}><ModelPickerButton /></div>
+          <div className={styles.composerModel}>
+            <ContextUsageRing
+              draftText={input}
+              selectedSkillCount={skills.selected.length}
+              imageAttachmentCount={png.attachments.length}
+              selectionSnippetChars={activeSelections.reduce((sum, item) => sum + (item.title?.length || 0) + (item.snippet?.length || 0), 0)}
+              onCompact={() => void runCompact()}
+              compacting={compacting}
+            />
+            <ModelPickerButton />
+          </div>
           {isChatLoading && input.trim() && <button type="button" onClick={handleSend} disabled={sendingInstruction}
             data-testid="chat-steer-btn" className="flex h-9 w-9 items-center justify-center rounded-lg bg-t-accent text-white dark:text-[#0e1014] disabled:opacity-50"
             aria-label="追加要求" title="追加要求"><Plus size={18} /></button>}

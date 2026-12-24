@@ -42,3 +42,35 @@ TOOL_LABEL_ALIASES = {
     "spawn_agents": "delegate_research", "load_skill": "use_skill",
 }
 TOOL_LABELS = {"update_plan": "更新研究计划", "submit_review": "提交核查结果", "render_svg": "绘制图解"}
+
+_COMPUTE_TOOL_NAMES = frozenset({"run_python", "run_analysis_code", "run_python_compute"})
+_RENDER_TOOL_NAMES = frozenset({"render_chart", "render_table", "render_svg", "inspect_dataset"})
+_CONTROL_TOOL_NAMES = frozenset({
+    "propose_action", "spawn_agents", "update_plan", "mark_report", "load_skill", "read_data",
+    "data_api_search", "data_api_describe", "get_current_datetime", "submit_review",
+    "discover_tools", "enable_tools", "discover_skills", "use_skill",
+    "delegate_research", "await_agent_results", "send_agent_message", "get_watchlist",
+    "search_memory",
+})
+
+
+def classify_tool_attempt(
+    name: str,
+    *,
+    kind: str | None = None,
+    financial: bool = False,
+    explicit_category: str | None = None,
+) -> str:
+    """工具失败分类单一事实源；内部记忆检索归为 control，不误报“补取缺失资料”。"""
+    if explicit_category in {"data", "compute", "render", "control"}:
+        return explicit_category
+    resolved_kind = str(kind or TOOL_KINDS.get(name, ""))
+    if name in _COMPUTE_TOOL_NAMES or resolved_kind == "computation":
+        return "compute"
+    if name in _RENDER_TOOL_NAMES or resolved_kind in {"chart", "visual"}:
+        return "render"
+    if name in _CONTROL_TOOL_NAMES or resolved_kind == "control":
+        return "control"
+    if financial or resolved_kind in {"quote", "series", "table", "news", "document"}:
+        return "data"
+    return "control" if name else "data"

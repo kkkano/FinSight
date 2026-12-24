@@ -338,3 +338,72 @@ async def test_failed_revision_cannot_supersede_the_visible_chart_or_publish_par
     assert [block for block in sink.blocks.values() if block["kind"] != "review"] == before["blocks"]
     assert sink.snapshot()["artifacts"] == [old] == runtime.data.published_artifacts()
     assert runtime.data.artifact_meta[old["artifact_id"]]["lifecycle"] == "published"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "first_args,second_args,expect_warning",
+    [
+        ({"query": "AAPL earnings 2025"}, {"query": "NVDA earnings", "retry_of": "s1"}, True),
+        ({"query": "AAPL earnings 2025"}, {"query": "MSFT dividend 2025", "retry_of": "s1"}, True),
+        ({"query": "Apple (FY 2025) earnings"}, {"query": "NVIDIA (FY 2025) earnings", "retry_of": "s1"}, True),
+        ({"query": "年度财报", "target": "AAPL"}, {"query": "年度财报", "target": "MSFT"}, True),
+        ({"query": "NVDA Q4", "search_task_id": "nv-q4"}, {"query": "NVIDIA Q1", "search_task_id": "nv-q1", "retry_of": "s1"}, True),
+        ({"query": "NVDA Q4"}, {"query": "NVIDIA Q1", "retry_of": "s1"}, True),
+        ({"query": "Fed rate decision 2025"}, {"query": "ECB rate decision 2025", "retry_of": "s1"}, True),
+        ({"query": "NVDA Q4", "search_task_id": "nv-q4"}, {"query": "NVIDIA Q4 earnings", "search_task_id": "nv-q4", "retry_of": "s1"}, False),
+        ({"query": "AAPL 财报", "target": "AAPL", "search_task_id": "a-q4"}, {"query": "Apple Q4 results", "target": "Apple", "search_task_id": "a-q4", "retry_of": "s1"}, False),
+        ({"query": "NVDA Q4 earnings", "target": "NVDA"}, {"query": "NVDA Q1 earnings", "target": "NVDA", "retry_of": "s1"}, True),
+        ({"query": "NVDA Q4 earnings", "target": "NVDA"}, {"query": "NVDA dividend history", "target": "NVDA", "retry_of": "s1"}, True),
+        ({"query": "NVDA Q4 earnings", "target": "NVDA"}, {"query": "nvda Q4  earnings", "target": "NVDA", "retry_of": "s1"}, False),
+        ({"query": "NVDA Q4 earnings", "target": "NVDA", "search_task_id": "q4"}, {"query": "Apple Q4 earnings", "target": "AAPL", "search_task_id": "q4", "retry_of": "s1"}, True),
+        ({"query": "利率预期", "search_task_id": "t-macro"}, {"query": "FOMC path", "search_task_id": "t-macro", "retry_of": "s1"}, False),
+    ],
+)
+async def test_search_retry_requires_structured_target_or_identical_entity(
+    make_pipeline, first_args, second_args, expect_warning
+):
+    from backend.agent_runtime.financial_tools import financial_tools as production_financial_tools
+
+    call_idx = 0
+
+    def search_stub(args):
+        nonlocal call_idx
+        call_idx += 1
+        if call_idx == 1:
+            return ToolResult(status="error", kind="document", error={"code": "timeout", "retryable": True, "user_message": "超时"})
+        return ToolResult(status="ok", kind="document", data={"items": []}, sources=[{"title": args["query"], "url": "https://example.test/s"}])
+
+    search_spec = ToolSpec(
+        "search",
+        "搜索",
+        production_financial_tools()["search"].parameters,
+        search_stub,
+        financial=True,
+        enveloped=True,
+    )
+    run = make_pipeline(
+        [
+            tool_turn(("s1", "search", first_args)),
+            tool_turn(("s2", "search", second_args)),
+            text_turn("研究结果。[1]"),
+        ],
+        tools={"search": search_spec},
+    )
+    done = [e async for e in run.stream][-1]
+    reasons = {item["code"] for item in (done.get("quality") or {}).get("reasons", [])}
+    assert ("partial_tool_failure" in reasons) is expect_warning
+
+
+def test_manual_compaction_prompt_overhead_matches_root_initial_messages(make_runtime):
+    from backend.agent_runtime import history_compaction
+    from backend.agent_runtime.context import tokens
+    from backend.agent_runtime.loop import AgentSpec, _initial_messages
+
+    runtime, _model, _ = make_runtime([])
+    spec = AgentSpec()
+    available = runtime.registry.available(spec.agent_id, spec.role, 0)
+    actual_init = _initial_messages(runtime, spec, "测试", None, has_run_python="run_python" in available)
+    expected_sys_toks = tokens(actual_init[0])
+    _schema_toks, manual_sys_toks = history_compaction.estimate_root_prompt_overhead()
+    assert manual_sys_toks == expected_sys_toks

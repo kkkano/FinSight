@@ -94,18 +94,29 @@ export function ActivityRow({ row, children }: { row: Activity; children?: React
       : /^get_|^fetch_/.test(row.name) ? 'data' : 'search');
   const Icon = category === 'agent' ? Users : toolIcons[row.name] ?? (category === 'chart' ? ChartNoAxesCombined
     : category === 'compute' ? Calculator : category === 'data' ? TrendingUp : Search);
-  return <details className="tool-activity" data-status={row.status}>
-    <summary className="tool-activity-row">
+  const hasExpandableBody = hasRecordedDetails || Boolean(failure) || Boolean(children)
+    || Boolean(detail.recovery_action) || Boolean(display?.recovery_links?.length);
+  const isEmptyStaticRow = (row.kind === 'tool' || row.kind === 'work') && row.status !== 'running' && !hasExpandableBody;
+  const rowContent = <>
       <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
       <span className="tool-activity-name">{row.label}</span>
       <span className={styles.activityContext}>
         <span className={styles.toolStatus}>{zh.chat.toolStatus[row.status]}</span>
         {row.target && <span className="tool-activity-target num" title={row.target}>{row.target}</span>}
-        {row.status !== 'running' && <span className="tool-activity-summary" title={summary}>{summary}</span>}
+        {row.status !== 'running' && summary && <span className="tool-activity-summary" title={summary}>{summary}</span>}
       </span>
       <time className="num text-xs text-t-text3">{row.duration !== undefined ? `${(row.duration / 1000).toFixed(1)}s` : ''}</time>
-      <ChevronRight size={14} className="tool-detail-chevron text-t-text3" />
-    </summary>
+      {!isEmptyStaticRow
+        ? <ChevronRight size={14} className="tool-detail-chevron text-t-text3" />
+        : null}
+  </>;
+  if (isEmptyStaticRow) {
+    return <div className="tool-activity" data-status={row.status}>
+      <div className="tool-activity-row">{rowContent}</div>
+    </div>;
+  }
+  return <details className="tool-activity" data-status={row.status}>
+    <summary className="tool-activity-row">{rowContent}</summary>
     <div className="tool-activity-details space-y-3">
 
       {detail.task && detail.task !== row.summary && <div><p className="mb-1 font-medium">研究任务</p><DetailValue value={detail.task} /></div>}

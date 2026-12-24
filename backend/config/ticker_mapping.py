@@ -485,12 +485,24 @@ def extract_tickers(query: str) -> Dict[str, Any]:
     aliases = set(CN_TO_TICKER) | {name for name in COMPANY_MAP if name != name.upper()}
     named_symbol = re.compile(
         r"(?<![A-Za-z0-9])(?:" + "|".join(re.escape(name) for name in sorted(aliases, key=len, reverse=True))
-        + r")(?:\s*[（(]\s*|\s+)([A-Za-z^][A-Za-z0-9.^-]{0,14}|\d{4,6}\.(?:HK|SS|SH|SZ|BJ))(?![A-Za-z0-9])\s*[)）]?",
+        + r")(?:(\s*[（(]\s*)|\s+)([A-Za-z^][A-Za-z0-9.^-]{0,14}|\d{4,6}\.(?:HK|SS|SH|SZ|BJ))(?![A-Za-z0-9])\s*[)）]?",
         re.IGNORECASE,
     )
-    query = named_symbol.sub(
-        lambda match: " " + match[1] + " " if is_probably_ticker(match[1].upper()) else match[0], query,
-    )
+
+    def _replace_named_symbol(match: re.Match[str]) -> str:
+        has_paren = bool(match[1])
+        symbol = match[2].upper()
+        # 无括号紧跟的财季/普通词（如 "NVIDIA Q4"）不是证券代码，仅在明确括号、市场后缀或已知代码时替换。
+        if is_probably_ticker(symbol) and (
+            has_paren
+            or _is_structured_market_ticker(symbol)
+            or symbol in KNOWN_TICKERS
+            or symbol.startswith("^")
+        ):
+            return " " + match[2] + " "
+        return match[0]
+
+    query = named_symbol.sub(_replace_named_symbol, query)
     query_lower = query.lower()
     query_original = query
 

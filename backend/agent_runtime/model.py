@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from typing import AsyncIterator
 
@@ -18,6 +19,148 @@ class ModelProtocolError(RuntimeError):
         super().__init__(code)
         self.code = code
         self.status = status
+
+
+VALID_FINISH_REASONS = frozenset({"stop", "tool_calls", "length", "function_call"})
+
+
+def is_valid_finish_reason(reason: object) -> bool:
+    """统一模型终态白名单：仅允许完整协议终态，拒绝空串、error、content_filter 等异常终态。"""
+    return isinstance(reason, str) and reason in VALID_FINISH_REASONS
+
+
+_is_valid_effort_finish = is_valid_finish_reason
+
+
+def record_finish_reasons(
+    choice_finishes: dict[int, str],
+    choices: object,
+) -> tuple[bool, bool]:
+    """按 choice 记录终态；仅接受单候选 index=0，出现多候选、非整型编号、非法或矛盾终态时标记 invalid。"""
+    saw_valid = False
+    saw_invalid = False
+    if not isinstance(choices, list):
+        return saw_valid, saw_invalid
+    if len(choices) > 1:
+        return False, True
+    for choice in choices:
+        if not isinstance(choice, dict):
+            continue
+        idx = choice.get("index", 0)
+        if type(idx) is not int or idx != 0:
+            return False, True
+        delta = choice.get("delta") or {}
+        if (
+            idx in choice_finishes
+            and isinstance(delta, dict)
+            and any(delta.get(key) for key in ("content", "reasoning_content", "tool_calls"))
+        ):
+            saw_invalid = True
+        reason = choice.get("finish_reason")
+        if reason is None:
+            continue
+        if not is_valid_finish_reason(reason):
+            saw_invalid = True
+            choice_finishes[idx] = reason if isinstance(reason, str) else ""
+            continue
+        prev = choice_finishes.get(idx)
+        if prev is not None and prev != reason:
+            saw_invalid = True
+        else:
+            choice_finishes[idx] = reason
+            saw_valid = True
+    return saw_valid, saw_invalid
+
+
+def _resolved_finish_reason(choice_finishes: dict[int, str]) -> str | None:
+    if not choice_finishes:
+        return None
+    if 0 in choice_finishes:
+        return choice_finishes[0]
+    return next(iter(choice_finishes.values()))
+
+
+def _accumulate_finish_state(choices: object) -> tuple[bool, bool, str | None]:
+    choice_finishes: dict[int, str] = {}
+    saw_valid, saw_invalid = record_finish_reasons(choice_finishes, choices)
+    return saw_valid, saw_invalid, _resolved_finish_reason(choice_finishes)
+
+
+def _accumulate_tool_calls(calls: dict[int, dict], choices: object) -> None:
+    if not isinstance(choices, list):
+        return
+    for choice in choices:
+        if not isinstance(choice, dict):
+            continue
+        delta = choice.get("delta")
+        if not isinstance(delta, dict):
+            continue
+        for call in delta.get("tool_calls") or []:
+            if not isinstance(call, dict):
+                continue
+            item = calls.setdefault(
+                call.get("index", 0),
+                {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+            )
+            if call.get("id"):
+                item["id"] = str(call["id"])
+            function = call.get("function") or {}
+            if isinstance(function, dict):
+                item["function"]["name"] += function.get("name") or ""
+                item["function"]["arguments"] += function.get("arguments") or ""
+
+
+def has_complete_tool_calls(calls: object) -> bool:
+    """校验工具调用集合非空，且每项具备唯一有效 id、函数名与完整 JSON 对象参数。"""
+    items = list(calls.values()) if isinstance(calls, dict) else (list(calls) if isinstance(calls, list) else [])
+    if not items:
+        return False
+    seen_ids: set[str] = set()
+    for call in items:
+        if not isinstance(call, dict):
+            return False
+        call_id = str(call.get("id") or "").strip()
+        fn = call.get("function") if isinstance(call.get("function"), dict) else {}
+        name = str(fn.get("name") or "").strip()
+        raw_args = fn.get("arguments")
+        if not call_id or call_id in seen_ids or not name or not isinstance(raw_args, str):
+            return False
+        seen_ids.add(call_id)
+        try:
+            parsed = json.loads(raw_args)
+        except ValueError:
+            return False
+        if not isinstance(parsed, dict):
+            return False
+    return True
+
+
+def validate_stream_completion(finish: object, calls: object, *, invalid_finish: bool = False) -> None:
+    """统一终态语义校验：拒绝空/非法/矛盾终态、不完整工具调用、无调用的 tool_calls/function_call 以及 length 截断的工具请求。"""
+    if invalid_finish or not is_valid_finish_reason(finish):
+        raise ModelProtocolError("model_incomplete_response")
+    has_calls = bool(calls)
+    if has_calls and not has_complete_tool_calls(calls):
+        raise ModelProtocolError("model_incomplete_response")
+    if finish in {"tool_calls", "function_call"} and not has_calls:
+        raise ModelProtocolError("model_incomplete_response")
+    if finish == "length" and has_calls:
+        raise ModelProtocolError("model_incomplete_response")
+
+
+def _stream_completion_ok(
+    saw_finish_reason: bool,
+    saw_invalid_finish: bool,
+    last_finish: str | None,
+    calls: dict[int, dict],
+) -> bool:
+    if not saw_finish_reason or saw_invalid_finish or not is_valid_finish_reason(last_finish):
+        return False
+    try:
+        validate_stream_completion(last_finish, calls, invalid_finish=saw_invalid_finish)
+        return True
+    except ModelProtocolError:
+        return False
 
 
 class ModelTransport:
@@ -43,6 +186,7 @@ class ModelTransport:
                                                  follow_redirects=False)
         try:
             deadline = time.monotonic() + timeout
+            effort_recorded = False
             for attempt in range(3):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -68,10 +212,26 @@ class ModelTransport:
                         if deadline - time.monotonic() < retry_after + 5:
                             raise ModelProtocolError("model_http_429", status=429)
                     elif response.status_code != 200:
+                        if self.config.effort and response.status_code in {400, 422}:
+                            try:
+                                await response.aread()
+                                err_body = response.text.replace(self.config.api_key, "")
+                                if re.search(r"reasoning_effort|\beffort\b", err_body, re.I):
+                                    from .model_options import record_effort_observation
+                                    record_effort_observation(
+                                        self.config.model, self.config.base_url, self.config.effort,
+                                        supported=False, reason=f"http_{response.status_code}",
+                                    )
+                            except (httpx.HTTPError, ValueError, AttributeError):
+                                pass
                         # 只重试本次尚未收到正文/工具片段的429；不换端点、不重放已流出的内容。
                         raise ModelProtocolError("model_http_" + str(response.status_code), status=response.status_code)
                     else:
                         data_lines: list[str] = []
+                        saw_finish_reason = False
+                        saw_invalid_finish = False
+                        choice_finishes: dict[int, str] = {}
+                        accumulated_calls: dict[int, dict] = {}
                         async for line in response.aiter_lines():
                             if line.startswith("data:"):
                                 data_lines.append(line[5:].lstrip())
@@ -81,21 +241,62 @@ class ModelTransport:
                             raw = "\n".join(data_lines)
                             data_lines = []
                             if raw.strip() == "[DONE]":
+                                if self.config.effort and not effort_recorded and _stream_completion_ok(
+                                    saw_finish_reason, saw_invalid_finish, _resolved_finish_reason(choice_finishes), accumulated_calls
+                                ):
+                                    effort_recorded = True
+                                    from .model_options import record_effort_observation
+                                    record_effort_observation(
+                                        self.config.model, self.config.base_url, self.config.effort, supported=True,
+                                    )
                                 return
                             try:
                                 item = json.loads(raw)
                             except ValueError:
                                 raise ModelProtocolError("model_invalid_stream_json") from None
                             if item.get("error"):
+                                err_str = str(item.get("error") or "").replace(self.config.api_key, "")
+                                if self.config.effort and re.search(r"reasoning_effort|\beffort\b", err_str, re.I):
+                                    from .model_options import record_effort_observation
+                                    record_effort_observation(
+                                        self.config.model, self.config.base_url, self.config.effort,
+                                        supported=False, reason="stream_error",
+                                    )
                                 raise ModelProtocolError("model_stream_error")
+                            chunk_valid, chunk_invalid = record_finish_reasons(choice_finishes, item.get("choices"))
+                            saw_finish_reason |= chunk_valid
+                            saw_invalid_finish |= chunk_invalid
+                            _accumulate_tool_calls(accumulated_calls, item.get("choices"))
                             yield item
                         if data_lines:
                             raw = "\n".join(data_lines)
                             if raw.strip() != "[DONE]":
                                 try:
-                                    yield json.loads(raw)
+                                    item = json.loads(raw)
                                 except ValueError:
                                     raise ModelProtocolError("model_invalid_stream_json") from None
+                                if item.get("error"):
+                                    err_str = str(item.get("error") or "").replace(self.config.api_key, "")
+                                    if self.config.effort and re.search(r"reasoning_effort|\beffort\b", err_str, re.I):
+                                        from .model_options import record_effort_observation
+                                        record_effort_observation(
+                                            self.config.model, self.config.base_url, self.config.effort,
+                                            supported=False, reason="stream_error",
+                                        )
+                                    raise ModelProtocolError("model_stream_error")
+                                chunk_valid, chunk_invalid = record_finish_reasons(choice_finishes, item.get("choices"))
+                                saw_finish_reason |= chunk_valid
+                                saw_invalid_finish |= chunk_invalid
+                                _accumulate_tool_calls(accumulated_calls, item.get("choices"))
+                                yield item
+                        if self.config.effort and not effort_recorded and _stream_completion_ok(
+                            saw_finish_reason, saw_invalid_finish, _resolved_finish_reason(choice_finishes), accumulated_calls
+                        ):
+                            effort_recorded = True
+                            from .model_options import record_effort_observation
+                            record_effort_observation(
+                                self.config.model, self.config.base_url, self.config.effort, supported=True,
+                            )
                         return
                 if retry_after is not None:
                     yield {"runtime_retry": {"reason": "模型服务繁忙，正在等待后重试。", "retry_after_seconds": retry_after, "attempt": attempt + 1}}
@@ -133,7 +334,8 @@ async def verify_tool_capability(transport: ModelTransport, *, timeout: float = 
                   "parameters": {"type": "object", "properties": {"value": {"type": "integer"}},
                                  "required": ["value"], "additionalProperties": False}}}
         calls: dict[int, dict] = {}
-        finish = None
+        choice_finishes: dict[int, str] = {}
+        invalid_finish = False
         usage = {}
         async with asyncio.timeout(timeout):
             async for chunk in transport.stream(
@@ -142,23 +344,23 @@ async def verify_tool_capability(transport: ModelTransport, *, timeout: float = 
                 tool_choice="auto", timeout=timeout,
             ):
                 usage = chunk.get("usage") or usage
-                for choice in chunk.get("choices", []):
-                    finish = choice.get("finish_reason") or finish
-                    for call in (choice.get("delta") or {}).get("tool_calls") or []:
-                        accumulated = calls.setdefault(call.get("index", 0), {"name": "", "arguments": "", "id": ""})
-                        function = call.get("function") or {}
-                        accumulated["name"] += function.get("name") or ""
-                        accumulated["arguments"] += function.get("arguments") or ""
-                        accumulated["id"] += call.get("id") or ""
+                _saw_valid, chunk_invalid = record_finish_reasons(choice_finishes, chunk.get("choices"))
+                invalid_finish |= chunk_invalid
+                _accumulate_tool_calls(calls, chunk.get("choices"))
+        finish = _resolved_finish_reason(choice_finishes)
+        if invalid_finish:
+            raise ModelProtocolError("model_incomplete_response")
+        if finish == "length":
+            raise ModelProtocolError("model_probe_inconclusive")
+        validate_stream_completion(finish, calls, invalid_finish=invalid_finish)
         valid = False
         for call in calls.values():
             try:
-                valid |= call["name"] == "capability_probe" and bool(call["id"]) and json.loads(call["arguments"]) == {"value": 7}
+                fn = call.get("function") or {}
+                valid |= fn.get("name") == "capability_probe" and bool(call.get("id")) and json.loads(fn.get("arguments") or "") == {"value": 7}
             except ValueError:
                 pass
         if not valid:
-            if finish == "length":
-                raise ModelProtocolError("model_probe_inconclusive")
             raise ModelProtocolError("model_tool_calling_unsupported")
         result = {"native_tool_calls": True, "streaming": True, "streaming_tool_calls": True,
                   "verified": True, "model": transport.config.model, "probe_usage": usage}
@@ -201,13 +403,26 @@ class BudgetedModel:
                     raise ModelProtocolError("provider_local_quota_exhausted")
                 kwargs["timeout"] = rt.context.timeout(min(90, kwargs.get("timeout", 90)))
                 started_network = True
+                invalid_finish = False
+                choice_finishes: dict[int, str] = {}
+                accumulated_calls: dict[int, dict] = {}
                 async for chunk in self.target.stream(messages, tools, **kwargs):
                     rt.context.guard()
                     usage = chunk.get("usage") or usage
-                    finished |= any(choice.get("finish_reason") is not None for choice in chunk.get("choices", []))
+                    chunk_valid, chunk_invalid = record_finish_reasons(choice_finishes, chunk.get("choices"))
+                    finished |= chunk_valid
+                    invalid_finish |= chunk_invalid
+                    if invalid_finish:
+                        raise ModelProtocolError("model_incomplete_response")
+                    _accumulate_tool_calls(accumulated_calls, chunk.get("choices"))
                     yield chunk
                 if not finished:
                     raise ModelProtocolError("model_incomplete_response")
+                validate_stream_completion(
+                    _resolved_finish_reason(choice_finishes),
+                    accumulated_calls,
+                    invalid_finish=invalid_finish,
+                )
                 status = "success"
         finally:
             if status == "success":
