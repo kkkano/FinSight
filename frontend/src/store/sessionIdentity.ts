@@ -1,4 +1,5 @@
 import type { AuthIdentity, EntryMode } from './stateTypes';
+import { safeLocalStorageGet, safeLocalStorageSet } from './storage';
 
 export const DEFAULT_USER_ID = 'default_user';
 
@@ -14,7 +15,7 @@ export const normalizePersistedEntryMode = (raw: string | null): EntryMode =>
 
 export const getInitialEntryMode = (): EntryMode => {
   if (typeof window === 'undefined') return 'pending';
-  return normalizePersistedEntryMode(window.localStorage.getItem('finsight-entry-mode'));
+  return normalizePersistedEntryMode(safeLocalStorageGet('finsight-entry-mode'));
 };
 
 export const buildAnonymousSessionId = (): string => {
@@ -74,16 +75,16 @@ export const sessionsHaveSameOwner = (left: string, right: string): boolean => {
 
 export const getInitialSessionId = (): string | null => {
   if (typeof window === 'undefined') return null;
-  const raw = window.localStorage.getItem('finsight-session-id');
+  const raw = safeLocalStorageGet('finsight-session-id');
   if (!raw) {
     const generated = buildAnonymousSessionId();
-    window.localStorage.setItem('finsight-session-id', generated);
+    safeLocalStorageSet('finsight-session-id', generated);
     return generated;
   }
   const trimmed = raw.trim();
   if (!trimmed) {
     const generated = buildAnonymousSessionId();
-    window.localStorage.setItem('finsight-session-id', generated);
+    safeLocalStorageSet('finsight-session-id', generated);
     return generated;
   }
   return trimmed;

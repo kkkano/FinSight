@@ -5,6 +5,7 @@ import type { ChatSessionStatus } from './stateTypes';
 import type { ConversationServices } from './conversationPersistence';
 import { sessionBelongsToIdentity } from './sessionIdentity';
 import { cancelPersist, schedulePersist } from './persistScheduler';
+import { safeLocalStorageSet } from './storage';
 import { zh } from '../locales/zh';
 
 export const createInitialAgentStatuses = (): Record<AgentLogSource, AgentStatus> => ({
@@ -418,25 +419,19 @@ setConsoleOpen: (open) =>
 
 setTraceRawEnabled: (enabled) =>
     set(() => {
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('finsight-trace-raw-enabled', String(Boolean(enabled)));
-      }
+      safeLocalStorageSet('finsight-trace-raw-enabled', String(Boolean(enabled)));
       return { traceRawEnabled: Boolean(enabled) };
     }),
 
 setTraceViewMode: (mode) =>
     set(() => {
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('finsight-trace-view-mode', mode);
-      }
+      safeLocalStorageSet('finsight-trace-view-mode', mode);
       return { traceViewMode: mode };
     }),
 
 setTraceRawShowRawJson: (show) =>
     set(() => {
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('finsight-trace-raw-show-json', String(Boolean(show)));
-      }
+      safeLocalStorageSet('finsight-trace-raw-show-json', String(Boolean(show)));
       return { traceRawShowRawJson: Boolean(show) };
     }),
 

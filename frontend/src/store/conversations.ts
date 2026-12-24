@@ -4,6 +4,7 @@ import type { ConversationServices } from './conversationPersistence';
 import { sessionBelongsToIdentity, buildNewConversationSessionId, ownedSessionOrFallback } from './sessionIdentity';
 import { EMPTY_CHAT_SESSION_STATUS, statusForSession, createInitialAgentStatuses } from './chatSession';
 import { cancelPersist, flushPersist } from './persistScheduler';
+import { safeLocalStorageSet } from './storage';
 
 export type ConversationsSlice = Pick<AppState, "conversationSummaries" | "conversationListStatus" | "refreshConversationSummaries" | "sessionId" | "flushConversationSync" | "clearConversationContext" | "startNewChat" | "setSessionId" | "selectConversation" | "deleteConversation">;
 
@@ -73,9 +74,7 @@ startNewChat: () => {
     flushPersist(useStore.getState().sessionId);
     return set((state) => {
       const nextSessionId = buildNewConversationSessionId(state.authIdentity);
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('finsight-session-id', nextSessionId);
-      }
+      safeLocalStorageSet('finsight-session-id', nextSessionId);
       createBackendConversation(nextSessionId, [WELCOME_MESSAGE]);
       const conversationSummaries = upsertConversationSummary(
         state.conversationSummaries,
@@ -113,9 +112,7 @@ setSessionId: (sessionId) => {
     set((state) => {
       const normalized = ownedSessionOrFallback(sessionId, state.authIdentity);
       const messages = loadMessagesForSession(normalized, { preserveLoading: Boolean(state.chatLoadingBySession[normalized]) });
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('finsight-session-id', normalized);
-      }
+      safeLocalStorageSet('finsight-session-id', normalized);
       // 空历史或中断回答只读取服务器快照，不能用旧本地内容覆盖它。
       if (needsBackendHistory(messages) && !state.chatLoadingBySession[normalized]) {
         needHydrate = true;
@@ -148,9 +145,7 @@ selectConversation: (sessionId) => {
       const normalized = String(sessionId || '').trim();
       if (!normalized || !sessionBelongsToIdentity(normalized, state.authIdentity)) return {};
       const messages = loadMessagesForSession(normalized, { preserveLoading: Boolean(state.chatLoadingBySession[normalized]) });
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('finsight-session-id', normalized);
-      }
+      safeLocalStorageSet('finsight-session-id', normalized);
       if (needsBackendHistory(messages) && !state.chatLoadingBySession[normalized]) {
         needHydrate = true;
         hydrateSid = normalized;
@@ -207,9 +202,7 @@ deleteConversation: (sessionId) =>
         ? remaining
         : upsertConversationSummary([], nextSessionId, nextMessages);
       persistConversationSummaries(nextSummaries);
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('finsight-session-id', nextSessionId);
-      }
+      safeLocalStorageSet('finsight-session-id', nextSessionId);
       if (normalized === state.sessionId && nextSessionId !== normalized) {
         createBackendConversation(nextSessionId, nextMessages);
       }

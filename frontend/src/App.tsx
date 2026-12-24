@@ -11,19 +11,18 @@ import { getSupabaseClient } from './api/supabaseClient';
 import { SharedReportPage } from './pages/SharedReportPage';
 import { TrackRecordPage } from './pages/TrackRecordPage';
 import { buildAnonymousSessionId, useStore } from './store/useStore';
+import { safeSessionStorageGet, safeSessionStorageSet } from './store/storage';
 import { useDashboardStore } from './store/dashboardStore';
 import { resolveProtectedRouteAccess } from './auth/access';
 
 const WELCOME_GATE_KEY = 'finsight-welcome-gate-passed';
 
 const hasWelcomeGatePassed = (): boolean => {
-  if (typeof window === 'undefined') return false;
-  return window.sessionStorage.getItem(WELCOME_GATE_KEY) === '1';
+  return safeSessionStorageGet(WELCOME_GATE_KEY) === '1';
 };
 
 const markWelcomeGatePassed = (): void => {
-  if (typeof window === 'undefined') return;
-  window.sessionStorage.setItem(WELCOME_GATE_KEY, '1');
+  safeSessionStorageSet(WELCOME_GATE_KEY, '1');
 };
 
 const decodeSymbolParam = (raw?: string): string | null => {

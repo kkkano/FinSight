@@ -8,6 +8,7 @@ import { readResearchPreferences } from './researchPreferences';
 import { sessionBelongsToIdentity, buildUserSessionId, buildAnonymousSessionId } from './sessionIdentity';
 import { createInitialAgentStatuses } from './chatSession';
 import { cancelPersist } from './persistScheduler';
+import { safeLocalStorageSet } from './storage';
 
 export type AuthSlice = Pick<AppState, "entryMode" | "authIdentity" | "setEntryMode" | "setAuthIdentity">;
 
@@ -21,9 +22,7 @@ authIdentity: null,
 
 setEntryMode: (mode) =>
     set(() => {
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('finsight-entry-mode', mode);
-      }
+      safeLocalStorageSet('finsight-entry-mode', mode);
       return { entryMode: mode };
     }),
 
@@ -59,9 +58,7 @@ setAuthIdentity: (identity) => {
       const nextMessages = loadMessagesForSession(nextSessionId);
       const nextSummaries = loadConversationSummaries(nextSessionId, nextMessages);
       persistConversationSummaries(nextSummaries);
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('finsight-session-id', nextSessionId);
-      }
+      safeLocalStorageSet('finsight-session-id', nextSessionId);
 
       return {
         authIdentity: normalizedIdentity,

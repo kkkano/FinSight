@@ -2,6 +2,7 @@ import type { StateCreator } from 'zustand';
 import type { AppState } from './stateTypes';
 import type { Theme, ColorConvention, LayoutMode, ChatStyle } from './stateTypes';
 import { writeResearchPreferences } from './researchPreferences';
+import { safeLocalStorageSet } from './storage';
 
 export const getInitialLayout = (): LayoutMode => {
   if (typeof window === 'undefined') return 'centered';
@@ -74,33 +75,25 @@ chatStyle: getInitialChatStyle(),
 setTheme: (theme) => {
     set({ theme });
     applyThemeClass(theme);
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem('finsight-theme', theme);
-    }
+    safeLocalStorageSet('finsight-theme', theme);
   },
 
 setColorConvention: (colorConvention) => {
     set({ colorConvention });
     applyColorConventionClass(colorConvention);
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem('finsight-color-convention', colorConvention);
-    }
+    safeLocalStorageSet('finsight-color-convention', colorConvention);
   },
 
 setLayoutMode: (mode) =>
     set(() => {
       applyLayoutModeClass(mode);
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('finsight-layout', mode);
-      }
+      safeLocalStorageSet('finsight-layout', mode);
       return { layoutMode: mode };
     }),
 
 setChatStyle: (style) =>
     set(() => {
-      if (typeof window !== 'undefined') {
-        window.localStorage.setItem('finsight-chat-style', style);
-      }
+      safeLocalStorageSet('finsight-chat-style', style);
       return { chatStyle: style };
     }),
 

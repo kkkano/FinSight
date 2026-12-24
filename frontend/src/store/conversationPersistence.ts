@@ -7,6 +7,7 @@ import { buildAuthHeaders } from '../api/http';
 import { zh } from '../locales/zh';
 import { extractTickers } from '../utils/ticker';
 import { buildUserSessionId, sessionBelongsToIdentity, sessionsHaveSameOwner } from './sessionIdentity';
+import { safeLocalStorageSet } from './storage';
 
 /** 后端同步与本地恢复共享同一个set/get闭包，模块不反向导入组合store。 */
 export const createConversationServices = (setState: StoreApi<AppState>['setState'], getState: () => AppState) => {
@@ -228,9 +229,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
       memoryConversationSummaries = normalized;
       return;
     }
-    try {
-      window.localStorage.setItem(CONVERSATIONS_STORAGE_KEY, JSON.stringify(normalized));
-    } catch { /* 会话摘要缓存失败不能中断正文更新。 */ }
+    safeLocalStorageSet(CONVERSATIONS_STORAGE_KEY, JSON.stringify(normalized));
   };
   
   const loadConversationSummaries = (activeSessionId: string, activeMessages: Message[]): ConversationSummary[] => {
@@ -577,19 +576,26 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
     const toSave = messages
       .filter((m) => m.role === 'user' || m.role === 'assistant')
       .slice(-MAX_PERSISTED_MESSAGES);
+    const storageKey = messageStorageKey(sid);
     try {
       if (typeof window === 'undefined') {
-        memoryMessageStore.set(messageStorageKey(sid), JSON.stringify(toSave));
+        memoryMessageStore.set(storageKey, JSON.stringify(toSave));
       } else {
-        window.localStorage.setItem(messageStorageKey(sid), JSON.stringify(toSave));
+        const serialized = JSON.stringify(toSave);
+        // 单会话缓存过大时直接降级保存正文，避免挤爆浏览器 5MB localStorage 导致登录态/会话切换写入失败。
+        if (serialized.length > 262_144) {
+          throw new Error('message_cache_too_large');
+        }
+        window.localStorage.setItem(storageKey, serialized);
       }
     } catch {
-      // 容量不足时优先保存正文，调试轨迹仍留在当前页面内存中。
-      try {
-        window.localStorage.setItem(messageStorageKey(sid), JSON.stringify(toSave.map(
-          ({ id, role, content, timestamp, isLoading, error, canRetry }) => ({ id, role, content, timestamp, isLoading, error, canRetry }),
-        )));
-      } catch { /* 后端同步不依赖本地存储是否可用。 */ }
+      // 容量不足时优先保存正文，调试轨迹与大图表数据仍从服务端恢复。
+      const compact = JSON.stringify(toSave.map(
+        ({ id, role, content, timestamp, isLoading, error, canRetry }) => ({ id, role, content, timestamp, isLoading, error, canRetry }),
+      ));
+      if (!safeLocalStorageSet(storageKey, compact)) {
+        try { window.localStorage.removeItem(storageKey); } catch { /* 后端同步不依赖本地存储是否可用。 */ }
+      }
     }
     if (syncBackend) createBackendConversation(sid, toSave);
   };
