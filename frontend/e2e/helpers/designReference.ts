@@ -1,9 +1,11 @@
 import type { Page } from '@playwright/test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
 const referenceRoot = fileURLToPath(new URL('../../../docs/design/2026-11-06_claude_agent_chat/', import.meta.url));
+
+export const hasDesignReference = (name: string): boolean => existsSync(join(referenceRoot, `${name}.dc.html`));
 
 /** 快照未附support.js；只解释仓库原稿自带的默认props、renderVals和条件/循环，不改设计文件。 */
 export async function renderDesignReference(page: Page, name: string, dark = false) {

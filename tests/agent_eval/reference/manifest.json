@@ -847,15 +847,50 @@
       "role": "retired_production",
       "origin": "backend/report/agent_formatters.py"
     },
+    "backend/report/disclaimer.py": {
+      "sha256": "203292d00625d962139c5e74df0cd38b5d7ad00559e66e0fe9a5cb54010c8030",
+      "role": "retired_production",
+      "origin": "backend/report/disclaimer.py"
+    },
     "backend/report/grounding.py": {
       "sha256": "ac96c42af5ea7b0d6ceabbcb1dc563eff75882a137153af606fde9f9077e4669",
       "role": "retired_production",
       "origin": "backend/report/grounding.py"
     },
+    "backend/report/quality_engine.py": {
+      "sha256": "378951fb5cb4e08c620ef3fccc43c774ef5f24f94ef20fe5c8c32651f2c6b268",
+      "role": "retired_function_host",
+      "origin": "backend/report/quality_engine.py"
+    },
+    "backend/report/quality_hints.py": {
+      "sha256": "381707f5a0ba65695e3b6d89e918eeea79057002aee296162fdc87b11ea67997",
+      "role": "retired_production",
+      "origin": "backend/report/quality_hints.py"
+    },
     "backend/report/verifier.py": {
       "sha256": "0524d6b23725400eaed1d86032dfbcd64d6fcb482950727567c126e6f724672d",
       "role": "retired_production",
       "origin": "backend/report/verifier.py"
+    },
+    "backend/research/claim_extractor.py": {
+      "sha256": "1662e69d8811fbef46a64c4735534c08c4e99687b5ebd631e33af2c77a7d43aa",
+      "role": "retired_production",
+      "origin": "backend/research/claim_extractor.py"
+    },
+    "backend/research/filing_evidence.py": {
+      "sha256": "7fad490fb92e855271bff8f77d6ae70867cc80d21f6b3f8158956589f28eacc7",
+      "role": "retired_production",
+      "origin": "backend/research/filing_evidence.py"
+    },
+    "backend/research/grounded_quantities.py": {
+      "sha256": "ac6397acce2ff5fb489bdc6a406c049d838c56c69589caca7bd4665e3564693f",
+      "role": "retired_production",
+      "origin": "backend/research/grounded_quantities.py"
+    },
+    "backend/research/query_coverage.py": {
+      "sha256": "09ef2694ad6b467a4462c56812fc4ae8df5ed338936fd78ba25b571316081217",
+      "role": "retired_production",
+      "origin": "backend/research/query_coverage.py"
     },
     "backend/services/execution_service.py": {
       "sha256": "fd9e8f2f04f5e417b517edd7defe3171596bc87f49f7b287576a125e61a777f1",
@@ -867,72 +902,30 @@
       "role": "retired_production",
       "origin": "backend/services/health_probe.py"
     },
-    "scripts/agent_quality_eval.py": {
-      "sha256": "98349649dadd2b28f7722b14c13a4e2b09dbc6c2c29282416334a6091cb7b459",
-      "role": "retired_production",
-      "origin": "scripts/agent_quality_eval.py"
-    },
-    "scripts/chat_regression_queries_2026_05_03.py": {
-      "sha256": "fa231757d375c256140dbdf6409d6bd68091268bc8e3493127fef5231d651257",
-      "role": "retired_production",
-      "origin": "scripts/chat_regression_queries_2026_05_03.py"
-    },
-    "scripts/chat_ux_router_eval.py": {
-      "sha256": "55a16fb1f9e6dbbcd38ccd0d113cc1bb83325838e755b32f1435f972b2b026af",
-      "role": "retired_production",
-      "origin": "scripts/chat_ux_router_eval.py"
-    },
-    "scripts/check_quotes.py": {
-      "sha256": "d5502998375858961b03b580d8233b6caf84cd5212ff908c2326581d2b098d3b",
-      "role": "retired_production",
-      "origin": "scripts/check_quotes.py"
-    },
-    "scripts/probe_answer_format_fix.py": {
-      "sha256": "ca7ada6dcb680fb7ac6eb01027b54eb52113baad5302ea4514add5d9a1d69ca8",
-      "role": "retired_production",
-      "origin": "scripts/probe_answer_format_fix.py"
-    },
-    "scripts/request_understanding_probe.py": {
-      "sha256": "dc170d7bb3a9e30f57673800ffb77f425f9da08224e661cfb25b053cfea3fff0",
-      "role": "retired_production",
-      "origin": "scripts/request_understanding_probe.py",
-      "original_sha256": "c3564d999cc058bbc11f5f3817f2a268d96d1018788e8d0c1bc17698c956caa9",
-      "portability_change": "原目标模块已在归档前不存在；改为旧图现存route_request同签名入口。"
-    },
-    "scripts/run_query_matrix.py": {
-      "sha256": "514e1d515f981f62b07fa1cb17f5cbfc0917918911d8c1750a3d3dc815d41ba8",
-      "role": "retired_production",
-      "origin": "scripts/run_query_matrix.py"
-    },
-    "scripts/skill_python_eval.py": {
-      "sha256": "c8793fa5d823c92b825ee4b85df12046d4fe18ae2a1880e02d2bfdad90e54293",
-      "role": "retired_production",
-      "origin": "scripts/skill_python_eval.py"
-    },
-    "scripts/synthesize_original.py": {
-      "sha256": "f01cb507666b87d1a117318f99802864710f0c8cd71b7bc63d07f1ca0c76bce9",
-      "role": "retired_production",
-      "origin": "scripts/synthesize_original.py"
-    },
-    "scripts/test_full_depth_graph.py": {
-      "sha256": "337a4d451e90f157cfa2dd613eb1e69140a47dce6d5ceb223f891ec4b376647d",
-      "role": "retired_production",
-      "origin": "scripts/test_full_depth_graph.py"
-    },
-    "scripts/test_full_graph.py": {
-      "sha256": "618375f7163e876407acaab11f39275277e38aa049992b25c4fdd20a36c236bd",
-      "role": "retired_production",
-      "origin": "scripts/test_full_graph.py"
-    },
-    "backend/report/quality_engine.py": {
-      "sha256": "378951fb5cb4e08c620ef3fccc43c774ef5f24f94ef20fe5c8c32651f2c6b268",
-      "role": "retired_function_host",
-      "origin": "backend/report/quality_engine.py"
+    "backend/tests/__init__.py": {
+      "sha256": "12ce5dd78bfa56e5f451111187c17c7b725b06b75ca85329e28904f6244b97b1",
+      "role": "reference_fixture",
+      "origin": "backend/tests/__init__.py"
     },
     "backend/tests/conftest.py": {
       "sha256": "944e3509295866cf330e29f427a753e170b9718c515e5e30bc5ac894d41a263b",
       "role": "split_fixture",
       "origin": "backend/tests/conftest.py"
+    },
+    "backend/tests/fixtures/h01_orcl_earnings_normalized.json": {
+      "sha256": "1e1769a7626e32ac5177457196201bcbb44f2e5fc4e72487d0425450b6b34bd5",
+      "role": "reference_fixture",
+      "origin": "backend/tests/fixtures/h01_orcl_earnings_normalized.json"
+    },
+    "backend/tests/fixtures/h12_crm_filing_producers.json": {
+      "sha256": "e5bb6f2600a09130c62204b705e35243eeb795a399647977e903ded6fbb01187",
+      "role": "reference_fixture",
+      "origin": "backend/tests/fixtures/h12_crm_filing_producers.json"
+    },
+    "backend/tests/fixtures/h12_requirement_gate_projection.json": {
+      "sha256": "7da5536a9e287bb9411a7a6b42469fa7cf41f19bf562d51ffe6e8edb2a9bc1af",
+      "role": "reference_fixture",
+      "origin": "backend/tests/fixtures/h12_requirement_gate_projection.json"
     },
     "backend/tests/fixtures/render_vars_legacy.py": {
       "sha256": "7aa58b0f35e17b7b20300f370ba80ca485e1a96c88802fa7d310c393533ac4dd",
@@ -1075,7 +1068,7 @@
       "origin": "backend/tests/test_deep_research.py"
     },
     "backend/tests/test_direct_technical_snapshot.py": {
-      "sha256": "ae3726d880a9ebd074041162857a05dfd7832ce8230b15cd4866a0d07ba109f1",
+      "sha256": "5be5c0f0f8bc7cffadd1dc039c10c48923eaa44bb484ae748a7bda3695141a36",
       "role": "archive_reference_suite",
       "origin": "backend/tests/test_direct_technical_snapshot.py"
     },
@@ -1113,6 +1106,11 @@
       "sha256": "c2eba227cb1c75c49f2022d890b938f5382af011ffda503666acee6d9c653d32",
       "role": "archive_reference_suite",
       "origin": "backend/tests/test_evidence_pool.py"
+    },
+    "backend/tests/test_execute_plan_architecture.py": {
+      "sha256": "51811aad2c6e5df42a478abf9cc59f1c03fce70760ee8e3e17d286177fd368c3",
+      "origin": "backend/tests/test_execute_plan_architecture.py",
+      "role": "source_architecture_reference"
     },
     "backend/tests/test_execution_cancel.py": {
       "sha256": "208268629dafeb85f2553140ff9d8074152e95156307d65ee270f37249f9c6d5",
@@ -1258,6 +1256,13 @@
       "sha256": "f6bbc0ea945aa3005f3a439a94783c3d7bdd36a38cce20c2a3b44eae7d66c0be",
       "role": "archive_reference_suite",
       "origin": "backend/tests/test_live_tools_evidence.py"
+    },
+    "backend/tests/test_llm_callsite_contract.py": {
+      "sha256": "7353ff1e6f5b1b0b1502b45e851d6a5d41bb0f7534b4112f45b676cdec73410f",
+      "origin": "backend/tests/test_llm_callsite_contract.py",
+      "role": "source_architecture_reference",
+      "original_sha256": "618eb2ce826f7da0a6e53c4de606f8715a8d61623c0075669d26a7328cf8ac24",
+      "portability_change": "仅共享/归档源码定位，断言不变。"
     },
     "backend/tests/test_macro_employment_data.py": {
       "sha256": "fd5ea4099b29d7cd4f3c9dd5c2d3926d5a722dfe5015c98cf379fc0961d39563",
@@ -1428,6 +1433,11 @@
       "sha256": "5a3c6dc07270e2b5bd976724672f7d283d840bebd8234684cbb723e12dcd9622",
       "role": "split_live_contract_and_reference",
       "origin": "backend/tests/test_report_cache.py"
+    },
+    "backend/tests/test_report_prompt_structure.py": {
+      "sha256": "472f8549d25683340c0bb0f921af5a4564deb7fcd916c37bb8312d35627ed10e",
+      "origin": "backend/tests/test_report_prompt_structure.py",
+      "role": "source_architecture_reference"
     },
     "backend/tests/test_report_run_result.py": {
       "sha256": "de76406d4d2eac7bf87c77540881263ad13d6651ea19bdc9484f7349302ac076",
@@ -1649,10 +1659,77 @@
       "role": "archive_reference_suite",
       "origin": "backend/tests/test_wp6_graph_contract.py"
     },
-    "tests/unit/test_news_analysis_fallback.py": {
-      "sha256": "6937b6b9ba82bd5bdc937f0dcaf17538c263e2f63ea8d38a7d6760fbbddb6e4f",
-      "role": "archive_reference_suite",
-      "origin": "tests/unit/test_news_analysis_fallback.py"
+    "live_contract_map.json": {
+      "sha256": "10d5bbfca377060db526447184970f025a9cb250fb44249364369da30fd275cb",
+      "role": "reference_metadata",
+      "origin": "live_contract_map.json"
+    },
+    "retirement_scope.json": {
+      "sha256": "9b106c01466dc271a76bbe3c11b877d573612cd528aac11078dc619d7d4afbf7",
+      "role": "reference_metadata",
+      "origin": "retirement_scope.json"
+    },
+    "role_catalog.json": {
+      "sha256": "92ee4ab431a216ddc18f42abc657800ccd52359c05f189a8dd2acc2559348982",
+      "role": "reference_metadata",
+      "origin": "role_catalog.json"
+    },
+    "scripts/agent_quality_eval.py": {
+      "sha256": "98349649dadd2b28f7722b14c13a4e2b09dbc6c2c29282416334a6091cb7b459",
+      "role": "retired_production",
+      "origin": "scripts/agent_quality_eval.py"
+    },
+    "scripts/chat_regression_queries_2026_05_03.py": {
+      "sha256": "fa231757d375c256140dbdf6409d6bd68091268bc8e3493127fef5231d651257",
+      "role": "retired_production",
+      "origin": "scripts/chat_regression_queries_2026_05_03.py"
+    },
+    "scripts/chat_ux_router_eval.py": {
+      "sha256": "55a16fb1f9e6dbbcd38ccd0d113cc1bb83325838e755b32f1435f972b2b026af",
+      "role": "retired_production",
+      "origin": "scripts/chat_ux_router_eval.py"
+    },
+    "scripts/check_quotes.py": {
+      "sha256": "d5502998375858961b03b580d8233b6caf84cd5212ff908c2326581d2b098d3b",
+      "role": "retired_production",
+      "origin": "scripts/check_quotes.py"
+    },
+    "scripts/probe_answer_format_fix.py": {
+      "sha256": "ca7ada6dcb680fb7ac6eb01027b54eb52113baad5302ea4514add5d9a1d69ca8",
+      "role": "retired_production",
+      "origin": "scripts/probe_answer_format_fix.py"
+    },
+    "scripts/request_understanding_probe.py": {
+      "sha256": "dc170d7bb3a9e30f57673800ffb77f425f9da08224e661cfb25b053cfea3fff0",
+      "role": "retired_production",
+      "origin": "scripts/request_understanding_probe.py",
+      "original_sha256": "c3564d999cc058bbc11f5f3817f2a268d96d1018788e8d0c1bc17698c956caa9",
+      "portability_change": "原目标模块已在归档前不存在；改为旧图现存route_request同签名入口。"
+    },
+    "scripts/run_query_matrix.py": {
+      "sha256": "514e1d515f981f62b07fa1cb17f5cbfc0917918911d8c1750a3d3dc815d41ba8",
+      "role": "retired_production",
+      "origin": "scripts/run_query_matrix.py"
+    },
+    "scripts/skill_python_eval.py": {
+      "sha256": "c8793fa5d823c92b825ee4b85df12046d4fe18ae2a1880e02d2bfdad90e54293",
+      "role": "retired_production",
+      "origin": "scripts/skill_python_eval.py"
+    },
+    "scripts/synthesize_original.py": {
+      "sha256": "f01cb507666b87d1a117318f99802864710f0c8cd71b7bc63d07f1ca0c76bce9",
+      "role": "retired_production",
+      "origin": "scripts/synthesize_original.py"
+    },
+    "scripts/test_full_depth_graph.py": {
+      "sha256": "337a4d451e90f157cfa2dd613eb1e69140a47dce6d5ceb223f891ec4b376647d",
+      "role": "retired_production",
+      "origin": "scripts/test_full_depth_graph.py"
+    },
+    "scripts/test_full_graph.py": {
+      "sha256": "618375f7163e876407acaab11f39275277e38aa049992b25c4fdd20a36c236bd",
+      "role": "retired_production",
+      "origin": "scripts/test_full_graph.py"
     },
     "tests/golden/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -1719,72 +1796,25 @@
       "role": "reference_golden",
       "origin": "tests/golden/test_golden_pipeline.py"
     },
-    "backend/tests/fixtures/h01_orcl_earnings_normalized.json": {
-      "sha256": "1e1769a7626e32ac5177457196201bcbb44f2e5fc4e72487d0425450b6b34bd5",
-      "role": "reference_fixture",
-      "origin": "backend/tests/fixtures/h01_orcl_earnings_normalized.json"
-    },
-    "backend/tests/fixtures/h12_crm_filing_producers.json": {
-      "sha256": "e5bb6f2600a09130c62204b705e35243eeb795a399647977e903ded6fbb01187",
-      "role": "reference_fixture",
-      "origin": "backend/tests/fixtures/h12_crm_filing_producers.json"
-    },
-    "backend/tests/fixtures/h12_requirement_gate_projection.json": {
-      "sha256": "7da5536a9e287bb9411a7a6b42469fa7cf41f19bf562d51ffe6e8edb2a9bc1af",
-      "role": "reference_fixture",
-      "origin": "backend/tests/fixtures/h12_requirement_gate_projection.json"
-    },
-    "backend/tests/__init__.py": {
-      "sha256": "12ce5dd78bfa56e5f451111187c17c7b725b06b75ca85329e28904f6244b97b1",
-      "role": "reference_fixture",
-      "origin": "backend/tests/__init__.py"
+    "tests/rag_quality/debug_layer3_single.py": {
+      "sha256": "9b86f32305457cf8f60fd063e79e86710f96984a15a6896961d839732203115b",
+      "role": "reference_eval_cli",
+      "origin": "tests/rag_quality/debug_layer3_single.py"
     },
     "tests/rag_quality/run_layer3_e2e.py": {
       "sha256": "66ac1276fa37a3fb3aa5d77e6d29d5ed5724aadbd1244f97042b43e47de08de8",
       "role": "reference_eval_cli",
       "origin": "tests/rag_quality/run_layer3_e2e.py"
     },
-    "tests/rag_quality/debug_layer3_single.py": {
-      "sha256": "9b86f32305457cf8f60fd063e79e86710f96984a15a6896961d839732203115b",
-      "role": "reference_eval_cli",
-      "origin": "tests/rag_quality/debug_layer3_single.py"
-    },
     "tests/rag_qualityV2/run_layer3_v2.py": {
       "sha256": "74e46e2105e479fa033e017cabcca51d5732ade9920b8e28394f40849657ff1b",
       "role": "reference_eval_cli",
       "origin": "tests/rag_qualityV2/run_layer3_v2.py"
     },
-    "backend/tests/test_execute_plan_architecture.py": {
-      "sha256": "51811aad2c6e5df42a478abf9cc59f1c03fce70760ee8e3e17d286177fd368c3",
-      "origin": "backend/tests/test_execute_plan_architecture.py",
-      "role": "source_architecture_reference"
-    },
-    "backend/tests/test_llm_callsite_contract.py": {
-      "sha256": "7353ff1e6f5b1b0b1502b45e851d6a5d41bb0f7534b4112f45b676cdec73410f",
-      "origin": "backend/tests/test_llm_callsite_contract.py",
-      "role": "source_architecture_reference",
-      "original_sha256": "618eb2ce826f7da0a6e53c4de606f8715a8d61623c0075669d26a7328cf8ac24",
-      "portability_change": "仅共享/归档源码定位，断言不变。"
-    },
-    "backend/tests/test_report_prompt_structure.py": {
-      "sha256": "472f8549d25683340c0bb0f921af5a4564deb7fcd916c37bb8312d35627ed10e",
-      "origin": "backend/tests/test_report_prompt_structure.py",
-      "role": "source_architecture_reference"
-    },
-    "role_catalog.json": {
-      "sha256": "92ee4ab431a216ddc18f42abc657800ccd52359c05f189a8dd2acc2559348982",
-      "role": "reference_metadata",
-      "origin": "role_catalog.json"
-    },
-    "live_contract_map.json": {
-      "sha256": "10d5bbfca377060db526447184970f025a9cb250fb44249364369da30fd275cb",
-      "role": "reference_metadata",
-      "origin": "live_contract_map.json"
-    },
-    "retirement_scope.json": {
-      "sha256": "9b106c01466dc271a76bbe3c11b877d573612cd528aac11078dc619d7d4afbf7",
-      "role": "reference_metadata",
-      "origin": "retirement_scope.json"
+    "tests/unit/test_news_analysis_fallback.py": {
+      "sha256": "6937b6b9ba82bd5bdc937f0dcaf17538c263e2f63ea8d38a7d6760fbbddb6e4f",
+      "role": "archive_reference_suite",
+      "origin": "tests/unit/test_news_analysis_fallback.py"
     }
   },
   "modules": {
@@ -1947,22 +1977,18 @@
     "backend.rag.execution_support": "backend/rag/execution_support.py",
     "backend.rag.ingestion": "backend/rag/ingestion.py",
     "backend.report.agent_formatters": "backend/report/agent_formatters.py",
+    "backend.report.disclaimer": "backend/report/disclaimer.py",
     "backend.report.grounding": "backend/report/grounding.py",
+    "backend.report.quality_engine": "backend/report/quality_engine.py",
+    "backend.report.quality_hints": "backend/report/quality_hints.py",
     "backend.report.verifier": "backend/report/verifier.py",
+    "backend.research.claim_extractor": "backend/research/claim_extractor.py",
+    "backend.research.filing_evidence": "backend/research/filing_evidence.py",
+    "backend.research.grounded_quantities": "backend/research/grounded_quantities.py",
+    "backend.research.query_coverage": "backend/research/query_coverage.py",
     "backend.services.execution_service": "backend/services/execution_service.py",
     "backend.services.health_probe": "backend/services/health_probe.py",
-    "scripts.agent_quality_eval": "scripts/agent_quality_eval.py",
-    "scripts.chat_regression_queries_2026_05_03": "scripts/chat_regression_queries_2026_05_03.py",
-    "scripts.chat_ux_router_eval": "scripts/chat_ux_router_eval.py",
-    "scripts.check_quotes": "scripts/check_quotes.py",
-    "scripts.probe_answer_format_fix": "scripts/probe_answer_format_fix.py",
-    "scripts.request_understanding_probe": "scripts/request_understanding_probe.py",
-    "scripts.run_query_matrix": "scripts/run_query_matrix.py",
-    "scripts.skill_python_eval": "scripts/skill_python_eval.py",
-    "scripts.synthesize_original": "scripts/synthesize_original.py",
-    "scripts.test_full_depth_graph": "scripts/test_full_depth_graph.py",
-    "scripts.test_full_graph": "scripts/test_full_graph.py",
-    "backend.report.quality_engine": "backend/report/quality_engine.py",
+    "backend.tests": "backend/tests/__init__.py",
     "backend.tests.conftest": "backend/tests/conftest.py",
     "backend.tests.fixtures.render_vars_legacy": "backend/tests/fixtures/render_vars_legacy.py",
     "backend.tests.semantic_request_fixtures": "backend/tests/semantic_request_fixtures.py",
@@ -2107,11 +2133,21 @@
     "backend.tests.test_trim_conversation_history": "backend/tests/test_trim_conversation_history.py",
     "backend.tests.test_understanding_v2_contract": "backend/tests/test_understanding_v2_contract.py",
     "backend.tests.test_wp6_graph_contract": "backend/tests/test_wp6_graph_contract.py",
-    "tests.unit.test_news_analysis_fallback": "tests/unit/test_news_analysis_fallback.py",
+    "scripts.agent_quality_eval": "scripts/agent_quality_eval.py",
+    "scripts.chat_regression_queries_2026_05_03": "scripts/chat_regression_queries_2026_05_03.py",
+    "scripts.chat_ux_router_eval": "scripts/chat_ux_router_eval.py",
+    "scripts.check_quotes": "scripts/check_quotes.py",
+    "scripts.probe_answer_format_fix": "scripts/probe_answer_format_fix.py",
+    "scripts.request_understanding_probe": "scripts/request_understanding_probe.py",
+    "scripts.run_query_matrix": "scripts/run_query_matrix.py",
+    "scripts.skill_python_eval": "scripts/skill_python_eval.py",
+    "scripts.synthesize_original": "scripts/synthesize_original.py",
+    "scripts.test_full_depth_graph": "scripts/test_full_depth_graph.py",
+    "scripts.test_full_graph": "scripts/test_full_graph.py",
     "tests.golden": "tests/golden/__init__.py",
     "tests.golden.conftest": "tests/golden/conftest.py",
     "tests.golden.test_golden_pipeline": "tests/golden/test_golden_pipeline.py",
-    "backend.tests": "backend/tests/__init__.py"
+    "tests.unit.test_news_analysis_fallback": "tests/unit/test_news_analysis_fallback.py"
   },
   "protected_files": [
     {
@@ -2146,8 +2182,8 @@
     },
     {
       "file": "backend/tools/technical.py",
-      "expected_sha256": "5eebfd7d0a7fd6cc9847352a2eb90b7fa969c904981053f3f60bb0cf5e0c64b7",
-      "actual_sha256": "5eebfd7d0a7fd6cc9847352a2eb90b7fa969c904981053f3f60bb0cf5e0c64b7",
+      "expected_sha256": "1ac396bdcc1d5a8357c2a002e4399cd3941e6990bf0c802c274b132e44a39c33",
+      "actual_sha256": "1ac396bdcc1d5a8357c2a002e4399cd3941e6990bf0c802c274b132e44a39c33",
       "unchanged": true
     },
     {
@@ -2212,8 +2248,8 @@
     },
     {
       "file": "backend/services/model_selection.py",
-      "expected_sha256": "c6ba957e64749eebd4e7eb625c76e0dbc6953c98379487bab803453462915ec7",
-      "actual_sha256": "c6ba957e64749eebd4e7eb625c76e0dbc6953c98379487bab803453462915ec7",
+      "expected_sha256": "23e7d4651cd986cc57bf0048050fd286aa68cdb7175ff29977b3d93bcc8fb662",
+      "actual_sha256": "23e7d4651cd986cc57bf0048050fd286aa68cdb7175ff29977b3d93bcc8fb662",
       "unchanged": true
     },
     {

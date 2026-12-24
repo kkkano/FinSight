@@ -53,14 +53,17 @@ for (const mobile of [false, true]) {
     const headline = chat.getByRole('link', { name: '英伟达公布合作进展', exact: true });
     await expect(headline).toBeVisible();
     await expect(headline).toHaveAttribute('href', 'https://finance.yahoo.com/news/nvidia-partnership');
-    const sources = page.getByTestId('answer-sources');
-    await expect(sources).not.toHaveAttribute('open', '');
-    await sources.locator('summary').first().click();
+    const sourceToggle = chat.getByRole('button', { name: /资料 3/ });
+    await expect(sourceToggle).toBeVisible();
+    await sourceToggle.click();
+    const drawer = page.getByRole('dialog', { name: '参考资料' });
+    const sources = drawer.getByTestId('answer-sources');
+    await expect(sources).toBeVisible();
     await expect(sources.getByTestId('source-group')).toHaveCount(0);
     await expect(sources.getByRole('link', { name: /合作伙伴后续披露/ })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath(mobile ? 'sources-mobile.png' : 'sources-desktop.png'), fullPage: true });
-    await sources.locator('summary').first().click();
-    await expect(sources.getByRole('link', { name: /合作伙伴后续披露/ })).not.toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
     await chat.locator('.turn-activity-toggle').click();
     const model = chat.locator('.tool-activity').filter({ hasText: '模型工具能力已验证' });
     await expect(model).toHaveCount(0);
@@ -79,6 +82,6 @@ for (const mobile of [false, true]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(mobile ? 'details-mobile.png' : 'details-desktop.png'), fullPage: true });
     await chat.getByLabel('查看引用 1', { exact: true }).click();
-    await expect(page.getByTestId('context-panel')).toBeVisible();
+    await expect(page.getByRole('dialog', { name: '参考资料' })).toBeVisible();
   });
 }

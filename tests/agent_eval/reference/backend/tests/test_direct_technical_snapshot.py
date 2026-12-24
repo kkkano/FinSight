@@ -50,7 +50,7 @@ def test_daily_snapshot_preserves_currency_and_matches_agent_indicators_and_rang
     assert payload["source_timestamp"] == rows[-1]["time"]
     assert payload["source_timezone"] == "Asia/Hong_Kong"
     assert payload["support_resistance_period_start"] == rows[-20]["time"]
-    assert payload["indicator_parameters"]["rsi"]["smoothing"] == "simple_rolling_mean"
+    assert payload["indicator_parameters"]["rsi"]["smoothing"] == "wilder_rma"
     assert payload["structured_data"]["support"] == 137
 
 

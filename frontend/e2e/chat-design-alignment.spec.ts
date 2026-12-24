@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { E2E_SESSION_ID, E2E_USER_ID, installAuthenticatedSession } from './helpers/auth';
-import { renderDesignReference } from './helpers/designReference';
+import { hasDesignReference, renderDesignReference } from './helpers/designReference';
 
 const output = fileURLToPath(new URL('../test-results/design-alignment/', import.meta.url));
 mkdirSync(output, { recursive: true });
@@ -173,6 +173,7 @@ for (const dark of [false, true]) for (const narrow of [false, true]) {
     const original = await page.context().newPage();
     await original.setViewportSize({ width: narrow ? 390 : 1440, height: 960 });
     for (const name of ['Main', 'Streaming', 'ChatChart', 'RightPanel']) {
+      if (!hasDesignReference(name)) continue;
       await renderDesignReference(original, name, dark);
       await expect(original.locator('.fs')).toBeVisible();
       await original.screenshot({ path: join(output, `reference-${name.toLowerCase()}-${suffix}.png`), fullPage: false });

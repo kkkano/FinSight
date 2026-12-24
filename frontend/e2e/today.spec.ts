@@ -9,6 +9,7 @@ const fulfillJson = (route: Route, payload: unknown, status = 200) => route.fulf
 });
 
 const installCommonRoutes = async (page: Page) => {
+  await page.route(/https:\/\/(web\.ifzq\.gtimg\.cn|datacenter\.eastmoney\.com)\/.*/, (route) => route.abort());
   await page.route('**/health', (route) => fulfillJson(route, { status: 'healthy' }));
   await page.route('**/api/user/profile**', (route) => fulfillJson(route, { profile: {} }));
   await page.route('**/api/reports/index**', (route) => fulfillJson(route, { count: 0, items: [] }));
@@ -80,6 +81,7 @@ test('authenticated Today exposes quote and prediction failures with retry actio
     items: [{ ticker: 'AAPL', note: 'Apple', added_at: '2026-09-15T00:00:00Z' }],
   }));
   await page.route('**/api/stock/price/**', (route) => route.fulfill({ status: 503, body: 'unavailable' }));
+  await page.route('**/api/stock/kline/**', (route) => route.fulfill({ status: 503, body: 'unavailable' }));
   await page.route('**/api/predictions/history**', (route) => fulfillJson(route, {
     error: { code: 'prediction_store_unavailable', message: '研究假设暂时不可用' },
   }, 503));
@@ -144,7 +146,7 @@ test('authenticated Today renders sourced data and navigates from cards', async 
 
   const quoteCard = page.getByTestId('today-watchlist-card');
   await expect(quoteCard).toContainText('233.42');
-  await expect(quoteCard).toContainText('finnhub');
+  await expect(quoteCard).toContainText(/finnhub/i);
   await expect(quoteCard).toContainText('可信数据');
   const predictionCard = page.getByTestId('today-prediction-card');
   await expect(predictionCard).toContainText('SEC 10-Q');

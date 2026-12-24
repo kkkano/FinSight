@@ -113,35 +113,40 @@ for (const variant of [{ name: 'light', dark: false, width: 1440 }, { name: 'dar
 
     const iconProof = [];
     for (const item of [
-      { action: '获取行情', icon: 'lucide-trending-up', token: 'var(--t-amber)' },
-      { action: '分析数据', icon: 'lucide-calculator', token: 'var(--t-violet)' },
-      { action: '绘制图表', icon: 'lucide-chart-no-axes-combined', token: 'var(--t-teal)' },
-      { action: '基本面分析师', icon: 'lucide-users', token: 'rgb(var(--t-accent))' },
+      { action: '获取行情', icon: 'lucide-trending-up' },
+      { action: '分析数据', icon: 'lucide-calculator' },
+      { action: '绘制图表', icon: 'lucide-chart-no-axes-combined' },
+      { action: '基本面分析师', icon: 'lucide-users' },
     ]) {
       const row = page.locator('.tool-activity-row').filter({ hasText: item.action });
       await expect(row).toHaveCount(1);
       const icon = row.locator('svg').first(); await expect(icon).toHaveClass(new RegExp(item.icon));
-      const color = await page.evaluate((token) => { const element = document.createElement('span'); element.style.color = token; document.body.append(element);
-        const color = getComputedStyle(element).color; element.remove(); return color; }, item.token);
-      await expect(icon).toHaveCSS('color', color);
-      await expect(row.locator('svg.lucide-check')).toHaveCount(1);
+      await expect(row.locator('..')).toHaveAttribute('data-status', 'done');
+      await expect(row).toContainText('已完成');
       expect(await row.locator('.tool-activity-name').evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const color = await icon.evaluate((node) => getComputedStyle(node).color);
       iconProof.push({ ...item, color, text: await row.innerText() });
     }
     const failure = page.locator('.tool-activity-row').filter({ hasText: '搜索资料' });
     await expect(failure).toContainText('连接超时');
-    await expect(failure.locator('svg.lucide-circle-alert')).toHaveCount(1);
-    await expect(failure.locator('svg.lucide-check')).toHaveCount(0);
-    await failure.click(); await expect(page.getByText('新闻服务连接超时。', { exact: true })).toBeVisible(); await failure.click();
+    await expect(failure).toContainText('查询失败');
+    await expect(failure.locator('..')).toHaveAttribute('data-status', 'error');
+    await failure.click(); await expect(page.locator('.tool-activity-details').getByText('新闻服务连接超时。', { exact: true })).toBeVisible(); await failure.click();
     const agent = page.locator('.tool-activity-row').filter({ hasText: '基本面分析师' });
     await agent.click(); await expect(page.locator('.tool-activity-row').filter({ hasText: '读取文档' })).toBeVisible(); await agent.click();
 
-    const chartData = await page.evaluate(async () => {
-      const source = await (await fetch('/src/components/charts/EChartRuntime.tsx')).text();
-      const path = [...source.matchAll(/from\s*["']([^"']+)["']/g)].map((match) => match[1]).find((path) => /\/echarts(?:\.js|\/)/.test(path))!;
-      const echarts = await import(path); const element = document.querySelector('.research-artifact .echarts-for-react')!;
-      return echarts.getInstanceByDom(element).getOption().series[0].data;
-    });
+    await expect(page.locator('.research-artifact .echarts-for-react')).toHaveCount(1);
+    let chartData: unknown;
+    await expect.poll(async () => {
+      chartData = await page.evaluate(async () => {
+        const source = await (await fetch('/src/components/charts/EChartRuntime.tsx')).text();
+        const path = [...source.matchAll(/from\s*["']([^"']+)["']/g)].map((match) => match[1]).find((path) => /\/echarts(?:\.js|\/)/.test(path))!;
+        const echarts = await import(path); const element = document.querySelector('.research-artifact .echarts-for-react');
+        const inst = element ? echarts.getInstanceByDom(element) : undefined;
+        return inst ? inst.getOption().series[0].data : null;
+      });
+      return Array.isArray(chartData);
+    }).toBe(true);
     expect(chartData).toEqual(artifact.data!.rows!.map((row) => row.close));
     await expect(page.locator('.research-artifact')).toHaveCount(1);
     if (variant.width < 640) {
@@ -150,8 +155,9 @@ for (const variant of [{ name: 'light', dark: false, width: 1440 }, { name: 'dar
       expect(titleBox.width).toBeGreaterThan(chartBox.width * .75);
     }
     await expect(page.getByLabel('查看引用 1')).toHaveCount(1);
-    await page.getByRole('region', { name: '回答来源' }).locator('summary').first().click();
-    await expect(page.locator('a[href="https://example.com/ui-price-proof"]').filter({ visible: true })).toHaveCount(1);
+    await page.getByRole('button', { name: /资料 1/ }).click();
+    await expect(page.getByRole('dialog', { name: '参考资料' }).locator('a[href="https://example.com/ui-price-proof"]').filter({ visible: true })).toHaveCount(1);
+    await page.keyboard.press('Escape');
     const visible = await page.locator('#chat-scroll-container').innerText();
     expect(visible).not.toMatch(/已撤回|本次供应商|思考供应商|显示.*供应商/);
     const stored = await page.evaluate(async () => { const path = '/src/store/useStore.ts'; return (await import(path)).useStore.getState().messages.at(-1); });

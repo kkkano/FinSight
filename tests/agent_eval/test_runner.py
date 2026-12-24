@@ -761,9 +761,12 @@ def test_frozen_raw_tool_registry_matches_candidate_without_switching_runtime(mo
     def forbidden(*_args, **_kwargs):
         raise AssertionError("加载工具定义不得联网")
     monkeypatch.setattr(socket.socket, "connect", forbidden)
+    monkeypatch.setenv("FRED_API_KEY", "ci-fixture-fred-key")
     candidate_path = list(runtime_package.__path__)
     candidate, baseline = registry.financial_tools(), baseline_tools.financial_tools()
-    assert candidate.keys() == baseline.keys()
+    assert baseline.keys() <= candidate.keys()
+    # 候选运行时新增的免 Key 开放数据工具独立于冻结基线工具集。
+    assert candidate.keys() - baseline.keys() == {"data_api_search", "data_api_describe", "data_api_call"}
     assert all(spec.enveloped for spec in candidate.values())
     assert all(not getattr(spec, "enveloped", False) for spec in baseline.values())
     assert list(runtime_package.__path__) == candidate_path

@@ -32,11 +32,14 @@ const outcome = {
   evaluated_through: '2026-10-01T20:00:00Z', algorithm_version: 'prediction-outcome-v1',
 };
 const run = { run_id: 'readability-run', status: 'succeeded', llm_provider: 'openai_compatible', llm_model: 'step-5-preview', market_provider: 'twelve_data' };
-const bars = Array.from({ length: 260 }, (_, index) => {
-  const date = new Date(Date.UTC(2025, 9, 2 + index));
-  const close = 220 + index * 0.42 + Math.sin(index / 12) * 12;
+const todayAnchor = new Date();
+todayAnchor.setUTCHours(0, 0, 0, 0);
+const barEndUtc = todayAnchor.getTime() - 86_400_000;
+const bars = Array.from({ length: 370 }, (_, index) => {
+  const date = new Date(barEndUtc - (369 - index) * 86_400_000);
+  const close = 220 + index * 0.3 + Math.sin(index / 12) * 12;
   return { time: date.toISOString().slice(0, 10), open: close - 1.5, close, high: close + 3, low: close - 4, volume: 50000000 + index * 50000 };
-});
+}).filter((row) => ![0, 6].includes(new Date(`${row.time}T12:00:00Z`).getUTCDay())).slice(-260);
 
 const json = (route: Route, body: unknown) => route.fulfill({
   status: 200, contentType: 'application/json', body: JSON.stringify(body),
@@ -49,6 +52,7 @@ async function installFixtures(page: Page, theme: 'dark' | 'light', empty = fals
     sessionStorage.setItem('finsight-welcome-gate-passed', '1');
   }, theme);
   await installAuthenticatedSession(page);
+  await page.route(/https:\/\/(web\.ifzq\.gtimg\.cn|datacenter\.eastmoney\.com)\/.*/, (route) => route.abort());
   await page.route('**/health', (route) => json(route, { status: 'healthy' }));
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -57,7 +61,7 @@ async function installFixtures(page: Page, theme: 'dark' | 'light', empty = fals
     if (path === '/api/predictions/stats') return json(route, { stats: { predictions: empty ? 0 : 2, resolved: empty ? 0 : 2, hits: empty ? 0 : 1, misses: empty ? 0 : 1, invalidated: 0, hit_rate: empty ? null : 0.5 } });
     if (path === '/api/predictions/latest') return json(route, { prediction: empty ? null : prediction, outcome });
     if (path.startsWith('/api/predictions/runs/')) return json(route, { run });
-    if (path.startsWith('/api/stock/kline/')) return json(route, { data: { kline_data: bars, source: 'yfinance', provider: 'yfinance', currency: 'USD', quality: 'trusted', as_of: '2026-10-01T20:00:00Z' } });
+    if (path.startsWith('/api/stock/kline/')) return json(route, { ticker: 'AAPL', data: { kline_data: bars, source: 'yfinance', provider: 'yfinance', currency: 'USD', quality: 'trusted', as_of: `${bars.at(-1)!.time}T20:00:00Z` } });
     if (path === '/api/dashboard') return json(route, {
       state: { active_asset: { symbol: 'AAPL', display_name: 'Apple Inc.', type: 'equity' }, capabilities: {} },
       data: { snapshot: { price: 333.26, change_percent: -2.001 }, charts: {}, valuation: {} },
