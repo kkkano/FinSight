@@ -29,8 +29,45 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
   const MAX_CONVERSATIONS = 50;
   
   const memoryMessageStore = new Map<string, string>();
+  const memoryMessageCache = new Map<string, { localRaw: string | null; messages: Message[] }>();
   
   let memoryConversationSummaries: ConversationSummary[] = [];
+
+  const stripHeavyMessageFields = (message: Message): Message => {
+    const {
+      blocks,
+      report,
+      thinking,
+      evidence_pool,
+      priceLevels,
+      ...lightweight
+    } = message;
+    const record = { ...lightweight } as Message & { artifacts?: unknown };
+    delete record.requestSnapshot;
+    delete record.artifacts;
+    const hasHeavyPayload = Boolean(
+      (Array.isArray(blocks) && blocks.length > 0)
+      || report
+      || (Array.isArray(thinking) && thinking.length > 0)
+      || (Array.isArray(evidence_pool) && evidence_pool.length > 0)
+      || (Array.isArray(priceLevels) && priceLevels.length > 0),
+    );
+    if (hasHeavyPayload) {
+      return { ...record, serverPayloadPending: true };
+    }
+    delete record.serverPayloadPending;
+    return record;
+  };
+
+  const setMemoryMessageCache = (storageKey: string, localRaw: string | null, messages: Message[]) => {
+    memoryMessageCache.delete(storageKey);
+    memoryMessageCache.set(storageKey, { localRaw, messages });
+    while (memoryMessageCache.size > MAX_CONVERSATIONS) {
+      const oldestKey = memoryMessageCache.keys().next().value;
+      if (!oldestKey) break;
+      memoryMessageCache.delete(oldestKey);
+    }
+  };
   
   const serializeBackendMessages = (messages?: Message[]): Array<Record<string, unknown>> => {
     const rows = Array.isArray(messages) ? messages : [];
@@ -136,32 +173,38 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
   const messageStorageKey = (sessionId: string): string =>
     `${MESSAGES_STORAGE_PREFIX}${String(sessionId || '').trim()}`;
   
+  const normalizeLoadedMessages = (
+    parsed: Message[],
+    options: { preserveLoading?: boolean } = {},
+  ): Message[] => {
+    if (!Array.isArray(parsed) || parsed.length === 0) return [];
+    const messages = parsed.map((m) => {
+      const hasReport = Boolean(m.report?.summary?.trim() || m.report?.synthesis_report?.trim() || m.report?.sections?.length);
+      const interrupted = !options.preserveLoading && m.role === 'assistant'
+        && (m.isLoading || (!m.content?.trim() && !hasReport));
+      return {
+        ...m,
+        ...(Array.isArray(m.blocks) ? { blocks: publicResearchBlocks(m.blocks) } : {}),
+        isLoading: options.preserveLoading ? Boolean(m.isLoading) : false,
+        ...(interrupted ? { content: m.content?.trim() ? m.content : zh.chat.savedAnswerInterrupted,
+          error: zh.chat.savedAnswerInterrupted, canRetry: true } : {}),
+      };
+    });
+    const last = messages.at(-1);
+    if (!options.preserveLoading && last?.role === 'user') {
+      messages.push({ id: `unanswered:${last.id}`, role: 'assistant', timestamp: last.timestamp + 1,
+        content: zh.chat.missingSavedAnswer, error: zh.chat.missingSavedAnswer, canRetry: true, isLoading: false });
+    }
+    return messages;
+  };
+
   const normalizePersistedMessages = (
     raw: string | null,
     options: { preserveLoading?: boolean } = {},
   ): Message[] => {
     if (!raw) return [];
     try {
-      const parsed = JSON.parse(raw) as Message[];
-      if (!Array.isArray(parsed) || parsed.length === 0) return [];
-      const messages = parsed.map((m) => {
-        const hasReport = Boolean(m.report?.summary?.trim() || m.report?.synthesis_report?.trim() || m.report?.sections?.length);
-        const interrupted = !options.preserveLoading && m.role === 'assistant'
-          && (m.isLoading || (!m.content?.trim() && !hasReport));
-        return {
-          ...m,
-          ...(Array.isArray(m.blocks) ? { blocks: publicResearchBlocks(m.blocks) } : {}),
-          isLoading: options.preserveLoading ? Boolean(m.isLoading) : false,
-          ...(interrupted ? { content: m.content?.trim() ? m.content : zh.chat.savedAnswerInterrupted,
-            error: zh.chat.savedAnswerInterrupted, canRetry: true } : {}),
-        };
-      });
-      const last = messages.at(-1);
-      if (!options.preserveLoading && last?.role === 'user') {
-        messages.push({ id: `unanswered:${last.id}`, role: 'assistant', timestamp: last.timestamp + 1,
-          content: zh.chat.missingSavedAnswer, error: zh.chat.missingSavedAnswer, canRetry: true, isLoading: false });
-      }
-      return messages;
+      return normalizeLoadedMessages(JSON.parse(raw) as Message[], options);
     } catch {
       return [];
     }
@@ -299,13 +342,23 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
   ): Message[] => {
     const sid = String(sessionId || '').trim();
     if (!sid) return [WELCOME_MESSAGE];
+    const storageKey = messageStorageKey(sid);
     if (typeof window === 'undefined') {
-      const scoped = normalizePersistedMessages(memoryMessageStore.get(messageStorageKey(sid)) || null, options);
+      const scoped = normalizePersistedMessages(memoryMessageStore.get(storageKey) || null, options);
       if (scoped.length > 0) return scoped;
       return [WELCOME_MESSAGE];
     }
-  
-    const scoped = normalizePersistedMessages(window.localStorage.getItem(messageStorageKey(sid)), options);
+
+    const raw = window.localStorage.getItem(storageKey);
+    const cached = memoryMessageCache.get(storageKey);
+    if (cached && cached.localRaw === raw) {
+      const hydrated = normalizeLoadedMessages(cached.messages, options);
+      if (hydrated.length > 0) return hydrated;
+    } else if (cached) {
+      memoryMessageCache.delete(storageKey);
+    }
+
+    const scoped = normalizePersistedMessages(raw, options);
     if (scoped.length > 0) return scoped;
     return [WELCOME_MESSAGE];
   };
@@ -321,7 +374,9 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
   };
   
   const needsBackendHistory = (messages: Message[]): boolean => isEmptyLocalHistory(messages)
-    || messages.some((message) => message.error === zh.chat.savedAnswerInterrupted || message.error === zh.chat.missingSavedAnswer);
+    || messages.some((message) => message.serverPayloadPending === true
+      || message.error === zh.chat.savedAnswerInterrupted
+      || message.error === zh.chat.missingSavedAnswer);
 
   let conversationListRequest: AbortController | undefined;
   const cancelConversationList = () => {
@@ -471,7 +526,11 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
         }
   
         const localById = new Map(state.messages.map((message) => [message.id, message]));
-        const recovered = restored.map((message) => ({ ...localById.get(message.id), ...message, error: message.error }));
+        const recovered = restored.map((message) => {
+          const merged: Message = { ...localById.get(message.id), ...message, error: message.error };
+          delete merged.serverPayloadPending;
+          return merged;
+        });
         persistMessages(recovered, sid, { syncBackend: false });
         useStore.setState({
           messages: recovered,
@@ -577,25 +636,30 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
       .filter((m) => m.role === 'user' || m.role === 'assistant')
       .slice(-MAX_PERSISTED_MESSAGES);
     const storageKey = messageStorageKey(sid);
-    try {
-      if (typeof window === 'undefined') {
-        memoryMessageStore.set(storageKey, JSON.stringify(toSave));
+    if (typeof window === 'undefined') {
+      memoryMessageStore.set(storageKey, JSON.stringify(toSave));
+    } else {
+      // 彻底禁止把 SVG / 图表 blocks / report / thinking / evidence_pool 写入 localStorage；
+      // 同标签页切换从内存缓存无损读取，刷新后由服务端 PostgreSQL 回填重字段。
+      const lightweight = toSave.map(stripHeavyMessageFields);
+      const serialized = JSON.stringify(lightweight);
+      let writtenRaw: string | null = null;
+      if (serialized.length <= 262_144 && safeLocalStorageSet(storageKey, serialized)) {
+        writtenRaw = serialized;
       } else {
-        const serialized = JSON.stringify(toSave);
-        // 单会话缓存过大时直接降级保存正文，避免挤爆浏览器 5MB localStorage 导致登录态/会话切换写入失败。
-        if (serialized.length > 262_144) {
-          throw new Error('message_cache_too_large');
+        const compact = JSON.stringify(lightweight.map(
+          ({ id, role, content, timestamp, isLoading, error, canRetry, serverPayloadPending }) => ({
+            id, role, content, timestamp, isLoading, error, canRetry,
+            ...(serverPayloadPending ? { serverPayloadPending: true } : {}),
+          }),
+        ));
+        if (compact.length <= 262_144 && safeLocalStorageSet(storageKey, compact)) {
+          writtenRaw = compact;
+        } else {
+          try { window.localStorage.removeItem(storageKey); } catch { /* 后端同步不依赖本地存储是否可用。 */ }
         }
-        window.localStorage.setItem(storageKey, serialized);
       }
-    } catch {
-      // 容量不足时优先保存正文，调试轨迹与大图表数据仍从服务端恢复。
-      const compact = JSON.stringify(toSave.map(
-        ({ id, role, content, timestamp, isLoading, error, canRetry }) => ({ id, role, content, timestamp, isLoading, error, canRetry }),
-      ));
-      if (!safeLocalStorageSet(storageKey, compact)) {
-        try { window.localStorage.removeItem(storageKey); } catch { /* 后端同步不依赖本地存储是否可用。 */ }
-      }
+      setMemoryMessageCache(storageKey, writtenRaw, toSave);
     }
     if (syncBackend) createBackendConversation(sid, toSave);
   };
@@ -615,21 +679,25 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
   const clearPersistedMessages = (sessionId: string) => {
     const sid = String(sessionId || '').trim();
     if (!sid) return;
+    const storageKey = messageStorageKey(sid);
+    memoryMessageCache.delete(storageKey);
     if (typeof window === 'undefined') {
-      memoryMessageStore.delete(messageStorageKey(sid));
+      memoryMessageStore.delete(storageKey);
       return;
     }
-    window.localStorage.removeItem(messageStorageKey(sid));
+    window.localStorage.removeItem(storageKey);
   };
   
   const clearPersistedConversation = (sessionId: string) => {
     const sid = String(sessionId || '').trim();
     if (!sid) return;
+    const storageKey = messageStorageKey(sid);
+    memoryMessageCache.delete(storageKey);
     if (typeof window === 'undefined') {
-      memoryMessageStore.delete(messageStorageKey(sid));
+      memoryMessageStore.delete(storageKey);
       return;
     }
-    window.localStorage.removeItem(messageStorageKey(sid));
+    window.localStorage.removeItem(storageKey);
   };
   return { WELCOME_MESSAGE, conversationSyncs, cancelConversationSync, createBackendConversation, flushConversationSync, deleteBackendConversation, loadConversationSummaries, refreshConversationSummaries, cancelConversationList, upsertConversationSummary, loadMessagesForSession, getInitialMessages, needsBackendHistory, hydrateMessagesFromBackend, persistMessages, persistConversationSummaries, appendMessageForSession, patchMessageForSession, clearPersistedMessages, clearPersistedConversation };
 };

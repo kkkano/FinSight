@@ -189,6 +189,7 @@ export interface Message {
   tried_sources?: string[];
   report?: ReportIR;  // Phase 2: 深度研报数据
   evidence_pool?: EvidenceItem[];  // Evidence/citations pool
+  serverPayloadPending?: boolean;  // 本地仅存轻量正文，刷新后从服务端回填图表/SVG/研报等重字段
 }
 
 export interface KlineData {

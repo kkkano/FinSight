@@ -74,11 +74,111 @@ describe('existing store persistence contract', () => {
       'finsight-trace-raw-show-json': 'true', 'finsight-trace-view-mode': 'dev',
     });
     const persisted = JSON.parse(values.get(`finsight-messages:${session}`)!);
-    expect(persisted.find((message: Message) => message.id === answer.id)).toEqual({ ...answer, ...patch });
+    expect(persisted.find((message: Message) => message.id === answer.id)).toEqual({
+      id: answer.id,
+      role: answer.role,
+      content: patch.content,
+      timestamp: answer.timestamp,
+      isLoading: patch.isLoading,
+      runId: answer.runId,
+      replyTo: answer.replyTo,
+      canRetry: answer.canRetry,
+      runStatus: patch.runStatus,
+      answerStatus: patch.answerStatus,
+    });
     expect(persisted.find((message: Message) => message.id === user.id)).toEqual(user);
     const summary = JSON.parse(values.get('finsight-conversations')!).find((row: { sessionId: string }) => row.sessionId === session);
     expect(Object.keys(summary).sort()).toEqual(['sessionId', 'title', 'tickers', 'runStatus', 'answerStatus',
       'lastMessagePreview', 'messageCount', 'createdAt', 'updatedAt'].sort());
+  });
+
+  it('never writes SVG/chart blocks, reports, thinking, or evidence_pool to localStorage and rehydrates them from server on reload', async () => {
+    const svgBlock = {
+      id: 'svg-block-1',
+      kind: 'artifact' as const,
+      seq: 2,
+      artifact: {
+        artifact_id: 'svg_0123456789abcdef',
+        kind: 'svg' as const,
+        title: '架构图',
+        data: {
+          svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100"/></svg>',
+          alt: '架构示意',
+          view_box: '0 0 100 100',
+        },
+        source_refs: [],
+      },
+    };
+    const { useStore } = await import('./useStore');
+    const state = useStore.getState();
+    state.setAuthIdentity({ userId: owner, email: null });
+    state.setSessionId(session);
+    const user: Message = { id: 'svg-user', role: 'user', content: '画一张架构图', timestamp: 2001 };
+    const answer: Message = {
+      id: 'svg-answer',
+      role: 'assistant',
+      content: '已完成架构图',
+      timestamp: 2002,
+      runId: 'svg-run',
+      replyTo: user.id,
+      runStatus: 'completed',
+      answerStatus: 'answered',
+      isLoading: false,
+      blocks: [svgBlock] as unknown as Message['blocks'],
+      thinking: [{ stage: 'plan', message: '规划绘制', timestamp: '2026-12-23T00:00:00Z' }],
+      evidence_pool: [{ title: '资料1', snippet: '内容', source: 'SEC' }],
+      priceLevels: [{ label: '支撑位', price: 100, source_block_id: 'svg-block-1' }],
+      requestSnapshot: { query: '画一张架构图', outputMode: 'chat', history: [{ role: 'user', content: '画一张架构图' }] },
+    };
+    state.addMessage(user);
+    state.addMessage(answer);
+    await useStore.getState().flushConversationSync(session);
+
+    const raw = values.get(`finsight-messages:${session}`)!;
+    expect(raw).not.toContain('<svg');
+    expect(raw).not.toContain('blocks');
+    expect(raw).not.toContain('thinking');
+    expect(raw).not.toContain('evidence_pool');
+    expect(raw).not.toContain('priceLevels');
+    expect(raw).not.toContain('requestSnapshot');
+    const persisted = JSON.parse(raw) as Message[];
+    const savedAnswer = persisted.find((message) => message.id === answer.id);
+    expect(savedAnswer).toMatchObject({ id: answer.id, content: answer.content, serverPayloadPending: true });
+
+    // 同标签页切换会话从内存无损恢复 blocks/SVG，无需重新请求后端
+    state.startNewChat();
+    useStore.getState().selectConversation(session);
+    expect(useStore.getState().messages.find((m) => m.id === answer.id)?.blocks).toEqual([svgBlock]);
+
+    // 模拟刷新页面（清空模块内存缓存，仅保留 localStorage）：自动从服务端回填完整 SVG/blocks
+    vi.resetModules();
+    const { apiClient } = await import('../api/client');
+    vi.mocked(apiClient.getConversation).mockResolvedValueOnce({
+      success: true,
+      session_id: session,
+      conversation: {
+        messages: [
+          { id: user.id, role: 'user', content: user.content, timestamp: user.timestamp },
+          {
+            id: answer.id,
+            role: 'assistant',
+            content: answer.content,
+            timestamp: answer.timestamp,
+            run_id: answer.runId,
+            run_status: 'completed',
+            answer_status: 'answered',
+            blocks: [svgBlock],
+          },
+        ],
+      },
+    });
+    const reloaded = await import('./useStore');
+    reloaded.useStore.getState().setAuthIdentity({ userId: owner, email: null });
+    await vi.waitFor(() => {
+      const hydrated = reloaded.useStore.getState().messages.find((m) => m.id === answer.id);
+      expect(hydrated?.blocks).toEqual([svgBlock]);
+      expect(hydrated?.serverPayloadPending).toBeUndefined();
+    });
   });
 
   it('keeps per-owner research preferences and excludes model credentials', async () => {
