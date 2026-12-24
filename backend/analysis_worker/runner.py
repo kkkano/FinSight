@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import contextlib
+import datetime
 import io
 import json
+import math
 import os
 import sys
 import traceback
@@ -48,6 +50,36 @@ def stage() -> None:
     INPUT.chmod(0o444)
 
 
+def _sanitize_result(value, *, np, pd):
+    """递归把 DataFrame/dict/list 中的缺失值（NaN/NaT/pd.NA）转为 JSON null，继续拒绝 inf/-inf。"""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, np.generic):
+        return _sanitize_result(value.item(), np=np, pd=pd)
+    if isinstance(value, float):
+        if math.isnan(value):
+            return None
+        if math.isinf(value):
+            raise ValueError("Out of range float values are not JSON compliant: " + ("inf" if value > 0 else "-inf"))
+        return value
+    if value is pd.NA or value is pd.NaT:
+        return None
+    if isinstance(value, pd.Timestamp):
+        return None if pd.isna(value) else value.isoformat()
+    if isinstance(value, (datetime.datetime, datetime.date)):
+        return value.isoformat()
+    if isinstance(value, pd.DataFrame):
+        return [
+            {str(col): _sanitize_result(cell, np=np, pd=pd) for col, cell in row.items()}
+            for row in value.to_dict(orient="records")
+        ]
+    if isinstance(value, dict):
+        return {key: _sanitize_result(item, np=np, pd=pd) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_result(item, np=np, pd=pd) for item in value]
+    return value
+
+
 def run() -> dict:
     import finsight
     import numpy as np
@@ -61,7 +93,7 @@ def run() -> dict:
             if isinstance(value, pd.Timestamp):
                 return value.isoformat()
             if isinstance(value, pd.DataFrame):
-                return value.to_dict(orient="records")
+                return _sanitize_result(value, np=np, pd=pd)
             return super().default(value)
     class Frames(Mapping):
         def __getitem__(self, ref):
@@ -82,9 +114,10 @@ def run() -> dict:
             exec(compile(request.code, "<analysis>", "exec"), scope, scope)
         if "result" not in scope:
             return {"status": "error", "error": "analysis_result_missing", "logs": log.getvalue(), "logs_truncated": log.truncated}
+        sanitized = _sanitize_result(scope["result"], np=np, pd=pd)
         size = 0
         encoded = []
-        for chunk in ResultEncoder(ensure_ascii=False, allow_nan=False).iterencode(scope["result"]):
+        for chunk in ResultEncoder(ensure_ascii=False, allow_nan=False).iterencode(sanitized):
             size += len(chunk.encode("utf-8"))
             if size > MAX_RESULT_BYTES:
                 return {"status": "error", "error": "analysis_output_limit", "logs": log.getvalue(), "logs_truncated": log.truncated}

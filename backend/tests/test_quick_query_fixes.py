@@ -257,3 +257,43 @@ async def test_resolved_local_tool_retry_does_not_mark_partial_tool_failure(tmp_
     assert event["quality"]["reasons"] == []
 
 
+@pytest.mark.asyncio
+async def test_unresolved_local_compute_failure_does_not_mark_missing_sources():
+    from backend.agent_runtime import finalize
+    from backend.agent_runtime.data import RunData
+
+    data = RunData("u1", "s1", "r2", "NVDA")
+    data.save = lambda: None  # type: ignore[method-assign]
+    rt = SimpleNamespace(
+        report_title=None,
+        report_revision=None,
+        root_content="英伟达分析已完成。",
+        reviews=[],
+        data=data,
+        registry=SimpleNamespace(
+            attempts=[
+                {"name": "get_stock_price", "inputs": {"ticker": "NVDA"}, "status": "ok"},
+                {"name": "search", "inputs": {"query": "NVDA old"}, "status": "error"},
+                {"name": "search", "inputs": {"query": "NVDA latest"}, "status": "ok"},
+                {"name": "run_python", "inputs": {"code": "1/0"}, "status": "error"},
+            ]
+        ),
+        unknown_artifact_refs=[],
+        observed_tickers=["NVDA"],
+        actions={},
+        tool_count=4,
+        session_id="s1",
+        ui_context={},
+        context=SimpleNamespace(run_id="r2", owner="u1", usage=SimpleNamespace(summary=lambda: {})),
+        model=SimpleNamespace(config=SimpleNamespace(model="gpt-6.1-terra")),
+        accepting_instructions=True,
+        drain=lambda _agent_id: [],
+    )
+    sink = SimpleNamespace(message_id="m2", snapshot=lambda: {"blocks": [], "artifacts": []})
+    event = await finalize.completed_event(rt, {"stopped": "completed"}, sink, SimpleNamespace())
+    codes = {reason["code"] for reason in event["quality"]["reasons"]}
+    assert "partial_tool_failure" not in codes
+    assert codes == {"partial_compute_failure"}
+
+
+

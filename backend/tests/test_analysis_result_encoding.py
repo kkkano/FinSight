@@ -68,7 +68,31 @@ def test_existing_numpy_and_timestamp_result_encoding_is_preserved(execute_resul
     assert type(output["result"]["difference"]) is int
 
 
-@pytest.mark.parametrize("value", ["nan", "inf", "-inf"])
+def test_dataframe_and_nested_nan_values_convert_to_json_null(execute_result):
+    output = execute_result("""
+df = pd.DataFrame({
+    'date': [pd.Timestamp('2026-07-24'), pd.NaT],
+    'close': [100.0, 102.0],
+})
+df['ma2'] = df['close'].rolling(2, min_periods=2).mean()
+result = {
+    'rows': df,
+    'missing_scalar': np.nan,
+    'missing_pd': pd.NA,
+}
+""")
+    assert output["status"] == "ok", output
+    assert output["result"] == {
+        "rows": [
+            {"date": "2026-07-24T00:00:00", "close": 100.0, "ma2": None},
+            {"date": None, "close": 102.0, "ma2": 101.0},
+        ],
+        "missing_scalar": None,
+        "missing_pd": None,
+    }
+
+
+@pytest.mark.parametrize("value", ["inf", "-inf"])
 def test_dataframe_nonfinite_values_remain_rejected(execute_result, value):
     output = execute_result(f"result = pd.DataFrame({{'value': [float('{value}')]}})")
     assert output["status"] == "error"

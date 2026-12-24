@@ -11,6 +11,7 @@ import { zh } from '../locales/zh';
 import { researchFailureMessage } from '../store/researchStream';
 import { useDashboardStore } from '../store/dashboardStore';
 import { useStore } from '../store/useStore';
+import { safeLocalStorageSet } from '../store/storage';
 import { useModelSelectionStore } from '../store/modelSelection';
 import { TICKER_PATTERN } from '../utils/ticker';
 import { AiDisclaimer } from './common/AiDisclaimer';
@@ -46,11 +47,23 @@ interface ChatInputProps {
   onDashboardRequest?: (symbol: string) => void;
 }
 
+const COMPOSER_FOOTNOTE_HIDDEN_KEY = 'finsight-hide-composer-footnote';
+
+const readFootnoteHidden = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(COMPOSER_FOOTNOTE_HIDDEN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+};
+
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDashboardRequest }) => {
   const [input, setInput] = useState('');
   const [sendingInstruction, setSendingInstruction] = useState(false);
   const [outputMode, setOutputMode] = useState<'chat' | 'investment_report'>('chat');
+  const [footnoteHidden, setFootnoteHidden] = useState<boolean>(readFootnoteHidden);
   const isChatLoading = useStore((state) => state.isChatLoading);
   const modelMetadata = useModelSelectionStore((state) => state.metadata);
   const unsupportedModel = modelMetadata?.native_tool_calls === false || modelMetadata?.supports_tools === false || modelMetadata?.capability_status === 'unsupported';
@@ -154,7 +167,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
   }, [canGenerateReport, outputMode]);
 
   return (
-    <div className={`chat-composer ${styles.composerOuter}`}>
+    <div className={`chat-composer ${styles.composerOuter} ${footnoteHidden ? styles.composerOuterCompact : ''}`}>
       {!hasUserMessages && !isChatLoading && (
         <div className={styles.starterGrid} aria-label="快捷研究模板">
           {suggestions.map((suggestion) => (
@@ -313,10 +326,29 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
           )}
         </div>
       </div>
-      <div className={`${styles.composerFootnote} max-lg:hidden`}>
-        <span>{isChatLoading ? 'Enter 追加要求 · Esc 停止' : 'Enter 发送 · Shift + Enter 换行 · / 选择技能'}</span>
-        <AiDisclaimer variant="compact" />
-      </div>
+      {!footnoteHidden && (
+        <div className={styles.composerFootnote} data-testid="composer-footnote">
+          <span className={styles.composerKeyboardHint}>
+            {isChatLoading ? 'Enter 追加要求 · Esc 停止' : 'Enter 发送 · Shift + Enter 换行 · / 选择技能'}
+          </span>
+          <div className={styles.composerFootnoteMeta}>
+            <AiDisclaimer variant="compact" />
+            <button
+              type="button"
+              data-testid="composer-footnote-dismiss"
+              className={styles.composerFootnoteDismiss}
+              onClick={() => {
+                setFootnoteHidden(true);
+                safeLocalStorageSet(COMPOSER_FOOTNOTE_HIDDEN_KEY, 'true');
+              }}
+              aria-label="不再显示底部提示"
+              title="不再显示底部提示"
+            >
+              不再显示
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

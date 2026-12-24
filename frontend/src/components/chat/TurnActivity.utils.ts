@@ -20,11 +20,16 @@ export const activityText = (value: unknown, errorCode?: string) => publicNotice
 export const fieldLabels: Record<string, string> = {
   ticker: '标的', symbol: '代码', query: '查询', task: '研究任务', role: '研究角色',
   period: '期间', interval: '周期', start_date: '起始日期', end_date: '结束日期', limit: '数量上限',
-  days_ahead: '未来天数', expiry: '到期日', indicator: '指标', tickers: '标的',
-  name: '名称', title: '标题', description: '说明', summary: '摘要',
+  days_ahead: '未来天数', expiry: '到期日', indicator: '指标', indicators: '技术指标', warmup_bars: '预热窗口',
+  tickers: '标的', endpoint: '数据接口', table: '数据表', columns: '数据列',
+  chart_type: '图表类型', default_range: '展示区间', scale: '坐标轴', diagram_mode: '图解模式',
+  metrics: '计算指标', sessions: '交易日数', statement: '报表类型', frequency: '频率',
+  name: '名称', title: '标题', description: '说明', summary: '摘要', alt: '图解说明', caption: '图注',
   source: '来源', sources: '来源', provider: '服务来源', data_source: '数据来源', tool: '工具', tool_name: '工具', url: '链接', as_of: '数据时间', date: '日期',
-  price: '价格', currency: '货币', value: '数值', unit: '单位', result_count: '结果数量',
+  price: '价格', currency: '货币', value: '数值', unit: '单位', result_count: '结果数量', row_count: '总行数',
+  score: '评分', rating: '评级', revision_signal: '预期修正',
   data: '数据', result: '结果', rows: '数据行', enabled: '已启用', tools: '工具',
+  steps: '研究步骤', tasks: '委派任务', agents: '参与角色',
   reason: '原因', limitations: '限制',
   content: '原文片段', headline: '标题', snippet: '摘要', published_at: '发布时间', published_date: '发布时间',
   preview: '资料摘要',
@@ -177,8 +182,40 @@ export function detailRows(value: unknown, prefix = '', field = ''): Array<{ lab
     detailRows(item, [prefix, fieldLabels[key] || key].filter(Boolean).join(' · '), key)).slice(0, 10);
   if (typeof value === 'string' && /^(?:h_|dataset_)[a-z0-9_-]+$/i.test(value)) return [];
   const displayed = typeof value === 'string' && ['source', 'provider', 'data_source'].includes(field) ? sourceDisplayName(value)
-    : typeof value === 'string' && ['title', 'name', 'tool', 'tool_name', 'tools', 'enabled'].includes(field) ? sourceTitleDisplayName(value)
-      : typeof value === 'boolean' ? value ? '是' : '否' : String(value);
+    : typeof value === 'string' && field === 'role' ? getAgentDisplayName(value)
+      : typeof value === 'string' && ['title', 'name', 'tool', 'tool_name', 'tools', 'enabled'].includes(field) ? sourceTitleDisplayName(value)
+        : typeof value === 'boolean' ? value ? '是' : '否' : String(value);
   const safe = field === 'summary' || field === 'reason' || !field ? activityText(displayed) : publicResearchText(displayed);
   return safe ? [{ label: prefix, value: safe }] : [];
+}
+
+export function normalizeDetailValue(value: unknown): unknown {
+  const decode = (raw: unknown): unknown => {
+    if (typeof raw === 'string' && /^[\s]*[{[]/.test(raw)) {
+      try { return previewValue(JSON.parse(raw)); } catch { return raw; }
+    }
+    return raw;
+  };
+  let decoded = decode(value);
+  if (decoded && typeof decoded === 'object' && !Array.isArray(decoded) && 'content' in decoded) {
+    const content = decode((decoded as Record<string, unknown>).content);
+    if (content && typeof content === 'object') {
+      decoded = { ...decoded, content: 'output' in content ? content.output : content };
+    }
+  }
+  return decoded;
+}
+
+export function extractDetailArticles(decoded: unknown): Record<string, unknown>[] {
+  const record = decoded && typeof decoded === 'object' && !Array.isArray(decoded) ? decoded as Record<string, unknown> : {};
+  const candidate = Array.isArray(decoded) ? decoded : record.news || record.articles || record.results || record.content || record.preview;
+  return Array.isArray(candidate) ? candidate.filter((item): item is Record<string, unknown> =>
+    Boolean(item && typeof item === 'object' && (text(item.title) || text(item.headline)) && /^https?:\/\//.test(text(item.url)))) : [];
+}
+
+export function hasRenderableDetail(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return false;
+  if (typeof value === 'object' && Object.keys(value).length === 0) return false;
+  const decoded = normalizeDetailValue(value);
+  return extractDetailArticles(decoded).length > 0 || detailRows(decoded).length > 0;
 }

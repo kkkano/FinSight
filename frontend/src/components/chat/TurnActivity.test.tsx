@@ -299,5 +299,31 @@ describe('turn activity projection', () => {
     expect(visible).not.toMatch(/twelve_data|market_chart|get_stock/);
   });
 
+  it('omits empty parameter and result sections instead of rendering no-more-fields placeholders', () => {
+    const [failedCompute] = buildTurnActivities([step('tool.failed', {
+      name: 'run_python',
+      inputs: { code: 'result = 1 / 0', handles: ['h_e180ba68cf119a0c7c'] },
+      output_preview: { status: 'error', error: 'analysis_code_or_result_invalid', summary: '计算出错：数据格式或数值不符合这项计算。' },
+      display: {
+        status: 'error',
+        error: { code: 'analysis_code_or_result_invalid', user_message: '计算出错：数据格式或数值不符合这项计算。', suggestion: '请检查字段名、数据类型及无穷大数值后重试。' },
+      },
+    })], false);
+    const computeHtml = renderToStaticMarkup(<ActivityRow row={failedCompute} />);
+    expect(computeHtml).not.toContain('未提供更多字段');
+    expect(computeHtml).not.toContain('font-medium">参数</p>');
+    expect(computeHtml).toContain('计算出错：数据格式或数值不符合这项计算。');
+
+    const [internalOnly] = buildTurnActivities([step('tool.result', {
+      name: 'spawn_agents',
+      inputs: { tasks: [{ role: 'news_agent', task: '核对最新财报新闻', handles: ['h_123'] }] },
+      output_preview: { data_refs: ['h_456'], artifact_ids: ['chart_1'] },
+    })], false);
+    const internalHtml = renderToStaticMarkup(<ActivityRow row={internalOnly} />);
+    expect(internalHtml).not.toContain('未提供更多字段');
+    expect(internalHtml).toContain('核对最新财报新闻');
+    expect(internalHtml).not.toContain('font-medium">结果</p>');
+  });
+
 });
 

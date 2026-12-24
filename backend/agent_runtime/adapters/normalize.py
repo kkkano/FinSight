@@ -81,9 +81,12 @@ def _sources(raw, name):
 def error_result(name, code, raw=None, *, retryable=False):
     info = error_info("tool_timeout" if code == "provider_timeout" else code)
     notes = raw.get("notes") if name == "get_economic_events" and isinstance(raw, dict) else None
+    user_message = info["reason"]
+    if name == "run_analysis_code" and isinstance(raw, dict) and isinstance(raw.get("summary"), str) and raw["summary"].strip():
+        user_message = raw["summary"].strip()
     return ToolResult(status="error", kind=TOOL_KINDS[name], data=deepcopy(raw),
         notes=[note for note in notes if isinstance(note, str)] if isinstance(notes, list) else [],
-        error=ToolError(code=safe_code(code), user_message=info["reason"], retryable=retryable,
+        error=ToolError(code=safe_code(code), user_message=user_message, retryable=retryable,
                         suggestion=info["recovery_action"]))
 
 

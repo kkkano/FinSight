@@ -14,7 +14,10 @@ import { ModelPickerButton } from '../settings/ModelPickerButton';
 import { SourceIcon } from '../source/SourceIcon';
 import { publicResearchText, sourceHref } from '../source/EvidenceSources.utils';
 import { zh } from '../../locales/zh';
-import { type Activity, activityText, text, previewValue, buildTurnActivities, isActivityVisible, detailRows } from './TurnActivity.utils';
+import {
+  type Activity, activityText, text, buildTurnActivities, isActivityVisible, detailRows,
+  normalizeDetailValue, extractDetailArticles, hasRenderableDetail,
+} from './TurnActivity.utils';
 
 const toolIcons: Record<string, LucideIcon> = {
   get_stock_historical_data: ChartCandlestick, get_technical_snapshot: ChartNoAxesCombined,
@@ -24,28 +27,12 @@ const toolIcons: Record<string, LucideIcon> = {
   update_plan: ListChecks, get_company_info: Building2, get_performance_comparison: ChartColumn,
 };
 
-function decodedDetail(value: unknown): unknown {
-  if (typeof value === 'string' && /^[\s]*[{[]/.test(value)) {
-    try { return previewValue(JSON.parse(value)); } catch { return value; }
-  }
-  return value;
-}
-
 const hasDetail = (value: unknown) => value !== undefined && value !== null && value !== ''
   && (typeof value !== 'object' || Object.keys(value).length > 0);
 
 function DetailValue({ value }: { value: unknown }) {
-  let decoded = decodedDetail(value);
-  if (decoded && typeof decoded === 'object' && !Array.isArray(decoded) && 'content' in decoded) {
-    const content = decodedDetail((decoded as Record<string, unknown>).content);
-    if (content && typeof content === 'object') {
-      decoded = { ...decoded, content: 'output' in content ? content.output : content };
-    }
-  }
-  const record = decoded && typeof decoded === 'object' && !Array.isArray(decoded) ? decoded as Record<string, unknown> : {};
-  const candidate = Array.isArray(decoded) ? decoded : record.news || record.articles || record.results || record.content || record.preview;
-  const articles = Array.isArray(candidate) ? candidate.filter((item): item is Record<string, unknown> =>
-    Boolean(item && typeof item === 'object' && (text(item.title) || text(item.headline)) && /^https?:\/\//.test(text(item.url)))) : [];
+  const decoded = normalizeDetailValue(value);
+  const articles = extractDetailArticles(decoded);
   if (articles.length) return <ul className={styles.resultArticles}>{articles.slice(0, 5).map((article, index) => <li key={index}>
     <a href={text(article.url)} target="_blank" rel="noopener noreferrer">{text(article.title) || text(article.headline)}</a>
     <div className="text-xs text-t-text3">{[text(article.source) && sourceDisplayName(text(article.source)),
@@ -53,7 +40,7 @@ function DetailValue({ value }: { value: unknown }) {
     {activityText(article.snippet || article.summary) && <p>{activityText(article.snippet || article.summary)}</p>}
   </li>)}</ul>;
   const rows = detailRows(decoded);
-  if (!rows.length) return <p className="text-t-text3">{zh.chat.noMoreFields}</p>;
+  if (!rows.length) return null;
   return <dl className={styles.detailPairs}>{rows.map((row, index) => <div key={index}
     className={`${styles.detailPair} ${!row.label || row.value.length > 100 || /\n|\\n/.test(row.value) ? styles.detailWide : ''}`}>
     {row.label && <dt>{row.label}</dt>}<dd>{/^https?:\/\/\S+$/.test(row.value)
@@ -91,8 +78,11 @@ export function ActivityRow({ row, children }: { row: Activity; children?: React
   const delayReported = Array.isArray(detail.limitations) && detail.limitations.includes('行情延迟未知，不保证实时。');
   const summary = [row.summary, row.status === 'partial' && switched, row.status === 'fallback' && provider,
     missing, row.status === 'done' && display?.degraded_quality && '不保证实时'].filter(Boolean).join(' · ');
-  const hasRecordedDetails = hasDetail(detail.inputs) || hasDetail(detail.output_preview) || hasDetail(detail.sources)
-    || Boolean(detail.reason || detail.error_code || detail.task || detail.limitations || display?.key_facts?.length
+  const showInputs = hasRenderableDetail(detail.inputs);
+  const showOutputPreview = !detail.display?.key_facts?.length && hasRenderableDetail(detail.output_preview);
+  const showLimitations = hasRenderableDetail(detail.limitations);
+  const hasRecordedDetails = showInputs || showOutputPreview || hasDetail(detail.sources)
+    || Boolean(detail.reason || detail.error_code || detail.task || showLimitations || display?.key_facts?.length
       || provider || switched || missing || display?.degraded_quality || display?.recovery_links?.length);
   const localizedError = !detail.reason && detail.error_code && Object.hasOwn(zh.errors, detail.error_code)
     ? researchFailureMessage({ error_code: detail.error_code }) : '';
@@ -126,15 +116,15 @@ export function ActivityRow({ row, children }: { row: Activity; children?: React
         <p className="whitespace-pre-wrap break-words">{failure}</p>
       </div>}
       {detail.recovery_action && <div><p className="mb-1 font-medium">建议</p><p>{detail.recovery_action}</p></div>}
-      {(hasDetail(detail.inputs) || hasDetail(detail.output_preview) || Boolean(detail.display?.key_facts?.length)) && <div className={styles.toolPreview}>
-        {hasDetail(detail.inputs) && <div><p className="mb-1 font-medium">参数</p><DetailValue value={detail.inputs} /></div>}
+      {(showInputs || showOutputPreview || Boolean(detail.display?.key_facts?.length)) && <div className={styles.toolPreview}>
+        {showInputs && <div><p className="mb-1 font-medium">参数</p><DetailValue value={detail.inputs} /></div>}
         {detail.display?.key_facts?.length ? <div><p className="mb-1 font-medium">结果</p><dl className={styles.detailPairs}>
           {detail.display.key_facts.map((fact, index) => <div className={styles.detailPair} key={`${fact.label}:${index}`}>
             <dt>{fact.label}</dt><dd><DetailValue value={fact.value} /></dd>
-          </div>)}</dl></div> : hasDetail(detail.output_preview) && <div><p className="mb-1 font-medium">结果</p><DetailValue value={detail.output_preview} /></div>}
+          </div>)}</dl></div> : showOutputPreview && <div><p className="mb-1 font-medium">结果</p><DetailValue value={detail.output_preview} /></div>}
       </div>}
       {hasDetail(detail.sources) && <div><p className="mb-1 font-medium">来源</p><SourceDetails value={detail.sources} /></div>}
-      {detail.limitations !== undefined && <div><p className="mb-1 font-medium">数据限制</p><DetailValue value={detail.limitations} /></div>}
+      {showLimitations && <div><p className="mb-1 font-medium">数据限制</p><DetailValue value={detail.limitations} /></div>}
       {display?.recovery_links?.map((link) => <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer"
         className={`${styles.articleLink} block`}>{link.title}</a>)}
       {!hasRecordedDetails && row.kind === 'tool' && <p className="text-t-text3">{row.status === 'running' ? zh.chat.waitingResult : zh.chat.noSavedDetails}</p>}

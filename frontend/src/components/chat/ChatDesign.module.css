@@ -79,7 +79,8 @@
 .progressText p:last-child { margin-bottom: 0; }
 
 /* 输入区 */
-.composerOuter { position: relative; padding: 0 24px 24px; background: var(--t-bg); }
+.composerOuter { position: relative; padding: 0 24px 20px; background: var(--t-bg); transition: padding-bottom .15s ease; }
+.composerOuterCompact { padding-bottom: 12px; }
 .composerOuter::before { content: ''; position: absolute; left: 0; right: 0; top: -28px; height: 28px; background: linear-gradient(to bottom, transparent, var(--t-bg)); pointer-events: none; }
 .composer { position: relative; max-width: var(--t-chat-max, 780px); margin: 0 auto; border: 1px solid var(--t-line-2); border-radius: 16px; background: var(--t-surface); box-shadow: var(--t-shadow-card); padding: 12px 12px 10px 16px; transition: border-color .15s ease, box-shadow .15s ease; }
 .composer:focus-within { border-color: rgb(var(--t-accent) / .55); box-shadow: 0 0 0 3px rgb(var(--t-accent) / .10), var(--t-shadow-card); }
@@ -96,7 +97,16 @@
 :global(:root.dark) .composerSend { color: var(--t-bg); }
 .composerSend:disabled { opacity: .38; cursor: not-allowed; }
 .composerStop { color: var(--t-bg); background: var(--t-text); }
-.composerFootnote { max-width: var(--t-chat-max, 780px); margin: 8px auto 0; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--t-text-3); font-size: 11.5px; }
+.composerFootnote { max-width: var(--t-chat-max, 780px); margin: 8px auto 0; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 8px; color: var(--t-text-3); font-size: 11.5px; }
+.composerKeyboardHint { flex-shrink: 0; }
+.composerFootnoteMeta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.composerFootnoteDismiss { padding: 1px 6px; border: 1px solid var(--t-line); border-radius: 5px; background: transparent; color: var(--t-text-3); font-size: 11px; line-height: 1.4; cursor: pointer; flex-shrink: 0; transition: background-color .15s ease, color .15s ease, border-color .15s ease; }
+.composerFootnoteDismiss:hover { background: var(--t-hover); color: var(--t-text-2); border-color: var(--t-line-2); }
+@media (max-width: 767px) {
+  .composerKeyboardHint { display: none; }
+  .composerFootnote { margin-top: 6px; justify-content: center; }
+  .composerFootnoteMeta { margin-left: 0; justify-content: center; }
+}
 
 /* 回到最新：零高占位，不再顶掉内容 */
 .jumpWrap { position: sticky; bottom: 12px; z-index: 10; height: 0; display: flex; justify-content: center; pointer-events: none; }
@@ -166,7 +176,8 @@
 
 /* 窄屏 */
 @media (max-width: 639px) {
-  .composerOuter { padding: 0 16px 16px; }
+  .composerOuter { padding: 0 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .composerOuterCompact { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
   .userBubble { max-width: 90%; }
   .process { margin-left: 5px; padding-left: 8px; }
   .process :global(.tool-activity-row) { grid-template-columns: 16px auto minmax(0,1fr) auto 14px; column-gap: 6px; }
