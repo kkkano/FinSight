@@ -6,12 +6,12 @@
 
 | 范围 | 当前事实 |
 |---|---|
-| 生产版本 | `storage-fix-20261224-5eaeac22`，前端提交 `5eaeac22`（`finsight-frontend:storage-fix-20261224-5eaeac22`，`3d54e8db26f7`）；隔离计算 `hotfix-compute-20261223-a1ec489b`（`finsight-compute-job:hotfix-compute-20261223-a1ec489b`，`b359ad2c299d`；`finsight-compute-dispatcher:hotfix-compute-20261223-a1ec489b`，`e955027f4a83`）；后端维持 `quick-query-fix-20261223-d0cc3c66`（`1d3dcace4370`，线上配置 `FINSIGHT_DISABLED_MODELS=stepfun:step-5-preview,stepfun-api:step-5-preview`）。`finsight-current`、公网 `app-version.json` 与生产回执 `rollout-storage-fix-20261224-5eaeac22.json` 一致 |
-| 本次变更 | 1）前端彻底禁止将 SVG / ECharts `blocks`、`report`、`thinking`、`evidence_pool`、`priceLevels`、`requestSnapshot` 写入浏览器 `localStorage`（仅存轻量正文并标记 `serverPayloadPending`，同标签页从内存缓存无损切换，刷新后由服务端 PostgreSQL 自动回填），叠加 `safeLocalStorageSet` 配额自动回收与 fail-open 保护，彻底解决 `QuotaExceededError` 阻塞登录问题；2）线上 `compute-job-image` 更新至含最新 `backend/analysis_worker/` 5 文件版本（`uid=65532`，`0444` 权限），并通过 `finsight-backend -> compute-dispatcher -> compute-job` 端到端实测 |
-| 立即回滚 | 上一发布目录 `hotfix-compute-20261223-a1ec489b`（前端 `509e84926a96`）、`quick-query-fix-20261223-d0cc3c66`（后端 `1d3dcace4370`、前端 `c6b189cecea7`）与旧计算镜像 `finsight-compute-job:agentic-dataframe-20261114` 均完整保留，可随时切回 |
-| 本地与 CI 门禁 | 提交 `a1ec489b` 的 [CI 51489057966](https://github.com/kkkano/FinSight/actions/runs/51489057966) 全 8 阶段绿灯（Stage 1~8 全部通过，含后端 `tests/agent_eval/` 1330/1330 与前端 Playwright E2E）；本次前端提交 `5eaeac22` 本地通过 ESLint（0 错误）、前端全量单测 86 文件 635/635、`tsc -b && vite build` 及 Playwright `conversation-persistence.spec.ts` + `client-cache-recovery.spec.ts` 9/9 |
-| 线上验收 | 公网 `https://finsight-ai.chat/app-version.json` 命中 `storage-fix-20261224-5eaeac22`，`/welcome` 200、`/dashboard/GOOGL` 200、`https://api.finsight-ai.chat/readyz` 200、匿名 `POST /api/execute` 401；隔离计算作业实测返回 `status="ok"`、`warmup={"ma20":true,"ma50":true}`、`allocated_memory_mb=256`、`duration_ms=1566`，dispatcher `/health` `ready=true` / `can_accept_job=true`；`finsight-backend`、`finsight-postgres`、`finsight-prediction-watchdog-1` 未重建，根分区可用 7.4G（81%） |
-| 验收范围 | 本次记录覆盖前端 `localStorage` 根治发布、线上 `compute-job-image` 升级端到端实测、公网健康探针与全 8 阶段 CI 绿灯核验 |
+| 生产版本 | `roi-hardening-20261224-41d3799a`，应用提交 `41d3799a` 已推送 `main`。后端 `50001ada9fd9`、前端 `c38fbb18c90d`、compute job `adc24d76a7ab`；dispatcher 代码镜像沿用 `e955027f4a83`，仅更新 job 引用。`finsight-current`、公网 `app-version.json` 与生产回执 `rollout-roi-hardening-20261224-41d3799a.json` 一致。默认模型、失效 StepFun 停用配置与认证配置保持原样 |
+| 本次变更 | 一并交付 95 个源码、配置和测试文件：上下文压缩与证据绑定、会话删除和同步竞态修复、模型/推理档位与移动端上下文 UI、Worker 健康探测；补齐严格单候选编号/数量、工具 ID 唯一性及连续重试恢复；修复测试导入、浮点断言、发布契约并补齐 CI。计算 job 同步 `b1f91f72` 的 NaN → JSON null 修复，保留 `uid=65532`、源文件 `0444` |
+| 立即回滚 | 上一发布目录 `storage-fix-20261224-5eaeac22` 及其完整安全配置保留：backend `1d3dcace4370`、frontend `3d54e8db26f7`、compute job `b359ad2c299d`、dispatcher `e955027f4a83`。按组件顺序恢复旧配置与镜像，验证就绪后切回软链接；不回退数据库 |
+| 本地与 CI 门禁 | [应用提交 CI 51611483362](https://github.com/kkkano/FinSight/actions/runs/51611483362) 八阶段全部通过，含真实 PostgreSQL 契约、非超级用户 RLS、双检索门禁与 E2E。本地后端/Eval/RAG/Unit `2702 passed / 51 skipped / 0 failed`，前端 87 文件 `660 passed`、ESLint、类型检查、生产构建通过；Chrome `137 passed / 1 skipped`，补齐 build fixture 后该用例 `1 passed`，总计 138 项通过。镜像 248 个源码摘要及 27 个冻结预测文件核对通过 |
+| 线上验收 | 公网及同源 `/readyz` 均 `ready=true / failed_components=[]`，构建号一致，`/welcome`、`/dashboard/GOOGL` 200，匿名生成和历史读取 401；HTML、SW、manifest、版本文件均 `no-cache, no-store, must-revalidate`。真实登录 profile、会话摘要、正文及图表块读取 200。backend → dispatcher → job 实测返回 `[{"value":1.0,"warmup":null},{"value":null,"warmup":2.0}]`，耗时 2218ms、额度 256MiB。前后端/dispatcher healthy、零重启、无 OOM；PostgreSQL 与 prediction-watchdog 容器 ID 未变，schema 仍 `20261003_0006`，磁盘可用约 7.2GiB |
+| 验收范围 | 新增真实模型/SSE/保存/同 run 回放烟测因已有研究占用返回 `root_capacity_exhausted`，未打断当前研究，不计作通过；登录与既有历史读取、隔离计算和公网就绪已通过。完整真实研究及 24 小时观察仍待补，不以 CI 或健康检查替代 |
 
 ### 历史生产发布（2026-12-23 / 2026-12-19）
 
@@ -179,7 +179,7 @@ compute `/health` 分别报告 `ready/error/available_memory_mb/job_memory_mb/ca
 
 计算与参数错误的模型投影保留受限 `code_error`、真实参数 schema、可用数据表与必填参数；界面只显示安全摘要，不展示原始日志/堆栈。可选 `table` 省略/null/空串表示未指定，多表仍要求明确选择。
 
-需要返回的结果必须赋给 `result`；只 print 返回 `analysis_result_missing`，应查看日志并修改代码后再按剩余预算尝试。编码器将 NumPy 标量经 `item()` 转为原生值、将 `pd.Timestamp` 转为 ISO 时间字符串，再形成原生 JSON 结果；DataFrame 通过 `to_dict(orient="records")` 转为原始行记录，默认不带索引；有意义的索引先 `reset_index()`。Series/数组仍需显式转为 JSON 列表或记录。严格 JSON、1 MiB 结果及日志上限不变，NaN/Infinity、超大结果或错误 shape 仍拒绝，不自动补零或静默改为空值。给 `render_chart` 的表格建议为 `{"rows": [...], "summary": "..."}`，多表明确选择。容量不足、OOM、超时、代码错误和日志应分开记录。
+需要返回的结果必须赋给 `result`；只 print 返回 `analysis_result_missing`，应查看日志并修改代码后再按剩余预算尝试。编码器将 NumPy 标量经 `item()` 转为原生值、将 `pd.Timestamp` 转为 ISO 时间字符串，再形成原生 JSON 结果；DataFrame 通过 `to_dict(orient="records")` 转为原始行记录，默认不带索引；有意义的索引先 `reset_index()`。Series/数组仍需显式转为 JSON 列表或记录。严格 JSON、1 MiB 结果及日志上限不变；自 `roi-hardening-20261224-41d3799a`（job `adc24d76a7ab`）起，NaN/Infinity 在编码前归一为 JSON null，保留缺失语义，不补零；超大结果或错误 shape 仍拒绝。给 `render_chart` 的表格建议为 `{"rows": [...], "summary": "..."}`，多表明确选择。容量不足、OOM、超时、代码错误和日志应分开记录。
 
 `python-20261107-a0b8e1d70e82` 已独立部署 healthy；本机、真实 Docker、生产任务和主应用联调各自保留验证范围与结果。实际分配额度和任务成功不能仅由健康状态推断。
 
