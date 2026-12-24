@@ -92,9 +92,10 @@ def available_tools(registry: ToolRegistry, agent_id: str, role: str, depth: int
             {"kind": {"type": "string", "enum": ["watchlist.add", "watchlist.remove"]},
              "ticker": {**string, "pattern": "^[A-Za-z0-9.^:-]{1,24}$"}, "note": {"type": "string", "maxLength": 1000}},
             ["kind", "ticker"], registry._propose_action)
-        add("update_plan", "多步研究时，按用户问题自拟简短、具体、用户可见的任务标题，列出计划并标明当前任务。"
-            "随资料和进度变化增删任务、更新状态，每次提交完整清单，只有实际完成的任务才标为 completed。"
-            "可与取数工具同轮调用，计划本身不会执行任务。简单问题可直接作答。",
+        add("update_plan", "仅在确实需要 3 步及以上独立研究阶段的复杂任务时调用；1–2 步可答完的简单问题不要调用。"
+            "按用户问题自拟简短、具体、用户可见的任务标题，只写入本轮确定会实际执行的步骤，严禁写入不打算做的凑数项。"
+            "可与取数工具同轮调用，计划本身不会执行任务。每完成一步及时提交完整清单更新进度，中途不再执行的步骤必须从清单移除；"
+            "只有实际完成的任务才标为 completed，输出最终回答前必须确保列出的任务全部闭环完成，禁止列出多项却只做第一步就留下 pending/in_progress 结束。",
             {"steps": {"type": "array", "maxItems": 20, "items": schema({"title": {**string, "pattern": r"\S"},
                 "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}}, ["title", "status"])}},
             ["steps"], registry._update_plan)

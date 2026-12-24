@@ -51,7 +51,12 @@ describe('侧栏最近对话', () => {
   });
 
   afterEach(() => {
-    useStore.setState({ conversationSummaries: original.conversationSummaries, sessionId: original.sessionId });
+    useStore.setState({
+      conversationSummaries: original.conversationSummaries,
+      sessionId: original.sessionId,
+      chatLoadingBySession: original.chatLoadingBySession,
+      unreadBySession: original.unreadBySession,
+    });
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -97,5 +102,24 @@ describe('侧栏最近对话', () => {
     expect(openHtml).toContain('data-testid="mobile-sidebar-backdrop"');
     expect(openHtml).toContain('data-mobile-open="true"');
     expect(openHtml).toContain('aria-label="收起导航菜单"');
+  });
+
+  it('会话进行中显示转圈、后台跑完显示未读圆点，且运行态优先于未读并过滤陈旧运行标记', () => {
+    useStore.setState({
+      conversationSummaries: [
+        { ...items[0], runStatus: 'running' },
+        { ...items[1], runStatus: 'completed' },
+        { ...items[2], runStatus: 'running' },
+      ],
+      sessionId: 'sidebar-1',
+      chatLoadingBySession: { 'sidebar-0': true, 'sidebar-2': false },
+      unreadBySession: { 'sidebar-0': true, 'sidebar-1': true },
+    });
+    const html = renderSidebar();
+    expect(html).toContain('data-session-id="sidebar-0" data-active="false" data-running="true" data-unread="false"');
+    expect(html).toContain('data-session-id="sidebar-1" data-active="true" data-running="false" data-unread="true"');
+    expect(html).toContain('data-session-id="sidebar-2" data-active="false" data-running="false" data-unread="false"');
+    expect(html.match(/data-testid="conversation-running-spinner"/g)).toHaveLength(1);
+    expect(html.match(/data-testid="conversation-unread-dot"/g)).toHaveLength(1);
   });
 });

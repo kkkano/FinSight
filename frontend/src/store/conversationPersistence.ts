@@ -631,6 +631,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
     sessionId: string,
     messages: Message[],
     previous?: ConversationSummary,
+    options?: { touchUpdatedAt?: number },
   ): ConversationSummary => {
     const visibleMessages = messages.filter((m) => m.role === 'user' || m.role === 'assistant');
     const nonWelcome = visibleMessages.filter((m) => m.id !== WELCOME_MESSAGE.id && m.content.trim());
@@ -639,7 +640,12 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
     const titleSource = firstUser?.content || latest?.content || previous?.title || zh.chat.newConversation;
     const previewSource = latest?.content || previous?.lastMessagePreview || '';
     const createdAt = previous?.createdAt || visibleMessages[0]?.timestamp || Date.now();
-    const updatedAt = latest?.timestamp || previous?.updatedAt || Date.now();
+    const latestTimestamp = latest?.timestamp || 0;
+    const touchedAt = typeof options?.touchUpdatedAt === 'number' && Number.isFinite(options.touchUpdatedAt) && options.touchUpdatedAt > 0
+      ? options.touchUpdatedAt
+      : 0;
+    const preservedUpdatedAt = previous && nonWelcome.length >= previous.messageCount ? (previous.updatedAt || 0) : 0;
+    const updatedAt = Math.max(latestTimestamp, preservedUpdatedAt, touchedAt) || previous?.updatedAt || Date.now();
     const lastAnswer = [...messages].reverse().find((message) => message.role === 'assistant' && message.id !== WELCOME_MESSAGE.id);
   
     return {
@@ -715,13 +721,14 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
     summaries: ConversationSummary[],
     sessionId: string,
     messages: Message[],
+    options?: { touchUpdatedAt?: number },
   ): ConversationSummary[] => {
     const sid = String(sessionId || '').trim();
     if (!sid) return summaries;
     const ownedSummaries = summaries.filter((item) => sessionsHaveSameOwner(item.sessionId, sid));
     const previous = ownedSummaries.find((item) => item.sessionId === sid);
     const next = [
-      buildConversationSummary(sid, messages, previous),
+      buildConversationSummary(sid, messages, previous, options),
       ...ownedSummaries.filter((item) => item.sessionId !== sid),
     ].sort((a, b) => b.updatedAt - a.updatedAt);
     persistConversationSummaries(next);
@@ -811,7 +818,8 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
           answerStatus: typeof item.answer_status === 'string' ? item.answer_status : undefined,
         };
         saved.push(summary);
-        if (!previous?.messageCount || (previous.runStatus !== 'running' && summary.updatedAt > previous.updatedAt)) merged.set(sid, summary);
+        const isLocallyRunning = Boolean(state.chatLoadingBySession[sid]);
+        if (!previous?.messageCount || (!isLocallyRunning && previous.runStatus !== 'running' && summary.updatedAt > previous.updatedAt)) merged.set(sid, summary);
       }
       const summaries = [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt);
       persistConversationSummaries(summaries);
@@ -1058,6 +1066,9 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
                   : Array.isArray(result?.blocks) ? result.blocks : localBlocks;
                 const parsedUsage = parseServerContextUsage(result?.metrics?.context_usage ?? message?.context_usage);
                 if (parsedUsage) useContextUsageStore.getState().setSessionUsage(sessionId, parsedUsage);
+                const completedAt = typeof run.completed_at === 'number' && run.completed_at > 0
+                  ? Math.max(run.completed_at * 1000, Date.now())
+                  : Date.now();
                 useStore.getState().updateMessageInSession(sessionId, pending.id, {
                   id: run.assistant_message_id || pending.id, content, isLoading: false,
                   timestamp: typeof run.created_at === 'number' && run.created_at > 0 ? run.created_at * 1000 : pending.timestamp,
@@ -1074,7 +1085,14 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
                   report: message?.report || result?.report || result?.blocked_report,
                   error: completed ? undefined : String(message?.error || content),
                   canRetry: !completed || message?.canRetry === true || result?.quality_blocked === true,
-                }, { syncBackend: false });
+                }, { syncBackend: false, completedAt });
+                const latestStore = useStore.getState();
+                const currentPath = typeof window !== 'undefined' ? (window.location?.pathname || '') : '';
+                const viewingRecovered = latestStore.sessionId === sessionId
+                  && (!currentPath || currentPath === '/' || currentPath.startsWith('/chat'));
+                if (run.status !== 'cancelled' && !viewingRecovered) {
+                  latestStore.markSessionUnread(sessionId);
+                }
                 break;
               }
               const runStartedAt = typeof run.created_at === 'number' && run.created_at > 0 ? run.created_at * 1000 : recoveryStartedAt;

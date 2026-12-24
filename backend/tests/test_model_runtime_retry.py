@@ -302,3 +302,45 @@ async def test_multi_choice_and_post_finish_deltas_are_rejected(choices):
     choice_finishes: dict[int, str] = {}
     _valid, invalid = model.record_finish_reasons(choice_finishes, choices)
     assert invalid is True
+
+
+def test_default_model_timeout_is_five_minutes(monkeypatch):
+    monkeypatch.delenv("FINSIGHT_AGENT_MODEL_TIMEOUT_SECONDS", raising=False)
+    assert model.DEFAULT_MODEL_TIMEOUT_SECONDS == 300.0
+    assert model._model_timeout_seconds() == 300.0
+    monkeypatch.setenv("FINSIGHT_AGENT_MODEL_TIMEOUT_SECONDS", "420")
+    assert model._model_timeout_seconds() == 420.0
+
+
+@pytest.mark.asyncio
+async def test_active_stream_exceeding_total_idle_timeout_completes_while_chunks_arrive():
+    class DripStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for idx, piece in enumerate(("第1段", "第2段", "第3段", "第4段")):
+                await asyncio.sleep(0.06)
+                finish = "stop" if idx == 3 else None
+                yield event({"choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": finish}]})
+            yield b"data: [DONE]\n\n"
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda _r: httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=DripStream())
+    )) as client:
+        chunks = [chunk async for chunk in ModelTransport(config(), client=client).stream(
+            [{"role": "user", "content": "长文本流式输出"}], [], timeout=0.15)]
+    text = "".join(c["choices"][0]["delta"]["content"] for c in chunks)
+    assert text == "第1段第2段第3段第4段"
+
+
+@pytest.mark.asyncio
+async def test_stalled_stream_raises_model_timeout():
+    class StalledStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield event({"choices": [{"index": 0, "delta": {"content": "半截"}, "finish_reason": None}]})
+            await asyncio.sleep(1.0)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda _r: httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=StalledStream())
+    )) as client:
+        with pytest.raises(ModelProtocolError, match="^model_timeout$"):
+            _ = [chunk async for chunk in ModelTransport(config(), client=client).stream(
+                [{"role": "user", "content": "卡死流"}], [], timeout=0.15)]

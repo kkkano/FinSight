@@ -47,7 +47,7 @@ class SecuritySettings(_DomainSettings):
     concurrency_limit_enabled: bool = Field(True, validation_alias="CONCURRENCY_LIMIT_ENABLED")
     generation_max_concurrent: int = Field(10, validation_alias="GENERATION_MAX_CONCURRENT")
     generation_max_concurrent_per_client: int = Field(
-        2, validation_alias="GENERATION_MAX_CONCURRENT_PER_CLIENT"
+        10, validation_alias="GENERATION_MAX_CONCURRENT_PER_CLIENT"
     )
     supabase_url: str = Field("", validation_alias="SUPABASE_URL")
     supabase_auth_required: bool = Field(False, validation_alias="SUPABASE_AUTH_REQUIRED")
@@ -72,7 +72,8 @@ class RuntimeSettings(_DomainSettings):
     context_window: int | None = Field(None, validation_alias="FINSIGHT_AGENT_CONTEXT_WINDOW")
     max_output_tokens: int | None = Field(None, validation_alias="FINSIGHT_AGENT_MAX_OUTPUT_TOKENS")
     max_turns: int = Field(12, ge=1, le=20, validation_alias="FINSIGHT_AGENT_MAX_TURNS")
-    token_budget: int = Field(160000, ge=0, validation_alias="FINSIGHT_AGENT_TOKEN_BUDGET")
+    token_budget: int = Field(0, ge=0, validation_alias="FINSIGHT_AGENT_TOKEN_BUDGET")
+    model_timeout_seconds: float = Field(300.0, ge=1, validation_alias="FINSIGHT_AGENT_MODEL_TIMEOUT_SECONDS")
     model_efforts: dict[str, list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]]] = Field(
         default_factory=dict, validation_alias="FINSIGHT_AGENT_MODEL_EFFORTS")
 
@@ -95,10 +96,11 @@ class RuntimeSettings(_DomainSettings):
 
 
 class LimitsSettings(_DomainSettings):
-    max_active_runs: int = Field(2, ge=1, validation_alias="FINSIGHT_AGENT_MAX_ACTIVE_RUNS")
-    model_concurrency: int = Field(2, ge=1, validation_alias="FINSIGHT_AGENT_MODEL_CONCURRENCY")
-    model_rpm: int = Field(30, ge=1, validation_alias="FINSIGHT_AGENT_RPM_LIMIT")
-    model_tpm: int = Field(250000, ge=1, validation_alias="FINSIGHT_AGENT_TPM_LIMIT")
+    max_active_runs: int = Field(10, ge=1, validation_alias="FINSIGHT_AGENT_MAX_ACTIVE_RUNS")
+    max_active_runs_per_user: int = Field(10, ge=1, validation_alias="FINSIGHT_AGENT_MAX_ACTIVE_RUNS_PER_USER")
+    model_concurrency: int = Field(6, ge=1, validation_alias="FINSIGHT_AGENT_MODEL_CONCURRENCY")
+    model_rpm: int = Field(120, ge=1, validation_alias="FINSIGHT_AGENT_RPM_LIMIT")
+    model_tpm: int = Field(2000000, ge=1, validation_alias="FINSIGHT_AGENT_TPM_LIMIT")
     min_request_interval_seconds: float = Field(0, ge=0, le=60, validation_alias="FINSIGHT_AGENT_MIN_REQUEST_INTERVAL_SECONDS")
     artifact_cache_max_mb: int = Field(512, ge=16, validation_alias="FINSIGHT_ARTIFACT_CACHE_MAX_MB")
 
@@ -202,6 +204,10 @@ def auth_settings() -> AuthSettings:
     return security_settings()
 
 
+DEFAULT_NATIVE_TIMEOUT_SECONDS = 600.0
+DEFAULT_NATIVE_REPORT_TIMEOUT_SECONDS = 900.0
+
+
 def native_budget_seconds(entry: str) -> float:
     """API注入原生预算；预测/monitor仍使用冻结的既有预算入口。"""
     if entry == "us20_forecast":
@@ -211,11 +217,26 @@ def native_budget_seconds(entry: str) -> float:
         return run_budget_seconds(entry)
     settings = runtime_settings()
     if entry == "investment_report":
-        return settings.report_timeout_seconds or settings.legacy_report_timeout_seconds
+        if settings.report_timeout_seconds is not None:
+            return settings.report_timeout_seconds
+        if "legacy_report_timeout_seconds" in settings.model_fields_set:
+            return settings.legacy_report_timeout_seconds
+        return DEFAULT_NATIVE_REPORT_TIMEOUT_SECONDS
     if entry == "brief":
-        return (settings.brief_timeout_seconds or settings.legacy_brief_timeout_seconds
-                or settings.timeout_seconds or settings.legacy_timeout_seconds)
-    return settings.timeout_seconds or settings.legacy_timeout_seconds
+        if settings.brief_timeout_seconds is not None:
+            return settings.brief_timeout_seconds
+        if settings.legacy_brief_timeout_seconds is not None:
+            return settings.legacy_brief_timeout_seconds
+        if settings.timeout_seconds is not None:
+            return settings.timeout_seconds
+        if "legacy_timeout_seconds" in settings.model_fields_set:
+            return settings.legacy_timeout_seconds
+        return DEFAULT_NATIVE_TIMEOUT_SECONDS
+    if settings.timeout_seconds is not None:
+        return settings.timeout_seconds
+    if "legacy_timeout_seconds" in settings.model_fields_set:
+        return settings.legacy_timeout_seconds
+    return DEFAULT_NATIVE_TIMEOUT_SECONDS
 
 
 class RuntimeConfigurationError(ValueError):

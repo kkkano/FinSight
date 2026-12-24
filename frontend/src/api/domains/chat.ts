@@ -161,7 +161,7 @@ async deleteConversationMessage(sessionId: string, messageId: string, expectedVe
 
     await ensureStreamResponseOk(response);
     const guarded = withStreamGuards(callbacks, opts);
-    const reconnectDelays = opts.reconnectDelaysMs ?? [1000, 4000];
+    const reconnectDelays = opts.reconnectDelaysMs ?? [1000, 3000, 6000, 10000];
     let runId = response.headers.get('X-Run-Id');
     let lastSeq = 0;
 

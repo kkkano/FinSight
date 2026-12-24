@@ -381,7 +381,7 @@ def _buffered_sse_response(
                 if not alive:
                     logger.warning("研究运行租约失效，立即中止 worker run_id=%s", run_id)
                     if run_context is not None:
-                        run_context.cancel()
+                        run_context.finish("cancelled")
                     return
             except Exception as exc:
                 logger.warning("研究运行心跳失败 run_id=%s error_type=%s", run_id, type(exc).__name__)

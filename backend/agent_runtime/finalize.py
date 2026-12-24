@@ -80,7 +80,7 @@ async def initial_answer(runtime):
 
 async def _generate_answer(runtime):
     remaining = runtime.context.remaining_seconds
-    reserve = min(REVIEW_TIMEOUT_SECONDS, remaining * .25)
+    reserve = min(REVIEW_TIMEOUT_SECONDS, remaining * .25) if should_review(runtime) else 0.0
     try:
         return await _within_budget(runtime, remaining - reserve, runtime.run_agent)
     except (TimeoutError, CapacityExceeded) as exc:

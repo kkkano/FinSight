@@ -100,7 +100,7 @@ class LeaseLimiter:
 
 class TokenReservations:
     """同一运行的并发预占；所有子 Agent 共享。"""
-    def __init__(self, maximum: int = 160000):
+    def __init__(self, maximum: int = 0):
         self.maximum = maximum
         self.spent = 0
         self.reserved = 0

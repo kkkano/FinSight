@@ -6,6 +6,7 @@ import {
   History,
   Target,
   LayoutDashboard,
+  Loader2,
   MessageSquare,
   Sun,
   Settings,
@@ -70,7 +71,7 @@ const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { currentTicker, sessionId, conversationSummaries, selectConversation, deleteConversation, startNewChat, authIdentity } = useStore();
+  const { currentTicker, sessionId, conversationSummaries, chatLoadingBySession, unreadBySession, selectConversation, deleteConversation, startNewChat, authIdentity } = useStore();
   const { activeAsset: lastDashboardAsset } = useDashboardStore();
   const { watchlist } = useWatchlist();
   const [deleting, setDeleting] = useState<{ sessionId: string; title: string } | null>(null);
@@ -116,13 +117,23 @@ const Sidebar: React.FC<SidebarProps> = ({
     const group = groups.find((item) => item.items.some((entry) => entry.sessionId === conversation.sessionId));
     const timeHint = group ? conversationTimeHint(conversation, group) : null;
     const active = conversation.sessionId === sessionId;
+    const liveLoading = chatLoadingBySession[conversation.sessionId];
+    const isRunning = Boolean(liveLoading) || (liveLoading !== false && conversation.runStatus === 'running');
+    const isUnread = !isRunning && Boolean(unreadBySession[conversation.sessionId]);
     return <div role="listitem" key={conversation.sessionId} data-testid="conversation-item"
       data-session-id={conversation.sessionId} data-active={active ? 'true' : 'false'}
+      data-running={isRunning ? 'true' : 'false'} data-unread={isUnread ? 'true' : 'false'}
       className={'group relative flex min-h-9 items-center rounded-lg transition-colors ' + (active ? 'bg-t-surface text-t-text shadow-sm ring-1 ring-t-border/70' : 'text-t-text2 hover:bg-t-hover')}>
       <button type="button" className={'flex min-w-0 flex-1 items-center gap-2 px-2.5 py-[7px] text-left text-[13px] ' + (active ? 'font-medium text-t-text' : 'text-t-text2 group-hover:text-t-text')}
         title={conversation.title} aria-current={active ? 'page' : undefined}
         onClick={() => { selectConversation(conversation.sessionId); onChatClick?.(); closeMobile(); }}>
+        {isRunning ? (
+          <Loader2 size={13} className="shrink-0 animate-spin text-t-accent" aria-hidden="true" data-testid="conversation-running-spinner" />
+        ) : isUnread ? (
+          <span className="h-2 w-2 shrink-0 rounded-full bg-t-accent" aria-hidden="true" data-testid="conversation-unread-dot" />
+        ) : null}
         <span className="min-w-0 flex-1 truncate">{cleanConversationTitle(conversation.title)}</span>
+        {(isRunning || isUnread) && <span className="sr-only">{isRunning ? '进行中' : '未读'}</span>}
         {timeHint && <span className="shrink-0 text-2xs tabular-nums text-t-text3 group-hover:hidden max-lg:inline">{timeHint}</span>}
       </button>
       <button type="button" className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-t-text3 opacity-0 transition-opacity hover:bg-fin-danger/10 hover:text-fin-danger group-hover:opacity-100 focus-visible:opacity-100 max-lg:h-9 max-lg:w-9 max-lg:opacity-100"

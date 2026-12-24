@@ -105,7 +105,7 @@ def test_retired_runtime_selector_is_not_a_settings_field(monkeypatch, retired_v
     runtime = module.validate_startup_settings(check_storage=False)["runtime"]
     assert "research_runtime" not in module.RuntimeSettings.model_fields
     assert "research_runtime" not in runtime.model_dump()
-    assert module.native_budget_seconds("chat") == 180
+    assert module.native_budget_seconds("chat") == 600
 
 
 def test_secrets_and_dsn_do_not_appear_in_settings_repr_or_serialization(monkeypatch):
@@ -129,6 +129,24 @@ def test_startup_validation_error_has_codes_without_echoing_sensitive_inputs(mon
         module.validate_startup_settings(check_storage=False)
     assert secret not in str(captured.value) and secret not in str(captured.value.issues)
     assert any(item["code"] == "int_parsing" for item in captured.value.issues)
+
+
+def test_native_defaults_raise_concurrency_timeout_and_disable_token_budget():
+    runtime = module.runtime_settings()
+    limits = module.limits_settings()
+    security = module.security_settings()
+    assert module.native_budget_seconds("chat") == 600.0
+    assert module.native_budget_seconds("brief") == 600.0
+    assert module.native_budget_seconds("investment_report") == 900.0
+    assert runtime.token_budget == 0
+    assert runtime.model_timeout_seconds == 300.0
+    assert limits.max_active_runs == 10
+    assert limits.max_active_runs_per_user == 10
+    assert limits.model_concurrency == 6
+    assert limits.model_rpm == 120
+    assert limits.model_tpm == 2000000
+    assert security.generation_max_concurrent == 10
+    assert security.generation_max_concurrent_per_client == 10
 
 
 def test_partial_provider_and_invalid_endpoint_are_explicit_startup_errors(monkeypatch):

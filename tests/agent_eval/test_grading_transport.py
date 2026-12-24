@@ -84,14 +84,14 @@ def test_evaluation_relaxes_network_wait_without_changing_production_or_token_se
 
     async def run(model_class):
         target = Target()
-        context = RunContext(owner='grading-test', entry='judge', deadline=time.monotonic() + 360)
+        context = RunContext(owner='grading-test', entry='judge', deadline=time.monotonic() + 500)
         context.quota_checker = lambda _owner: None
         runtime = SimpleNamespace(context=context, budget=TokenReservations(160000),
             limiter=LeaseLimiter(tmp_path / 'quota.sqlite'), model=target, model_duration_seconds={})
         spec = SimpleNamespace(model=target, agent_id='judge', role='judge')
-        result = [chunk async for chunk in model_class(runtime, spec).stream([], [], timeout=240)]
+        result = [chunk async for chunk in model_class(runtime, spec).stream([], [], timeout=360)]
         assert result and runtime.budget.spent == 15 and runtime.budget.reserved == 0
 
     asyncio.run(run(EvaluationBudgetedModel))
     asyncio.run(run(BudgetedModel))
-    assert received == [240, 90]
+    assert received == [240, 300]

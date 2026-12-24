@@ -170,3 +170,36 @@ test('PNG selection clears on a new conversation and enforces format and count',
   await expect(page.getByRole('alert').filter({ hasText: '最多添加 3' })).toBeVisible();
   await expect(page.getByTestId('chat-image-attachments')).toHaveCount(0);
 });
+
+test('sidebar shows running spinner, bumps finished background chat to top with unread dot, and clears on open', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto('/chat');
+
+  await page.locator('#chat-input').fill('后台深研会话');
+  await page.getByTestId('chat-send-btn').click();
+  const bgItem = page.locator(`[data-testid="conversation-item"][data-session-id="${E2E_SESSION_ID}"]`);
+  await expect(bgItem.getByTestId('conversation-running-spinner')).toBeVisible();
+
+  await page.getByTestId('sidebar').getByRole('button', { name: '新建对话', exact: true }).click();
+  await page.evaluate(() => {
+    (window as Window & { phaseFrames?: Record<string, unknown>[] }).phaseFrames = [
+      { type: 'token', runtime_type: 'content.delta', block_id: 'fast', content: '前台快速回复' },
+      { type: 'done', response: '前台快速回复', persistence_status: 'ephemeral', run_status: 'completed' },
+    ];
+  });
+  await page.locator('#chat-input').fill('前台快问');
+  await page.getByTestId('chat-send-btn').click();
+  await expect(page.getByText('前台快速回复', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('conversation-item').first()).toContainText('前台快问');
+
+  // 等待后台会话跑完：应自动置顶到第一条并出现未读圆点，转圈消失
+  await expect(bgItem.getByTestId('conversation-running-spinner')).toHaveCount(0, { timeout: 5000 });
+  await expect(bgItem.getByTestId('conversation-unread-dot')).toBeVisible();
+  await expect(page.getByTestId('conversation-item').first()).toHaveAttribute('data-session-id', E2E_SESSION_ID);
+
+  // 点击切回查看后：未读圆点消失，仍保持置顶
+  await bgItem.getByRole('button').first().click();
+  await expect(bgItem.getByTestId('conversation-unread-dot')).toHaveCount(0);
+  await expect(page.getByTestId('conversation-item').first()).toHaveAttribute('data-session-id', E2E_SESSION_ID);
+  await expect(page.getByText('这是最终回答。', { exact: true })).toBeVisible();
+});

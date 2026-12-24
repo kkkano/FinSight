@@ -64,7 +64,7 @@ class TestConcurrencyLimiter:
 
         assert limiter.enabled is True
         assert limiter.max_global == 10
-        assert limiter.max_per_client == 2
+        assert limiter.max_per_client == 10
 
     def test_from_env_overrides(self, monkeypatch):
         monkeypatch.setenv("CONCURRENCY_LIMIT_ENABLED", "false")

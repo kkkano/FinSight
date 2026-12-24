@@ -460,7 +460,7 @@ def make_compaction_model(
     limiter: LeaseLimiter | None = None,
 ) -> BudgetedModel:
     """构造复用运行预算、供应商限速与真实 usage 记账的压缩模型调用器。"""
-    budget_max = int(budget_limit) if isinstance(budget_limit, int) and budget_limit > 0 else 160000
+    budget_max = int(budget_limit) if isinstance(budget_limit, int) and budget_limit > 0 else 0
     transport = (transport_cls or ModelTransport)(model_config)
     adapter = SimpleNamespace(
         context=run_context,

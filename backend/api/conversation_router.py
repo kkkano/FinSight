@@ -371,7 +371,7 @@ def create_conversation_router(deps: ConversationRouterDeps) -> APIRouter:
             model_cfg = resolve_model()
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
-        budget_limit = int(os.getenv("FINSIGHT_AGENT_TOKEN_BUDGET", "160000"))
+        budget_limit = int(os.getenv("FINSIGHT_AGENT_TOKEN_BUDGET", "0"))
         run_context = RunContext.create(owner=user_id, entry="compact", budget_seconds=90.0)
         run_status = "failed"
         try:

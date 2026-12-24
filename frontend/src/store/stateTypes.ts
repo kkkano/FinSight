@@ -49,7 +49,7 @@ export interface AppState {
   addMessageToSession: (sessionId: string, message: Message) => void;
   updateMessage: (id: string, patch: Partial<Message>) => void;
   updateMessageInSession: (sessionId: string, id: string, patch: Partial<Message>, options?: {
-    syncBackend?: boolean; recovery?: MessageRecoveryGuard;
+    syncBackend?: boolean; recovery?: MessageRecoveryGuard; completedAt?: number;
   }) => void;
   flushConversationSync: (sessionId: string) => Promise<boolean>;
   setConversationVersion: (sessionId: string, version: number | undefined) => void;
@@ -66,6 +66,9 @@ export interface AppState {
   setSessionLoading: (sessionId: string, loading: boolean) => void;
   isChatLoading: boolean;
   chatLoadingBySession: Record<string, boolean>;
+  unreadBySession: Record<string, boolean>;
+  markSessionUnread: (sessionId: string) => void;
+  clearSessionUnread: (sessionId: string) => void;
   chatStatusBySession: Record<string, ChatSessionStatus>;
   statusMessage: string | null;
   statusSince: number | null;

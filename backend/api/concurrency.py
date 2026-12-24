@@ -7,7 +7,7 @@ P1-6: 生成端点并发限制（全局 + 单客户端）
 （Chat / 报告执行）施加并发上限：
 
 - 全局并发上限：GENERATION_MAX_CONCURRENT（默认 10）
-- 单客户端并发上限：GENERATION_MAX_CONCURRENT_PER_CLIENT（默认 2）
+- 单客户端并发上限：GENERATION_MAX_CONCURRENT_PER_CLIENT（默认 10）
 - 开关：CONCURRENCY_LIMIT_ENABLED（默认 true）
 
 释放时机由 middleware 负责：流式响应在 body 迭代完成后释放。

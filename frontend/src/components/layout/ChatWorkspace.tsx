@@ -43,9 +43,15 @@ export function ChatWorkspace({
   const latestResearch = useStore((state) => [...state.messages].reverse().find((message) => message.role === 'assistant' && message.runId));
   const observedTickers = observedMessageTickers(latestResearch);
   const clearConversationContext = useStore((state) => state.clearConversationContext);
+  const clearSessionUnread = useStore((state) => state.clearSessionUnread);
+  const isCurrentSessionUnread = useStore((state) => Boolean(state.unreadBySession[state.sessionId]));
   const setDraft = useStore((state) => state.setDraft);
 
   const loadedDraftRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (isCurrentSessionUnread) clearSessionUnread(sessionId);
+  }, [isCurrentSessionUnread, sessionId, clearSessionUnread]);
 
   useEffect(() => {
     const nextDraft = initialDraft?.trim();

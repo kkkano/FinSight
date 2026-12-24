@@ -58,7 +58,7 @@ export const getInitialTraceViewMode = (): TraceViewMode => {
   return raw === 'user' || raw === 'expert' || raw === 'dev' ? (raw as TraceViewMode) : 'expert';
 };
 
-export type ChatSessionSlice = Pick<AppState, "messages" | "isChatLoading" | "chatLoadingBySession" | "chatStatusBySession" | "statusMessage" | "statusSince" | "executionProgress" | "currentStep" | "currentTicker" | "abortController" | "abortControllersBySession" | "agentLogs" | "agentStatuses" | "isAgentLogsPanelOpen" | "rawEvents" | "isConsoleOpen" | "traceRawEnabled" | "traceViewMode" | "traceRawShowRawJson" | "requestMetrics" | "addMessage" | "addMessageToSession" | "updateMessage" | "updateMessageInSession" | "updateLastMessage" | "removeMessage" | "setLoading" | "setSessionLoading" | "setStatus" | "setExecutionState" | "resetExecutionState" | "setTicker" | "setAbortController" | "setSessionAbortController" | "cancelChatStream" | "addAgentLog" | "updateAgentStatus" | "clearAgentLogs" | "setAgentLogsPanelOpen" | "addRawEvent" | "clearRawEvents" | "setConsoleOpen" | "setTraceRawEnabled" | "setTraceViewMode" | "setTraceRawShowRawJson" | "setRequestMetrics">;
+export type ChatSessionSlice = Pick<AppState, "messages" | "isChatLoading" | "chatLoadingBySession" | "unreadBySession" | "markSessionUnread" | "clearSessionUnread" | "chatStatusBySession" | "statusMessage" | "statusSince" | "executionProgress" | "currentStep" | "currentTicker" | "abortController" | "abortControllersBySession" | "agentLogs" | "agentStatuses" | "isAgentLogsPanelOpen" | "rawEvents" | "isConsoleOpen" | "traceRawEnabled" | "traceViewMode" | "traceRawShowRawJson" | "requestMetrics" | "addMessage" | "addMessageToSession" | "updateMessage" | "updateMessageInSession" | "updateLastMessage" | "removeMessage" | "setLoading" | "setSessionLoading" | "setStatus" | "setExecutionState" | "resetExecutionState" | "setTicker" | "setAbortController" | "setSessionAbortController" | "cancelChatStream" | "addAgentLog" | "updateAgentStatus" | "clearAgentLogs" | "setAgentLogsPanelOpen" | "addRawEvent" | "clearRawEvents" | "setConsoleOpen" | "setTraceRawEnabled" | "setTraceViewMode" | "setTraceRawShowRawJson" | "setRequestMetrics">;
 
 export const createChatSessionSlice = (services: ConversationServices, initial: {
  initialSessionId: string; initialTraceRawEnabled: boolean; initialTraceViewMode: TraceViewMode; initialTraceRawShowRawJson: boolean;
@@ -72,6 +72,8 @@ messages: getInitialMessages(initialSessionId),
 isChatLoading: false,
 
 chatLoadingBySession: {},
+
+unreadBySession: {},
 
 chatStatusBySession: {},
 
@@ -162,7 +164,12 @@ updateMessage: (id, patch) =>
       persistMessages(next, state.sessionId, { syncBackend: true });
       return {
         messages: next,
-        conversationSummaries: upsertConversationSummary(state.conversationSummaries, state.sessionId, next),
+        conversationSummaries: upsertConversationSummary(
+          state.conversationSummaries,
+          state.sessionId,
+          next,
+          { touchUpdatedAt: Date.now() },
+        ),
       };
     }),
 
@@ -214,7 +221,12 @@ updateMessageInSession: (sessionId, id, patch, options = {}) =>
       persistMessages(next, normalized, { syncBackend: finalized && options.syncBackend !== false });
       return {
         messages: isActiveSession ? next : state.messages,
-        conversationSummaries: upsertConversationSummary(state.conversationSummaries, normalized, next),
+        conversationSummaries: upsertConversationSummary(
+          state.conversationSummaries,
+          normalized,
+          next,
+          finalized ? { touchUpdatedAt: options.completedAt ?? Date.now() } : undefined,
+        ),
       };
     }),
 
@@ -337,6 +349,28 @@ setLoading: (loading) =>
       },
     })),
 
+markSessionUnread: (sessionId) =>
+    set((state) => {
+      const normalized = String(sessionId || '').trim();
+      if (!normalized || !sessionBelongsToIdentity(normalized, state.authIdentity)) return {};
+      if (state.unreadBySession[normalized]) return {};
+      return {
+        unreadBySession: {
+          ...state.unreadBySession,
+          [normalized]: true,
+        },
+      };
+    }),
+
+clearSessionUnread: (sessionId) =>
+    set((state) => {
+      const normalized = String(sessionId || '').trim();
+      if (!normalized || !state.unreadBySession[normalized]) return {};
+      const nextUnread = { ...state.unreadBySession };
+      delete nextUnread[normalized];
+      return { unreadBySession: nextUnread };
+    }),
+
 setSessionLoading: (sessionId, loading) =>
     set((state) => {
       const normalized = String(sessionId || '').trim();
@@ -347,11 +381,15 @@ setSessionLoading: (sessionId, loading) =>
             ...state.chatStatusBySession,
             [normalized]: EMPTY_CHAT_SESSION_STATUS,
           };
+      const nextUnread = loading && state.unreadBySession[normalized]
+        ? Object.fromEntries(Object.entries(state.unreadBySession).filter(([key]) => key !== normalized))
+        : state.unreadBySession;
       return {
         chatLoadingBySession: {
           ...state.chatLoadingBySession,
           [normalized]: loading,
         },
+        unreadBySession: nextUnread,
         chatStatusBySession: nextStatuses,
         isChatLoading: normalized === state.sessionId ? loading : state.isChatLoading,
         statusMessage: normalized === state.sessionId && !loading ? null : state.statusMessage,

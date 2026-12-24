@@ -47,7 +47,7 @@ class AgentRuntime:
         self._emit, self.history, self.ui_context = emit, history or [], ui_context or {}
         self.data = RunData(context.owner, session_id, context.run_id, query, require_artifact_publication=True)
         self.limiter = limiter or LeaseLimiter()
-        self.budget = TokenReservations(maximum=int(os.getenv("FINSIGHT_AGENT_TOKEN_BUDGET", "160000")))
+        self.budget = TokenReservations(maximum=int(os.getenv("FINSIGHT_AGENT_TOKEN_BUDGET", "0")))
         self.base_tools = tools if tools is not None else financial_tools()
         self.role_models = role_models or {}
         self._knowledge = None

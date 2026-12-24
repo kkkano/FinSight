@@ -180,7 +180,7 @@ class ToolRegistry:
 
     async def _fetch_financial(self, key, spec, args):
         context = self.runtime.context
-        async with self.runtime.limiter.slot("financial", context.owner, 8, timeout=context.timeout(15)):
+        async with self.runtime.limiter.slot("financial", context.owner, 16, timeout=context.timeout(30)):
             self._guard_active()
             self._started.add(key)
             if inspect.iscoroutinefunction(spec.invoke):

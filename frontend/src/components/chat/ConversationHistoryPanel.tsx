@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { MessageSquare, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Loader2, MessageSquare, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useStore, type ConversationSummary } from '../../store/useStore';
 import { conversationStatus, groupConversations } from '../../utils/conversationHistory';
@@ -16,6 +16,7 @@ const plainPreview = (text: string): string =>
 export function ConversationHistoryPanel() {
   const navigate = useNavigate();
   const conversations = useStore((state) => state.conversationSummaries);
+  const chatLoadingBySession = useStore((state) => state.chatLoadingBySession);
   const listStatus = useStore((state) => state.conversationListStatus);
   const refresh = useStore((state) => state.refreshConversationSummaries);
   const [query, setQuery] = useState('');
@@ -23,9 +24,15 @@ export function ConversationHistoryPanel() {
   const [status, setStatus] = useState('');
   const [deleting, setDeleting] = useState<ConversationSummary | null>(null);
   const tickers = [...new Set(conversations.flatMap((item) => item.tickers ?? []))].sort();
+  const resolvedStatus = (item: ConversationSummary) => {
+    const liveLoading = chatLoadingBySession[item.sessionId];
+    if (liveLoading) return { value: 'running', label: '进行中' };
+    if (liveLoading === false && item.runStatus === 'running') return { value: 'saved', label: '已保存' };
+    return conversationStatus(item);
+  };
   const groups = groupConversations(conversations.filter((item) =>
     (!query || `${item.title} ${item.lastMessagePreview} ${(item.tickers ?? []).join(' ')}`.toLowerCase().includes(query.toLowerCase()))
-    && (!ticker || item.tickers?.includes(ticker)) && (!status || conversationStatus(item).value === status)));
+    && (!ticker || item.tickers?.includes(ticker)) && (!status || resolvedStatus(item).value === status)));
   const control = 'h-9 rounded-lg border border-t-border bg-t-surface px-3 text-sm text-t-text2 transition-colors focus:border-t-accent focus:outline-none';
   const statusTone = (value: string) => {
     if (value === 'completed') return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400';
@@ -61,7 +68,7 @@ export function ConversationHistoryPanel() {
       <h2 className="mb-2 px-2.5 text-xs font-medium text-t-text3">{group.label}</h2>
       <div className="divide-y divide-t-divider rounded-xl border border-t-border bg-t-surface/70 overflow-hidden">
       {group.items.map((item) => {
-        const itemStatus = conversationStatus(item);
+        const itemStatus = resolvedStatus(item);
         return <article key={item.sessionId} className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-t-hover" data-testid="history-conversation">
         <button type="button" className="min-w-0 flex-1 text-left" onClick={() => { useStore.getState().selectConversation(item.sessionId); navigate('/chat'); }}>
           <div className="flex flex-wrap items-center gap-2"><span className="truncate text-[14px] font-medium text-t-text">{item.title}</span>
@@ -69,7 +76,7 @@ export function ConversationHistoryPanel() {
           {item.lastMessagePreview ? <p className="mt-1 truncate text-xs text-t-text3">{plainPreview(item.lastMessagePreview)}</p> : null}
           <div className="mt-1.5 flex items-center gap-2.5 text-xs text-t-text3"><time className="tabular-nums" dateTime={new Date(item.updatedAt).toISOString()}>
             {new Date(item.updatedAt).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })}</time>
-            <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusTone(itemStatus.value)}`}>{itemStatus.label}</span></div>
+            <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusTone(itemStatus.value)}`}>{itemStatus.value === 'running' && <Loader2 size={11} className="animate-spin" aria-hidden="true" />}{itemStatus.label}</span></div>
         </button>
         <button type="button" aria-label={`删除对话 ${item.title}`} className="rounded-md p-2 text-t-text3 opacity-0 transition-opacity hover:bg-fin-danger/10 hover:text-fin-danger group-hover:opacity-100 focus:opacity-100 max-lg:opacity-100"
           onClick={() => setDeleting(item)}><Trash2 size={14} /></button>

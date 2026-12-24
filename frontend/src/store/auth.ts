@@ -69,6 +69,7 @@ setAuthIdentity: (identity) => {
         conversationListStatus: 'idle',
         isChatLoading: false,
         chatLoadingBySession: {},
+        unreadBySession: {},
         chatStatusBySession: {},
         statusMessage: null,
         statusSince: null,

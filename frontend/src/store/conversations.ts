@@ -144,9 +144,13 @@ setSessionId: (sessionId) => {
         hydrateSid = normalized;
       }
       const sessionStatus = statusForSession(state.chatStatusBySession, normalized);
+      const nextUnread = state.unreadBySession[normalized]
+        ? Object.fromEntries(Object.entries(state.unreadBySession).filter(([key]) => key !== normalized))
+        : state.unreadBySession;
       return {
         sessionId: normalized,
         messages,
+        unreadBySession: nextUnread,
         conversationSummaries: needHydrate && state.conversationSummaries.some((item) => item.sessionId === normalized && item.messageCount > 0)
           ? state.conversationSummaries : upsertConversationSummary(state.conversationSummaries, normalized, messages),
         isChatLoading: Boolean(state.chatLoadingBySession[normalized]),
@@ -178,9 +182,13 @@ selectConversation: (sessionId) => {
         hydrateSid = normalized;
       }
       const sessionStatus = statusForSession(state.chatStatusBySession, normalized);
+      const nextUnread = state.unreadBySession[normalized]
+        ? Object.fromEntries(Object.entries(state.unreadBySession).filter(([key]) => key !== normalized))
+        : state.unreadBySession;
       return {
         sessionId: normalized,
         messages,
+        unreadBySession: nextUnread,
         conversationSummaries: needHydrate && state.conversationSummaries.some((item) => item.sessionId === normalized && item.messageCount > 0)
           ? state.conversationSummaries : upsertConversationSummary(state.conversationSummaries, normalized, messages),
         isChatLoading: Boolean(state.chatLoadingBySession[normalized]),
@@ -236,9 +244,13 @@ deleteConversation: (sessionId) =>
       const nextSessionStatus = statusForSession(state.chatStatusBySession, nextSessionId);
       const pendingChatHandoffContextBySession = { ...state.pendingChatHandoffContextBySession };
       delete pendingChatHandoffContextBySession[normalized];
+      const nextUnread = { ...state.unreadBySession };
+      delete nextUnread[normalized];
+      if (normalized === state.sessionId) delete nextUnread[nextSessionId];
       return {
         sessionId: nextSessionId,
         messages: nextMessages,
+        unreadBySession: nextUnread,
         conversationSummaries: nextSummaries,
         isChatLoading: normalized === state.sessionId ? Boolean(state.chatLoadingBySession[nextSessionId]) : state.isChatLoading,
         chatLoadingBySession: {

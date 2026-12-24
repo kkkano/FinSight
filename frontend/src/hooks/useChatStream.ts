@@ -181,6 +181,15 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
       ? retryMessage.runId : undefined);
 
     const isRequestSessionActive = () => useStore.getState().sessionId === requestSessionId;
+    const isViewingRequestSession = () => {
+      if (useStore.getState().sessionId !== requestSessionId) return false;
+      if (typeof window === 'undefined') return true;
+      const path = window.location?.pathname || '';
+      return !path || path === '/' || path.startsWith('/chat');
+    };
+    const markUnreadIfBackground = () => {
+      if (!isViewingRequestSession()) useStore.getState().markSessionUnread(requestSessionId);
+    };
     const streamController = new AbortController();
     let serverSaved = false;
     const updateScopedMessage = (id: string, patch: Partial<Message>, allowRecovery = false) => {
@@ -508,6 +517,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
                 }];
                 updateScopedMessage(aiMsgId, { content: EMPTY_CHAT_RESPONSE_MESSAGE, isLoading: false,
                   error: EMPTY_CHAT_RESPONSE_MESSAGE, canRetry: true, thinking: thinkingSteps });
+                markUnreadIfBackground();
                 const current = useStore.getState();
                 current.addAgentLog({ id: uuidv4(), timestamp: new Date().toISOString(), source: 'system', level: 'error', message: EMPTY_CHAT_RESPONSE_MESSAGE });
                 current.updateAgentStatus('supervisor', { status: 'error', lastMessage: EMPTY_CHAT_RESPONSE_MESSAGE });
@@ -549,6 +559,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
                 data_origin: degraded ? 'LLM' : undefined,
                 canRetry: partial,
               }, true);
+              if (!cancelled) markUnreadIfBackground();
               aiMsgId = canonicalId;
               await confirmAnswerSaved(meta?.persistence_status);
               if (degraded) {
@@ -615,6 +626,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
                 thinking: thinkingSteps,
                 canRetry: true,
               }, true);
+              markUnreadIfBackground();
               const current = useStore.getState();
               if (isRequestSessionActive()) current.setStatus(zh.chat.streamInterrupted);
               toast({ type: 'error', title: zh.chat.streamInterruptedTitle, message: failureMessage });
@@ -678,6 +690,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
           failure_detail:error instanceof Error ? error.message : String(error)} }];
       updateScopedMessage(aiMsgId, { content: fullContent || message, isLoading: false, error: message, canRetry: true,
         runStatus: 'failed', answerStatus: fullContent ? 'partial' : 'unavailable', thinking: thinkingSteps, blocks: runtimeState.blocks }, true);
+      markUnreadIfBackground();
       const current = useStore.getState();
       if (isRequestSessionActive()) current.setStatus(zh.chat.requestFailed);
       toast({ type: 'error', title: zh.chat.requestFailed, message });

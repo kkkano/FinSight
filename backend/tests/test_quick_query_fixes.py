@@ -296,4 +296,68 @@ async def test_unresolved_local_compute_failure_does_not_mark_missing_sources():
     assert codes == {"partial_compute_failure"}
 
 
+@pytest.mark.asyncio
+async def test_generate_answer_does_not_deduct_review_reserve_for_regular_chat():
+    from backend.agent_runtime import finalize
+    from backend.services.run_context import RunContext
+
+    captured_remaining: list[float] = []
+
+    class _FakeRuntime:
+        def __init__(self, report_title=None):
+            self.report_title = report_title
+            self.ui_context = {}
+            self.context = RunContext.create(owner="u1", entry="chat", budget_seconds=200.0)
+            self.root_content = ""
+            self._stream_text = ""
+
+        async def run_agent(self):
+            captured_remaining.append(self.context.remaining_seconds)
+            return {"stopped": "completed", "summary": "ok"}
+
+    chat_rt = _FakeRuntime(report_title=None)
+    await finalize._generate_answer(chat_rt)
+    report_rt = _FakeRuntime(report_title="深度报告")
+    await finalize._generate_answer(report_rt)
+
+    # 普通聊天不应白扣 25% 核查时间；正式报告需保留核查余量。
+    assert captured_remaining[0] > 190.0
+    assert captured_remaining[1] < 160.0
+
+
+def test_diagnostics_maps_model_incomplete_response_and_prompt_constrains_update_plan():
+    from pathlib import Path
+    from backend.agent_runtime.tool_catalog import available_tools
+
+    incomplete = diagnostics.error_info("model_incomplete_response")
+    assert "提前结束" in incomplete["reason"]
+    cap = diagnostics.error_info("root_capacity_exhausted")
+    assert "并发已满" in cap["reason"]
+
+    prompt = (Path(__file__).resolve().parents[1] / "agent_runtime" / "prompts" / "system.md").read_text(encoding="utf-8")
+    assert "不要调用 update_plan" in prompt
+    assert "completed" in prompt
+    assert "只做第一步" in prompt
+
+    fake_registry = SimpleNamespace(
+        runtime=SimpleNamespace(base_tools={}, ui_context={}),
+        skills=SimpleNamespace(catalog=lambda: [], guidance=lambda _id: {"content": ""}),
+        _read_data=None, _search_memory=None, _run_python=None, _artifact=None, _render_svg=None,
+        _spawn_agents=None, _propose_action=None, _update_plan=None, _mark_report=None,
+    )
+    tools = available_tools(fake_registry, "root", "research_lead", 0)
+    plan_desc = tools["update_plan"].description
+    assert "简单问题不要调用" in plan_desc
+    assert "completed" in plan_desc
+
+
+def test_same_user_can_acquire_ten_concurrent_root_leases(tmp_path):
+    limiter = LeaseLimiter(tmp_path / "quota10.sqlite")
+    leases = [limiter.acquire("root", "u1", maximum=10, owner_max=10, ttl=60) for _ in range(10)]
+    assert all(leases)
+    assert limiter.acquire("root", "u1", maximum=10, owner_max=10, ttl=60) is None
+    for lease in leases:
+        limiter.release(lease)
+
+
 

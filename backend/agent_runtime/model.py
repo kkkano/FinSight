@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 import time
 from typing import AsyncIterator
 
@@ -163,6 +164,29 @@ def _stream_completion_ok(
         return False
 
 
+DEFAULT_MODEL_TIMEOUT_SECONDS = 300.0
+
+
+def _model_timeout_seconds() -> float:
+    try:
+        return max(1.0, float(os.getenv("FINSIGHT_AGENT_MODEL_TIMEOUT_SECONDS", str(DEFAULT_MODEL_TIMEOUT_SECONDS))))
+    except ValueError:
+        return DEFAULT_MODEL_TIMEOUT_SECONDS
+
+
+async def _iter_lines_idle(response: httpx.Response, idle_timeout: float) -> AsyncIterator[str]:
+    """按流间空闲超时逐行读取 SSE；持续吐字时不被总墙钟硬切，由上层 run_context 控制总截止时间。"""
+    iterator = response.aiter_lines().__aiter__()
+    wait_seconds = max(0.1, float(idle_timeout))
+    while True:
+        try:
+            async with asyncio.timeout(wait_seconds):
+                line = await anext(iterator)
+        except StopAsyncIteration:
+            return
+        yield line
+
+
 class ModelTransport:
     def __init__(self, config: ModelConfig, *, client: httpx.AsyncClient | None = None):
         self.config = config
@@ -171,7 +195,7 @@ class ModelTransport:
 
     async def stream(self, messages: list[dict], tools: list[dict], *,
                      max_tokens: int | None = None, tool_choice=None,
-                     timeout: float = 60) -> AsyncIterator[dict]:
+                     timeout: float = DEFAULT_MODEL_TIMEOUT_SECONDS) -> AsyncIterator[dict]:
         payload = {"model": self.config.model, "messages": messages, "stream": True,
                    "max_tokens": max_tokens or self.config.max_output,
                    "stream_options": {"include_usage": True}}
@@ -192,13 +216,21 @@ class ModelTransport:
                 if remaining <= 0:
                     raise ModelProtocolError("model_timeout")
                 retry_after = None
-                async with asyncio.timeout(remaining), client.stream("POST", self.config.base_url.rstrip("/") + "/chat/completions",
-                                         headers={"Authorization": "Bearer " + self.config.api_key},
-                                         json=payload, timeout=httpx.Timeout(remaining, connect=min(15, remaining))) as response:
+                stream_cm = client.stream(
+                    "POST",
+                    self.config.base_url.rstrip("/") + "/chat/completions",
+                    headers={"Authorization": "Bearer " + self.config.api_key},
+                    json=payload,
+                    timeout=httpx.Timeout(remaining, connect=min(15, remaining)),
+                )
+                async with asyncio.timeout(remaining):
+                    response = await stream_cm.__aenter__()
+                try:
                     if response.status_code == 429 and attempt < 2:
                         from .diagnostics import clean_text
                         try:
-                            await response.aread()
+                            async with asyncio.timeout(max(0.1, deadline - time.monotonic())):
+                                await response.aread()
                             error = response.json().get("error", {})
                             self.last_provider_error = {"status": 429, "code": clean_text(str(error.get("code") or ""), 80),
                                 "message": clean_text(str(error.get("message") or ""), 300).replace(self.config.api_key, "[hidden]")}
@@ -214,7 +246,8 @@ class ModelTransport:
                     elif response.status_code != 200:
                         if self.config.effort and response.status_code in {400, 422}:
                             try:
-                                await response.aread()
+                                async with asyncio.timeout(max(0.1, deadline - time.monotonic())):
+                                    await response.aread()
                                 err_body = response.text.replace(self.config.api_key, "")
                                 if re.search(r"reasoning_effort|\beffort\b", err_body, re.I):
                                     from .model_options import record_effort_observation
@@ -232,7 +265,7 @@ class ModelTransport:
                         saw_invalid_finish = False
                         choice_finishes: dict[int, str] = {}
                         accumulated_calls: dict[int, dict] = {}
-                        async for line in response.aiter_lines():
+                        async for line in _iter_lines_idle(response, remaining):
                             if line.startswith("data:"):
                                 data_lines.append(line[5:].lstrip())
                                 continue
@@ -298,6 +331,11 @@ class ModelTransport:
                                 self.config.model, self.config.base_url, self.config.effort, supported=True,
                             )
                         return
+                except BaseException:
+                    if not await stream_cm.__aexit__(*sys.exc_info()):
+                        raise
+                else:
+                    await stream_cm.__aexit__(None, None, None)
                 if retry_after is not None:
                     yield {"runtime_retry": {"reason": "模型服务繁忙，正在等待后重试。", "retry_after_seconds": retry_after, "attempt": attempt + 1}}
                     await asyncio.sleep(retry_after)
@@ -388,7 +426,7 @@ class BudgetedModel:
         amount = await rt.budget.reserve(self.reservation_tokens(messages, tools, **kwargs))
         try:
             async with rt.limiter.slot("model", rt.context.owner,
-                    max(1, int(os.getenv("FINSIGHT_AGENT_MODEL_CONCURRENCY", "2"))),
+                    max(1, int(os.getenv("FINSIGHT_AGENT_MODEL_CONCURRENCY", "6"))),
                     timeout=rt.context.remaining_seconds, ttl=rt.context.remaining_seconds + 15):
                 spacing = max(0, float(os.getenv("FINSIGHT_AGENT_MIN_REQUEST_INTERVAL_SECONDS", "0")))
                 while spacing and await asyncio.to_thread(rt.limiter.reserve_window,
@@ -397,11 +435,12 @@ class BudgetedModel:
                     await asyncio.sleep(min(1, rt.context.remaining_seconds))
                 reservation = await asyncio.to_thread(rt.limiter.reserve_window,
                     "provider:" + self.config.provider_identity(), amount,
-                    maximum=int(os.getenv("FINSIGHT_AGENT_TPM_LIMIT", "250000")),
-                    requests=int(os.getenv("FINSIGHT_AGENT_RPM_LIMIT", "30")))
+                    maximum=int(os.getenv("FINSIGHT_AGENT_TPM_LIMIT", "2000000")),
+                    requests=int(os.getenv("FINSIGHT_AGENT_RPM_LIMIT", "120")))
                 if reservation is None:
                     raise ModelProtocolError("provider_local_quota_exhausted")
-                kwargs["timeout"] = rt.context.timeout(min(90, kwargs.get("timeout", 90)))
+                default_timeout = _model_timeout_seconds()
+                kwargs["timeout"] = rt.context.timeout(min(default_timeout, kwargs.get("timeout", default_timeout)))
                 started_network = True
                 invalid_finish = False
                 choice_finishes: dict[int, str] = {}

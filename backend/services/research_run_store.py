@@ -75,7 +75,7 @@ def terminal_status(event: dict[str, Any]) -> str:
 class PostgresResearchRunStore:
     def __init__(self, *, dsn: str | None = None, engine: Any | None = None) -> None:
         self._engine = engine if engine is not None else create_core_engine(
-            dsn=dsn, pool_size=3, max_overflow=2, pool_timeout=5, connect_args={"connect_timeout": 5},
+            dsn=dsn, pool_size=5, max_overflow=5, pool_timeout=5, connect_args={"connect_timeout": 5},
         )
 
     @contextmanager

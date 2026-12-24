@@ -79,9 +79,14 @@ async def run_agent_pipeline(*, deps, query, thread_id, run_id, run_context, ui_
                     runtime.report_title = "研究报告"
                 await sink.emit("run.accepted", {"runtime": "agent_runtime", "status": "running"})
                 # 提前占取 root 并发槽，避免并发已满时仍先消耗自动摘要模型额度。
+                max_active_runs = max(1, int(os.getenv("FINSIGHT_AGENT_MAX_ACTIVE_RUNS", "10")))
+                max_runs_per_user = min(
+                    max_active_runs,
+                    max(1, int(os.getenv("FINSIGHT_AGENT_MAX_ACTIVE_RUNS_PER_USER", str(max_active_runs)))),
+                )
                 async with runtime.limiter.slot("root", run_context.owner,
-                        max(1, int(os.getenv("FINSIGHT_AGENT_MAX_ACTIVE_RUNS", "2"))),
-                        owner_max=1, timeout=1, ttl=run_context.remaining_seconds + 30):
+                        max_active_runs,
+                        owner_max=max_runs_per_user, timeout=1, ttl=run_context.remaining_seconds + 30):
                     if prepared_history and not ui.get("retry_review_only"):
                         from .history_compaction import prepare_history_for_run
                         from .verifier import should_review
@@ -93,7 +98,7 @@ async def run_agent_pipeline(*, deps, query, thread_id, run_id, run_context, ui_
                         )
                         system_prompt_tokens = tokens(init_msgs[0]) if init_msgs else 0
                         current_input_tokens = tokens(init_msgs[1:]) if len(init_msgs) > 1 else 0
-                        budget_limit = runtime.budget.maximum or int(os.getenv("FINSIGHT_AGENT_TOKEN_BUDGET", "160000"))
+                        budget_limit = runtime.budget.maximum
                         compaction_model = BudgetedModel(
                             runtime,
                             AgentSpec(agent_id="history_compactor", role="history_compactor"),
@@ -227,7 +232,7 @@ async def preflight(context=None) -> dict:
         if cached:
             return cached
         async with LeaseLimiter().slot("model", context.owner if context else "model-test",
-                                       max(1, int(os.getenv("FINSIGHT_AGENT_MODEL_CONCURRENCY", "2"))),
+                                       max(1, int(os.getenv("FINSIGHT_AGENT_MODEL_CONCURRENCY", "6"))),
                                        timeout=context.timeout(15) if context else 15, ttl=80):
             result = await verify_tool_capability(ModelTransport(model), timeout=context.timeout(65) if context else 65)
         return result

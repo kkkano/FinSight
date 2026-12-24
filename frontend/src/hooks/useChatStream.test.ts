@@ -653,3 +653,76 @@ describe('会话同步 409 竞态与延迟对账回归', () => {
     });
   }
 });
+
+describe('后台会话跑完置顶、未读圆点与并发提示文案', () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('后台会话跑完后置顶并标未读，切回查看后清未读且保留置顶与原耗时起点', async () => {
+    const store = useStore.getState();
+    store.setAuthIdentity({ userId: 'u-bg', email: 'bg@example.com' });
+    const bgSession = 'public:u-bg:bg-run';
+    const fgSession = 'public:u-bg:fg-run';
+    store.setSessionId(bgSession);
+
+    let finishBg!: () => void;
+    const bgDone = new Promise<void>((resolve) => { finishBg = resolve; });
+    vi.spyOn(apiClient, 'sendMessageStream').mockImplementation(async (body, callbacks) => {
+      if (body.session_id === bgSession) {
+        await bgDone;
+        callbacks.onDone?.(undefined, [], {
+          response: '后台深度研究已完成',
+          blocks: [],
+          persistence_status: 'saved',
+          run_status: 'completed',
+        });
+        return;
+      }
+      callbacks.onDone?.(undefined, [], {
+        response: '前台快速回答',
+        blocks: [],
+        persistence_status: 'saved',
+        run_status: 'completed',
+      });
+    });
+
+    const bgPromise = useChatStream(bgSession).send('后台深研问题');
+    await flush();
+    expect(useStore.getState().chatLoadingBySession[bgSession]).toBe(true);
+    const startedTimestamp = useStore.getState().messages.at(-1)?.timestamp;
+
+    // 切到新会话并完成一个更新时间的对话，使前台会话排在最前
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    useStore.getState().setSessionId(fgSession);
+    await useChatStream(fgSession).send('前台快问');
+    expect(useStore.getState().conversationSummaries[0]?.sessionId).toBe(fgSession);
+    expect(useStore.getState().unreadBySession[fgSession]).toBeUndefined();
+
+    // 稍后后台会话跑完：应自动顶到第一条并标记未读
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    finishBg();
+    await bgPromise;
+
+    const afterBgDone = useStore.getState();
+    expect(afterBgDone.chatLoadingBySession[bgSession]).toBe(false);
+    expect(afterBgDone.unreadBySession[bgSession]).toBe(true);
+    expect(afterBgDone.conversationSummaries[0]?.sessionId).toBe(bgSession);
+
+    // 点击进入后台会话：未读圆点清除，仍保持在列表首位，且助手消息起始时间戳不变
+    afterBgDone.selectConversation(bgSession);
+    const afterSelect = useStore.getState();
+    expect(afterSelect.unreadBySession[bgSession]).toBeUndefined();
+    expect(afterSelect.conversationSummaries[0]?.sessionId).toBe(bgSession);
+    expect(afterSelect.messages.at(-1)?.timestamp).toBe(startedTimestamp);
+  });
+
+  it('root_capacity_exhausted 呈现明确并发已满提示而非通用中断文案', async () => {
+    vi.spyOn(apiClient, 'sendMessageStream').mockImplementation(async (_body, callbacks) => {
+      callbacks.onError?.('已有研究正在进行', {
+        run_status: 'failed',
+        error_code: 'root_capacity_exhausted',
+      });
+    });
+    await useChatStream(useStore.getState().sessionId).send('并发提问');
+    expect(useStore.getState().messages.at(-1)?.error).toBe('当前并发研究已满，本次尚未开始。 请等任意进行中的研究完成后重试。');
+  });
+});
