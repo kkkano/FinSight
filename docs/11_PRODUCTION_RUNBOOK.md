@@ -1,23 +1,23 @@
 # FinSight 生产发布 Runbook
 
-更新：2026-12-23。发布身份与本次验证范围以首表为准。
+更新：2026-12-24。发布身份与本次验证范围以首表为准。
 
-## 当前发布状态（2026-12-23）
+## 当前发布状态（2026-12-24）
 
 | 范围 | 当前事实 |
 |---|---|
-| 生产版本 | `quick-query-fix-20261223-d0cc3c66`，应用提交 `d0cc3c66`。后端 `1d3dcace4370`、前端 `c6b189cecea7`。UTC 16:54 完成切换并复核，`finsight-current` 与公网构建号一致。线上配置 `FINSIGHT_DISABLED_MODELS=stepfun:step-5-preview,stepfun-api:step-5-preview` 停用无订阅/欠费 StepFun 选项 |
-| 立即回滚 | 上一目录 `visual-open-data-20261223-65a5ed38`（后端 `14d6b35e4742`、前端 `79e86593a083`）及 `welcome-dashboard-20261219-1e569b00`（后端 `89c16ef72b45`、前端 `85ad88ebc2a3`）完整保留在 `/home/ubuntu/finsight-releases/`，可随时切换回滚 |
-| 本地检查 | 后端 `test_quick_query_fixes.py` 等 9 个回归套件 163/163 通过；前端 `markdown.test.ts` 等 85 个文件 632/632 单测通过，`tsc -b && vite build` 生产构建通过 |
-| 发布核验 | 以 `visual-open-data-20261223-65a5ed38` 镜像为基底构建薄层镜像：后端重拷 `git archive d0cc3c66 backend`（排除 `backend/tests/`），前端使用线上 `VITE_*` 与 `FRONTEND_BUILD_ID=quick-query-fix-20261223-d0cc3c66` 编译覆盖静态目录；隔离容器预检通过；数据库版本维持 `20261003_0006`，其他服务保持原状 |
-| 线上验收 | 公网 `https://finsight-ai.chat/app-version.json` 命中 `quick-query-fix-20261223-d0cc3c66`，`https://api.finsight-ai.chat/readyz` 全绿（`failed_components=[]`），`/api/models` 显示 `gpt-6.1-terra` 可用、两个失效 StepFun 模型 `available=false`，匿名 `POST /api/execute` 返回 401；真实浏览器访问 `/welcome`、`/dashboard/GOOGL` 零控制台报错；线上直测 `get_price_window_metrics(NVDA/QQQ)`、`get_market_sentiment`、`get_performance_comparison`（反转键值）全部 `ok`；线上串行跑通全部 5 条真实快捷 query（`nvda_tech` `answered/0 fail/2 artifacts`、`aapl_msft` `answered/2 artifacts`、`tsla_news` `completed/1208字/2 artifacts`、`qqq_all` `completed/2974字/1 artifact`、`aapl_report` `completed/6108字`），容器内存 `176.1MiB / 512MiB`、`Restarts=0`、残留租约 0 |
-| 验收范围 | 本次记录覆盖线上公网探针、失效模型停用、核心工具直测、全部 5 条快捷研究 query 端到端串行实测与前端无报错核验 |
+| 生产版本 | `storage-fix-20261224-5eaeac22`，前端提交 `5eaeac22`（`finsight-frontend:storage-fix-20261224-5eaeac22`，`3d54e8db26f7`）；隔离计算 `hotfix-compute-20261223-a1ec489b`（`finsight-compute-job:hotfix-compute-20261223-a1ec489b`，`b359ad2c299d`；`finsight-compute-dispatcher:hotfix-compute-20261223-a1ec489b`，`e955027f4a83`）；后端维持 `quick-query-fix-20261223-d0cc3c66`（`1d3dcace4370`，线上配置 `FINSIGHT_DISABLED_MODELS=stepfun:step-5-preview,stepfun-api:step-5-preview`）。`finsight-current`、公网 `app-version.json` 与生产回执 `rollout-storage-fix-20261224-5eaeac22.json` 一致 |
+| 本次变更 | 1）前端彻底禁止将 SVG / ECharts `blocks`、`report`、`thinking`、`evidence_pool`、`priceLevels`、`requestSnapshot` 写入浏览器 `localStorage`（仅存轻量正文并标记 `serverPayloadPending`，同标签页从内存缓存无损切换，刷新后由服务端 PostgreSQL 自动回填），叠加 `safeLocalStorageSet` 配额自动回收与 fail-open 保护，彻底解决 `QuotaExceededError` 阻塞登录问题；2）线上 `compute-job-image` 更新至含最新 `backend/analysis_worker/` 5 文件版本（`uid=65532`，`0444` 权限），并通过 `finsight-backend -> compute-dispatcher -> compute-job` 端到端实测 |
+| 立即回滚 | 上一发布目录 `hotfix-compute-20261223-a1ec489b`（前端 `509e84926a96`）、`quick-query-fix-20261223-d0cc3c66`（后端 `1d3dcace4370`、前端 `c6b189cecea7`）与旧计算镜像 `finsight-compute-job:agentic-dataframe-20261114` 均完整保留，可随时切回 |
+| 本地与 CI 门禁 | 提交 `a1ec489b` 的 [CI 51489057966](https://github.com/kkkano/FinSight/actions/runs/51489057966) 全 8 阶段绿灯（Stage 1~8 全部通过，含后端 `tests/agent_eval/` 1330/1330 与前端 Playwright E2E）；本次前端提交 `5eaeac22` 本地通过 ESLint（0 错误）、前端全量单测 86 文件 635/635、`tsc -b && vite build` 及 Playwright `conversation-persistence.spec.ts` + `client-cache-recovery.spec.ts` 9/9 |
+| 线上验收 | 公网 `https://finsight-ai.chat/app-version.json` 命中 `storage-fix-20261224-5eaeac22`，`/welcome` 200、`/dashboard/GOOGL` 200、`https://api.finsight-ai.chat/readyz` 200、匿名 `POST /api/execute` 401；隔离计算作业实测返回 `status="ok"`、`warmup={"ma20":true,"ma50":true}`、`allocated_memory_mb=256`、`duration_ms=1566`，dispatcher `/health` `ready=true` / `can_accept_job=true`；`finsight-backend`、`finsight-postgres`、`finsight-prediction-watchdog-1` 未重建，根分区可用 7.4G（81%） |
+| 验收范围 | 本次记录覆盖前端 `localStorage` 根治发布、线上 `compute-job-image` 升级端到端实测、公网健康探针与全 8 阶段 CI 绿灯核验 |
 
 ### 历史生产发布（2026-12-23 / 2026-12-19）
 
 | 范围 | 事实 |
 |---|---|
-| 历史版本 | `visual-open-data-20261223-65a5ed38`（提交 `65a5ed38`，后端 `14d6b35e4742`、前端 `79e86593a083`）与 `welcome-dashboard-20261219-1e569b00`（提交 `1e569b00`，后端 `89c16ef72b45`、前端 `85ad88ebc2a3`），均保留为即时回滚点 |
+| 历史版本 | `hotfix-compute-20261223-a1ec489b`（提交 `a1ec489b`，前端 `509e84926a96` + `compute-job` `b359ad2c299d`）、`quick-query-fix-20261223-d0cc3c66`（提交 `d0cc3c66`，后端 `1d3dcace4370`、前端 `c6b189cecea7`）、`visual-open-data-20261223-65a5ed38`（提交 `65a5ed38`，后端 `14d6b35e4742`、前端 `79e86593a083`）与 `welcome-dashboard-20261219-1e569b00`（提交 `1e569b00`，后端 `89c16ef72b45`、前端 `85ad88ebc2a3`），均保留为回滚点 |
 
 下列记录是其标注日期的历史事实。当前发布身份和验收状态以本表及最终回执为准。
 
@@ -189,7 +189,7 @@ compute `/health` 分别报告 `ready/error/available_memory_mb/job_memory_mb/ca
 
 本轮研究/brief 300 秒、报告 600 秒，分别使用 FINSIGHT_RUN_TIMEOUT_SECONDS/FINSIGHT_RUN_TIMEOUT_BRIEF_SECONDS/FINSIGHT_RUN_TIMEOUT_REPORT_SECONDS；未配置新名时兼容原预算名称。主模型、专业角色、压缩和有界补交共享本轮 token/配额与累计截止时间，核查最多 90 秒且服务集成受剩余收尾时间限制。
 
-`backend/analysis_worker/finsight.py` 随 compute job 镜像交付，提供 drawdown_episodes、consecutive_declines、moving_averages、series_statistics、compare_series、financial_ratios、valuation_scenarios；财务纯函数由同镜像的 financial_math.py 提供。新增库与 frames 注入需要匹配的新 job 镜像，旧 compute healthy 不证明已经包含这些函数。API 或 dispatcher 单独重启不更新旧 job 镜像。本机完整库的五项真实作业检查见[证据](../tests/agent_eval/results/m3_compute_library_complete_health.json)，线上镜像尚未更新。
+`backend/analysis_worker/finsight.py` 随 compute job 镜像交付，提供 drawdown_episodes、consecutive_declines、moving_averages、series_statistics、compare_series、financial_ratios、valuation_scenarios；财务纯函数由同镜像的 financial_math.py 提供。新增库与 frames 注入需要匹配的新 job 镜像，旧 compute healthy 不证明已经包含这些函数。API 或 dispatcher 单独重启不更新旧 job 镜像。线上已于 `hotfix-compute-20261223-a1ec489b`（`b359ad2c299d`）更新至最新 `backend/analysis_worker/` 并完成 `backend -> dispatcher -> job` 实测验收。
 
 ### 历史预算记录
 
