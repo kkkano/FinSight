@@ -4,7 +4,7 @@
 
 历史快照：agent-20261107-8b809bee23e0 发布时的生产28日视图HTTP200、metadata正常，当时预测/已对账/等待均0、daily_series为空、下一对账日期null；这些计数不代表当前状态，不生成示例曲线或命中率。
 
-研究重构边界：新候选尚未部署；固定公开账本和用户 PostgreSQL Prediction/Outcome 继续分开。27 个冻结预测依赖按评测参考清单保留，M4 的轮数、模型选择与只读核查不改变下方 forecast/采集/结算合同。
+固定公开账本和用户 PostgreSQL Prediction/Outcome 分开存储。27 个冻结预测依赖按评测参考清单校验。公开基准的 forecast、采集和结算依照下方合同执行，独立于研究模型选择与只读核查。
 
 公开页面 `/track-record`、只读 API `/api/benchmarks/us20-v1/track-record`。这两个入口不要求登录，仅展示固定公开样本，不包含用户聊天或自定义模型凭据。旧 API `/api/predictions/track-record` 仅保留为隐藏兼容入口，新客户端使用独立的 benchmark 地址。明细支持 `limit` / `offset` 翻页，汇总始终覆盖全部样本。
 

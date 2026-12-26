@@ -1,20 +1,26 @@
 # FinSight 生产发布 Runbook
 
-更新于 2026-12-26。发布身份、本轮候选和验收范围以首表为准。历史发布按各自日期与版本追溯。
+更新于 2026-12-26。线上版本、验收范围和回退点以首表为准。历史发布按各自日期与版本追溯。
 
 ## 当前发布状态（2026-12-26）
 
 | 范围 | 核对结果 |
 |---|---|
-| 生产与候选回退点 | `finsight-current` 与公网 `app-version.json` 均指向 `session-ux-budget-20261224-7df89118`。应用基线 `7df89118` 与核对时的 GitHub `main` 一致。保留该发布目录、安全配置与配套镜像，切换前重新确认实际目标。 |
-| 运行实例 | backend `b32229e8b102`、frontend `301621ab5ed4`、PostgreSQL `8ed3192326bb`、dispatcher `e955027f4a83` 均 healthy。dispatcher 引用 job `adc24d76a7ab`，watchdog `f507214809a5` 运行中。五个常驻容器重启次数均为 0，均无 OOM。数据库 revision `20261003_0006`。 |
-| 只读盘点 | 公网 `/readyz` 返回 200，`ready=true`、`failed_components=[]`。生产 Compose 配置校验通过。11:41 UTC 根分区使用率 77.9%，可用 6.97 GiB，物理可用 988 MiB。研究表 1 条 `running` 的租约已过期，有效运行租约 0，排队或运行中的个人预测 0。切换前重查容量与任务。 |
-| 线上参数 | 强制认证。研究、简报与报告预算分别为 600、600、900 秒，根运行全站及单用户并发上限均为 10，累计 token 上限为 0。个人预测生成与结果核对已启用，结果核对间隔 1440 分钟。 |
-| [对话优先候选](plans/2026-12-26_conversation_first_research_product_plan.md) | 本地工作树，基于 `7df89118`。对话首页、全局搜索、研究续接、持续跟踪、自选行情、个人预测与按 ID 复盘。历史数据使用已有 JSONB 和关联字段，迁移 head 为 `20261003_0006`。待提交、推送、核对云端 CI 和生成正式镜像。 |
+| 生产版本 | [PR #7](https://github.com/kkkano/FinSight/pull/7) 于 15:04:54 UTC 合入 `main`，应用提交 [3f7c93be](https://github.com/kkkano/FinSight/commit/3f7c93bed21c6847feed3950d7578a167b4d8112)。15:17:32 开始切换后端，直连与同源就绪后切换前端，15:18:37 完成。`finsight-current`、[公网构建号](https://finsight-ai.chat/app-version.json) 和 `rollout-research-workspace-20261226-3f7c93be.json` 均对应 `research-workspace-20261226-3f7c93be`。 |
+| [对话与持续研究](plans/2026-12-26_conversation_first_research_product_plan.md) | 欢迎页使用点阵背景、蓝色按钮和标有「示例数据」的 NVDA 曲线。登录后以对话为首页，提供搜索、续研、跟踪、自选行情、个人预测与按 ID 复盘。个人状态使用已有 JSONB 和关联字段。 |
+| 运行实例 | backend `efc2569a7f27`、frontend `00c8e212b7b4`、PostgreSQL `8ed3192326bb`、dispatcher `e955027f4a83` 均 healthy。dispatcher 引用 job `adc24d76a7ab`，watchdog `f507214809a5` 运行中。五个容器均为 0 重启、0 OOM，卷挂载核对一致。数据库 revision `20261003_0006`。 |
+| 回退点与备份 | 保留 `session-ux-budget-20261224-7df89118`、配套安全配置、backend `b32229e8b102` 与 frontend `301621ab5ed4`。按第 9 节恢复应用，保留业务写入。切换前完成 PostgreSQL 自定义格式备份（478737770 字节），在隔离实例完整恢复并比对 9 张关键表的行数和 schema。 |
+| 线上参数 | 强制认证，默认研究模型 `gpt-6.1-terra`。研究、简报与报告预算分别为 600、600、900 秒，根运行全站及单用户并发上限均为 10，累计 token 上限为 0。个人预测生成与结果核对已启用，结果核对间隔 1440 分钟。 |
+| [应用 CI 51965433673](https://github.com/kkkano/FinSight/actions/runs/51965433673) | 八阶段通过，[归档证据](https://github.com/kkkano/FinSight/actions/runs/51965433673/artifacts/17918383558)。后端与评测 2653 通过、51 跳过、覆盖率 81.99%。PostgreSQL 35 通过、1 跳过，另用非超级用户验证 RLS 通过。内存 hash/96、PostgreSQL bge-m3/1024 各 8 题，均按指定后端运行，质量和漂移通过。前端单测 670、E2E 143 通过，生产依赖审计 0 个已知漏洞。 |
+| 镜像核对 | 以合并提交导出源码，使用 Node.js 26.15.1 构建前端。核对上传包摘要、镜像标签、后端 249 个文件和前端 40 个文件。27 个冻结预测文件逐项匹配[参考清单](../tests/agent_eval/reference/manifest.json)，清单 SHA-256 为 `d7b44a2a073beb0a3acfa66190c43ec8fb4d5b059d3c26b014974d0618e4b15f`。 |
+| M4 合成核查 | 独立评测环境，运行时摘要 `7209606603361190d5b070e517dfe6ebfae57285e942c8372d745e113c2cd2d2`。`gpt-6.1-terra` 使用 90 秒核查预算完成 24/24，`gpt-6.1-sol` 独立非盲裁定，检出 12/12、误报 0/12、不可用 0/24。 |
+| 上线检查 | 切换前有效研究租约、排队或运行的个人预测、DDL、计算任务均为 0。切换后直连、同源代理和两个公网域名的 `/health`、`/livez`、`/readyz` 全部正常。首页、`/chat`、SW、清单、构建号响应均要求重新验证。会话、搜索、跟踪变化、个人预测历史和研究执行 5 个接口匿名访问均返回 401。隔离计算成功，分配 256 MiB，耗时 2735 ms。 |
+| 公网浏览器 | Chrome 1440×900、390×844 均通过访客欢迎页、主题切换和刷新、当前 SW 接管、直接看行情、GOOGL 红绿 K 线、公司图标解码、旧 `/today` 跳转及 `/history?view=tracking`、`/chat` 登录回跳地址检查。两组私有请求数均为 0。七个公司图标逐一匹配发布文件。GOOGL 报价来自 Twelve Data，`daily_close`、`trusted`、2026-12-24、USD。 |
 | 本地回归 | 后端与评测测试 2652 通过、51 跳过、覆盖率 81.97%。检索及部署合同等 67 通过。OpenAPI 快照、生成类型、合同清单与 27 个冻结文件摘要一致。前端 89 个文件共 670 项单测通过，Lint、生产依赖审计、类型检查与构建通过。Chrome 全量 143 通过、0 跳过。修复同源地址和慢请求取消后复测 19 项全部通过。 |
 | 本地生产构建 | Chrome 加载带版本号的静态构建，接入本机 API 同源代理。验证访客、旧 `/today`、登录回跳、公司图标、行情与手机宽度刷新。Service Worker 已接管页面时，慢行情请求随页面取消，刷新可完成。Compose 模板启用全部 profile 解析到 7 个服务。 |
 | 隔离数据验证 | PostgreSQL 16.16 / pgvector 0.8.7。五组集成测试 35 通过、1 项需普通角色。使用无 BYPASSRLS 的非超级用户运行研究持久化套件 13 通过，覆盖该项。补充预测和报告组 3 通过。范围有重叠。内存 hash/96 与 PostgreSQL bge-m3/1024 各 8 题，质量与漂移门禁均通过。 |
-| 正式发布待验 | 见第 3、6、7、8、11 节。当前本机缺强认证、业务库及受信行情联调配置，独立测试库仅用于验证数据合同。冻结语料与评分配置、候选 Linux 镜像和真实账号验收需在具备条件的环境完成。生产观察从实际切换起算。 |
+| 初期观察 | 15:23 UTC（上线后约 4 分钟）根分区使用率 79.2%，可用 6.44 GiB，物理可用 1040 MiB、swap 可用 957 MiB。桌面端 GOOGL 图表脚本一次下载耗时 24.13 秒。三个独立 Chrome 会话冷启动 AAPL，图表脚本下载 2.14、1.78、2.75 秒，打开页面至股价曲线可见 8.68、7.14、8.92 秒。样本量不足以计算稳定的 p95。 |
+| 待验 | 缺少本轮同资料回放所需冻结语料与独立评测镜像，12 题与 M3 双方各 60 题对照待补。缺少专用登录身份，真实用户 SSE、保存与同 run 恢复、存量记录跨设备回读、完整 48 项产品验收、跨交易日复盘和 24 小时观察待补。 |
 
 ### 历史生产发布（2026-12-24，`41d3799a`）
 
@@ -47,7 +53,7 @@
 | 上线后修复 | 线上验收 A3（`0700.HK 最近财报怎么样`）发现研究终态保存失败：`fetch_url_content` 把港股公告 PDF 原始字节当 HTML 返回，含 NUL 的工具输出写入 PostgreSQL jsonb 被拒（`unsupported Unicode escape sequence`），整轮回答丢失。修复：入库前递归移除 NUL（`jsonb_text`，覆盖 research_runs/conversation_messages/conversation_threads）；PDF 用 pypdf 抽取正文，其他二进制返回空。改动不在 `backend/agent_runtime`，运行时摘要仍为评测所用 `8918fb94…`。真实 PostgreSQL 16 集成测试与真实腾讯业绩 PDF 抽取验证通过；修复后线上 A3 终态 `done/saved` |
 | 运行预算 | context 131072 / max_output 16384 / 本轮 token 160000；研究与 brief 300 秒、报告 600 秒，核查最多 90 秒，必要追加/修订最多 120 秒；M0 实测 101285 输入 tokens，不声明供应商最大窗口 |
 | M3 质量 | `20261114_artifact_contract_linux`（gpt-6.1-terra，同一冻结资料）双方 60/60 采集，独立 Sol v5 评分 60/60 完成（换 GPT 新密钥 `--resume` 续评，已有分数不重判）。[完整汇总](../tests/agent_eval/results/m3_quality_summary_v5_20261114_artifact_contract_linux.json)：current 均分 **6.05 vs baseline 5.03**（满分 7），满分题 30 / 15，正常终态 60 / 54，更好 31 / 持平 24 / 更差 5（facts-05、valuation-04、attribution-02、attribution-06、comparison-04）；reports 组 baseline 0/4 完成、current 4/4（5/4/4/7 vs 1/1/2/2）。严格比较回归 3 项：`statistics:limitations`（statistics-01 局限分 -1，总分 5>4）、`multiturn:model_failure_rate`（2 次供应商超时后重试成功）、`reports:model_failure_rate`（3 次结果不确定调用，题目均优于基线），[验收记录](../tests/agent_eval/results/m3_acceptance_v5_20261114_artifact_contract_linux.json)含用户确认依据。DeepSeek 批次见 [chickener 结构汇总](../tests/agent_eval/results/m3_chickener_collection_summary_20261114_chickener_deepseek.json)，未上线 |
-| M4 核查 | 旧源码/45 秒预算的 [Terra 24 条合成配对](../tests/agent_eval/results/m4_apikl_terra_review_20261113.json)已完成，[独立 Sol](../tests/agent_eval/results/m4_apikl_terra_adjudication_20261113.json)检出 12/12、误报 0/12、不可用 0/24；当前源码的 90 秒新批次仍待完成，旧非盲评结果不当作新源验收 |
+| M4 核查 | 旧源码/45 秒预算的 [Terra 24 条合成配对](../tests/agent_eval/results/m4_apikl_terra_review_20261113.json)已完成，[独立 Sol](../tests/agent_eval/results/m4_apikl_terra_adjudication_20261113.json)非盲裁定检出 12/12、误报 0/12、不可用 0/24。当前源码的测量见首表。 |
 | 最新本地后端 | image `2e7f4536a7639f6c309cf042a6509d537226585558eb9892196633501c9d85e6`，source `3845bbf00f905b0a79ab1e38c870f501be2ad7d3574e809a59d26e8a4ef93fb4`；265 源文件、146 生产依赖、27 冻结文件与 184 退役排除核验通过 |
 | 最新本地前端 | image `b10d5da1…`，build `agentic-20261114t060323z-c8929a-882c2a91e5`；包含真实保存失败的 SSE 终态修复 |
 | 最新本地 compute | job `3cf08121…` / `agentic-dataframe-20261114`，支持 DataFrame records；dispatcher `e955027f…` 代码不变。真实 Docker 合成作业验证值、嵌套类型、非有限与大小拒绝及无残留 |
@@ -309,7 +315,7 @@ Alembic 迁移先在隔离库验证旧 revision 到镜像 head、事务失败回
 
 前端可独立设置 `FRONTEND_IMAGE_TAG`，并保持后端 `IMAGE_TAG` 与实际运行镜像一致。后端、前端、watchdog 和 compute 版本分别以本次发布记录核对；后续独立打补丁仍逐项核对源码、镜像与 build_id，不由一端推断另一端。
 
-### 对话优先候选的部署入口
+### 对话与持续研究版本的部署入口
 
 构建机用已通过验收的提交导出源码，验证归档和冻结文件摘要。`RELEASE_SHA` 取最终提交完整 SHA。解包到全新目录，使用独立的构建配置，只提供构建所需的公开前端参数和所选镜像标签。前端使用 `frontend/` 上下文，API 与可选推理镜像使用根目录上下文。根目录的 `.dockerignore` 排除前端源码和演示，前端最终镜像只复制 `dist/` 和 Nginx 配置。
 
@@ -422,7 +428,7 @@ curl -fsS https://finsight-ai.chat/app-version.json
 
 正式发布使用已经核对源码的前端和后端镜像；后端须重启以加载新配置域。模型额度、来源配置、冻结回归及现有持久数据需按发布前检查逐项确认。
 
-### 最终交付仍待补的证据
+### 发布与验收所需证据
 
 | 项目 | 必需记录 |
 |---|---|

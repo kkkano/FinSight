@@ -7,7 +7,7 @@
 - [产品演示与截图](../README_CN.md#产品界面预览)提供免登录启动命令和静态界面。[20.5 秒录屏](assets/demo.gif)展示用模拟财报核对上次判断的过程。
 - [产品实施计划](plans/2026-12-26_conversation_first_research_product_plan.md)列出产品取舍、旧链接兼容、页面原型和 T01–T18 验收条件。
 - [前端说明](../frontend/README.md)涵盖对话首页、全局搜索、跟踪与行情刷新。图标和配色分别见[品牌来源](../frontend/public/model-icons/SOURCES.md)与[主题变量](../frontend/src/styles/tokens.md)。
-- [生产运行手册](11_PRODUCTION_RUNBOOK.md)记录已部署基线、候选门禁、切换与回退顺序。[研究质量评测](../tests/agent_eval/README.md)记录同资料对照与评分边界。[更新日志](../CHANGELOG.md)按交付版本追溯改动。
+- [生产运行手册](11_PRODUCTION_RUNBOOK.md)记录线上版本、发布验证、备份恢复与回退顺序。[研究质量评测](../tests/agent_eval/README.md)记录同资料对照与评分边界。[更新日志](../CHANGELOG.md)按交付版本追溯改动。
 
 ## 建议阅读顺序
 
