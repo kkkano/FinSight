@@ -7,8 +7,8 @@ FROM node:26-alpine AS builder
 
 WORKDIR /app
 
-# API base URL injected at build time (for example, https://api.example.com)
-ARG VITE_API_BASE_URL=http://localhost:8000
+# 默认使用同源 Nginx 代理，独立 API 域名在构建时传入。
+ARG VITE_API_BASE_URL=
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 ARG VITE_SUPABASE_URL=
 ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL

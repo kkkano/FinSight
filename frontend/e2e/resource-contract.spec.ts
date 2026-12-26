@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 
-import { installAuthenticatedSession } from './helpers/auth';
+import { E2E_USER_ID, installAuthenticatedSession } from './helpers/auth';
 
 const json = (route: Route, payload: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload) });
 
@@ -35,7 +35,7 @@ async function setup(page: Page) {
   });
 }
 
-test('Today and Dashboard share watchlist mutations without restoring an old page cache', async ({ page }) => {
+test('行情与个股页共用自选，切换后读取最新记录', async ({ page }) => {
   await setup(page);
   let items: Array<{ ticker: string; note: string; added_at: string }> = [];
   await page.route('**/api/watchlist**', (route) => {
@@ -54,18 +54,18 @@ test('Today and Dashboard share watchlist mutations without restoring an old pag
     return json(route, { items });
   });
   await page.goto('/today');
-  await expect(page.getByTestId('today-watchlist-empty')).toBeVisible();
+  await expect(page.getByRole('heading', { name: '热门股票' })).toBeVisible();
   await page.goto('/dashboard/AAPL');
   await page.getByRole('button', { name: '添加自选', exact: true }).click();
   await page.getByRole('textbox', { name: '股票代码', exact: true }).fill('MSFT');
   await page.getByRole('button', { name: '添加', exact: true }).click();
   await expect(page.getByRole('button', { name: '从自选列表中删除 MSFT' })).toBeVisible();
-  await page.getByTestId('sidebar-nav-today').click();
-  await expect(page.getByTestId('today-watchlist-card')).toContainText('MSFT');
+  await page.getByTestId('sidebar-nav-dashboard').click();
+  await expect(page.getByRole('button', { name: '移出自选 MSFT' })).toBeVisible();
   await page.goto('/dashboard/AAPL');
   await page.getByRole('button', { name: '从自选列表中删除 MSFT' }).click();
-  await page.getByTestId('sidebar-nav-today').click();
-  await expect(page.getByTestId('today-watchlist-empty')).toBeVisible();
+  await page.getByTestId('sidebar-nav-dashboard').click();
+  await expect(page.getByRole('heading', { name: '热门股票' })).toBeVisible();
   expect(items).toEqual([]);
 });
 
@@ -112,6 +112,45 @@ test('lexical retrieval is visible despite successful core health', async ({ pag
     features: { retrieval: { mode: 'lexical', full_ready: false } } }));
   await page.goto('/today');
   await expect(page.getByTestId('workspace-health-banner')).toContainText('当前使用词法检索');
+});
+
+test('搜索正文与归档报告定位到同一会话，返回时保留检索位置', async ({ page }) => {
+  await setup(page);
+  const sid = `public:${E2E_USER_ID}:services`;
+  const timestamp = Date.now();
+  const question = '服务收入增速放缓一半会怎样？';
+  const messages = [
+    { id: 'q2', role: 'user', content: question, timestamp },
+    { id: 'a2', role: 'assistant', run_id: 'services-run', content: '分项增速需要按相同财期比较。', timestamp: timestamp + 1 },
+  ];
+  await page.route('**/api/conversations/**', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/search')) {
+      if (url.searchParams.get('q') !== '放缓一半') return json(route, { items: [] });
+      const items = Array.from({ length: 20 }, (_, i) => ({ session_id: sid, message_id: i === 19 ? 'q2' : `other-${i}`,
+        role: 'user', title: `分项分析 ${i + 1}`, snippet: question, timestamp, symbols: ['AAPL'] }));
+      return json(route, { items });
+    }
+    return json(route, { success: true, session_id: sid, conversation: { messages } });
+  });
+  await page.route('**/api/reports/replay/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has('session_id') || !url.pathname.endsWith('/services')) return json(route, {}, 404);
+    return json(route, { session_id: sid, trace_digest: { run_id: 'services-run' }, report: { report_id: 'services' } });
+  });
+  await page.goto('/history?q=放缓一半');
+  const last = page.getByRole('link', { name: /分项分析 20/ });
+  await last.click();
+  await expect(page.locator('#message-q2')).toBeInViewport();
+  await page.goBack();
+  await expect(page.getByLabel('搜索对话')).toHaveValue('放缓一半');
+  await expect(last).toBeInViewport();
+  await page.goto('/chat?report_id=services');
+  await expect(page.locator('#message-a2')).toBeInViewport();
+  await page.reload();
+  await expect(page.locator('#message-a2')).toHaveCount(1);
+  await page.goto('/chat?report_id=missing');
+  await expect(page.getByText(/原文已移除/)).toBeVisible();
 });
 
 test('new route owns the subject while dashboard data is pending or unavailable', async ({ page }) => {

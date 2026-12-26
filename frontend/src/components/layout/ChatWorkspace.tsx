@@ -1,11 +1,13 @@
 import { Eraser, Menu, Moon, PanelRightClose, PanelRightOpen, Sun } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import type { MouseEvent } from 'react';
 import { AgentLogPanel } from '../agent-log';
 import { ChatInput } from '../ChatInput';
 import { ChatList } from '../ChatList';
 import { useDeveloperMode } from '../../hooks/useDeveloperMode';
-import { apiClient } from '../../api/client';
+import { ResearchLocation } from '../chat/ResearchLocation';
+import { ResearchHome } from '../research/ResearchHome';
+import researchMark from '../../assets/finsight-research.svg';
 import { useStore } from '../../store/useStore';
 import { observedMessageTickers } from "../RightPanel.utils";
 
@@ -22,7 +24,6 @@ type ChatWorkspaceProps = {
     onResizeStart: (event: MouseEvent) => void;
   };
   initialReportId?: string | null;
-  initialDraft?: string | null;
 };
 
 export function ChatWorkspace({
@@ -32,12 +33,13 @@ export function ChatWorkspace({
   onOpenSidebar,
   contextPanel,
   initialReportId,
-  initialDraft,
 }: ChatWorkspaceProps) {
   const [developerMode] = useDeveloperMode();
   const sessionId = useStore((state) => state.sessionId);
   const conversationSummaries = useStore((state) => state.conversationSummaries);
-  const hasUserMessages = useStore((state) => state.messages.some((message) => message.role === 'user'));
+  const hasMessages = useStore((state) => state.messages.some((message) => message.id !== 'welcome'));
+  const returning = conversationSummaries.some((item) => item.messageCount > 0);
+  const hasSelection = useStore((state) => Boolean(state.pendingChatHandoffContextBySession[state.sessionId]));
   const turnCount = useStore((state) => state.messages.filter((message) => message.role === 'user').length);
   const updatedAt = useStore((state) => state.messages.at(-1)?.timestamp);
   const latestResearch = useStore((state) => [...state.messages].reverse().find((message) => message.role === 'assistant' && message.runId));
@@ -45,59 +47,13 @@ export function ChatWorkspace({
   const clearConversationContext = useStore((state) => state.clearConversationContext);
   const clearSessionUnread = useStore((state) => state.clearSessionUnread);
   const isCurrentSessionUnread = useStore((state) => Boolean(state.unreadBySession[state.sessionId]));
-  const setDraft = useStore((state) => state.setDraft);
-
-  const loadedDraftRef = useRef<string | null>(null);
-
   useEffect(() => {
     if (isCurrentSessionUnread) clearSessionUnread(sessionId);
   }, [isCurrentSessionUnread, sessionId, clearSessionUnread]);
 
-  useEffect(() => {
-    const nextDraft = initialDraft?.trim();
-    if (!nextDraft) return;
-    // 登录态/匿名态初始化可能在路由挂载后切换 session，并清空当前 draft。
-    // 按 session 记录已加载键，确保深链草稿在最终会话中仍能恢复。
-    const loadedDraftKey = `${sessionId}\u0000${nextDraft}`;
-    if (loadedDraftRef.current === loadedDraftKey) return;
-    loadedDraftRef.current = loadedDraftKey;
-    setDraft(nextDraft);
-  }, [initialDraft, sessionId, setDraft]);
-
-  // --- P0-2: report_id replay ---
-  const replayLoadedRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!initialReportId) return;
-    // Prevent double-loading if the same reportId is already loaded
-    if (replayLoadedRef.current === initialReportId) return;
-    replayLoadedRef.current = initialReportId;
-
-    const sessionId = useStore.getState().sessionId;
-    if (!sessionId) return;
-
-    apiClient
-      .getReportReplay({ sessionId, reportId: initialReportId })
-      .then((data) => {
-        if (data.report) {
-          const { addMessage } = useStore.getState();
-          addMessage({
-            id: `replay-${initialReportId}-${Date.now()}`,
-            role: 'assistant',
-            content: data.report.title || 'Report replay',
-            timestamp: Date.now(),
-            report: data.report,
-          });
-        }
-      })
-      .catch((err) => {
-        console.error('[ChatWorkspace] Report replay failed:', err);
-      });
-  }, [initialReportId]);
-
   return (
     <div className="flex-1 min-w-0 flex flex-col h-full overflow-hidden relative">
-      <header className="h-[60px] bg-t-surface/95 backdrop-blur-sm border-b border-t-border flex items-center justify-between px-6 shrink-0 max-lg:px-3">
+      <header className="h-[60px] bg-t-bg border-b border-t-border flex items-center justify-between px-6 shrink-0 max-lg:px-3">
         <div className="flex items-center gap-2 min-w-0 flex-1 pr-3">
           {onOpenSidebar && (
             <button
@@ -113,7 +69,7 @@ export function ChatWorkspace({
           <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 min-w-0">
             <h1 className="truncate text-[14.5px] font-semibold tracking-tight text-t-text">
-              {hasUserMessages ? conversationSummaries.find((item) => item.sessionId === sessionId)?.title || '新对话' : '新对话'}
+              {hasMessages ? conversationSummaries.find((item) => item.sessionId === sessionId)?.title || '新对话' : '新对话'}
             </h1>
             {observedTickers.slice(0, 3).map((ticker) => (
               <button
@@ -170,12 +126,17 @@ export function ChatWorkspace({
         </div>
       </header>
 
+      <ResearchLocation reportId={initialReportId} />
       <div className="flex-1 min-h-0 flex overflow-hidden">
 
         <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3 overflow-hidden">
-          <div className="flex-1 bg-t-bg flex flex-col overflow-hidden min-h-0">
-            <ChatList />
+          <div className={`flex-1 bg-t-bg flex flex-col min-h-0 ${hasMessages ? 'overflow-hidden' : 'overflow-y-auto'}`}>
+            {hasMessages ? <ChatList /> : <div className={`mx-auto flex shrink-0 items-center gap-3 pb-6 max-sm:gap-2 max-sm:pb-5 ${returning && !hasSelection ? 'pt-[clamp(32px,6vh,84px)] max-sm:pt-8' : 'pt-[clamp(48px,18vh,240px)]'}`} aria-label="研究助手欢迎页">
+              <img src={researchMark} alt="" className="h-10 w-10 max-sm:h-8 max-sm:w-8" />
+              <h2 className="text-[29px] font-semibold tracking-tight text-t-text max-sm:text-[23px]">今天想研究什么？</h2>
+            </div>}
             <ChatInput onDashboardRequest={onDashboardRequest} />
+            {!hasMessages && !hasSelection && <div className="shrink-0 px-6 pb-8 max-sm:px-3"><ResearchHome /></div>}
           </div>
           {developerMode && <div className="shrink-0"><AgentLogPanel /></div>}
         </div>

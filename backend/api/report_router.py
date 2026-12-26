@@ -216,6 +216,7 @@ def create_report_router(deps: ReportRouterDeps) -> APIRouter:
         source_type: str | None = None,
         include_blocked: bool = False,
         limit: int = Query(default=50, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
     ):
         normalized, user_id = owned_session(session_id, request) if session_id else (None, authenticated_user(request))
         rows = deps.get_report_index_store().list_reports(
@@ -225,6 +226,7 @@ def create_report_router(deps: ReportRouterDeps) -> APIRouter:
             source_type=source_type,
             include_blocked=include_blocked,
             limit=limit,
+            offset=offset,
             user_id=user_id,
         )
         return {"session_id": normalized, "items": rows, "count": len(rows)}

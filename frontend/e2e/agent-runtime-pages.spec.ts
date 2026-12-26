@@ -1,10 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
-import fs from 'node:fs';
-import path from 'node:path';
 import { installAuthenticatedSession } from './helpers/auth';
 import { hasDesignReference, renderDesignReference } from './helpers/designReference';
 import { makeTrackRecordFixture } from '../src/pages/trackRecord.fixtures';
-const output=path.resolve('.omx/artifacts/design-alignment');fs.mkdirSync(output,{recursive:true});
 const todayUtc = new Date(); todayUtc.setUTCHours(0,0,0,0); const endUtc = new Date(todayUtc.getTime() - 86400000);
 const bars=Array.from({length:365},(_,i)=>{const date=new Date(endUtc.getTime()-(364-i)*86400000);return {time:date.toISOString().slice(0,10),open:90+i*.06,high:92+i*.06,low:88+i*.06,close:91+i*.06,volume:30000000+i*5000};}).filter(row=>![0,6].includes(new Date(row.time+'T12:00:00Z').getUTCDay()));
 const last=bars.at(-1)!;const previous=bars.at(-2)!;
@@ -30,9 +27,34 @@ async function setup(page:Page,dark:boolean,authenticated:boolean){
  });
  await page.route('**/health',route=>json(route,{status:'healthy'}));
 }
-async function capture(page:Page,name:string){if((page.viewportSize()?.width||1440)<1024&&await page.getByTestId('sidebar').count()){await expect(page.getByTestId('sidebar')).toBeHidden();await expect(page.getByTestId('mobile-sidebar-toggle')).toBeVisible();}await page.screenshot({path:path.join(output,name+'.png'),fullPage:false,animations:'disabled'});}
+async function capture(page:Page,name:string){if((page.viewportSize()?.width||1440)<1024&&await page.getByTestId('sidebar').count()){await expect(page.getByTestId('sidebar')).toBeHidden();await expect(page.getByTestId('mobile-sidebar-toggle')).toBeVisible();}await page.screenshot({path:test.info().outputPath(name+'.png'),fullPage:false,animations:'disabled'});}
 for(const dark of [false,true]){
- test(`design Welcome ${dark?'dark':'light'}`,async({page,browser})=>{await page.setViewportSize({width:1440,height:960});await setup(page,dark,false);await page.goto('/welcome');await expect(page.getByRole('heading',{name:'用 AI 读懂一家公司'})).toBeVisible();await expect(page.getByRole('img',{name:/提问规划/})).toBeVisible();await page.getByRole('button',{name:'邮箱验证码登录',exact:true}).click();await expect(page.getByRole('button',{name:'发送验证码',exact:true})).toBeVisible();await capture(page,`welcome-${dark?'dark':'light'}-1440`);if(hasDesignReference('Welcome')){const reference=await browser.newPage({viewport:{width:1440,height:960}});await renderDesignReference(reference,'Welcome',dark);await capture(reference,`reference-welcome-${dark?'dark':'light'}-1440`);await reference.close();}await page.setViewportSize({width:390,height:844});await capture(page,`welcome-${dark?'dark':'light'}-390`);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);});
- test(`design Dashboard ${dark?'dark':'light'}`,async({page,browser})=>{await page.setViewportSize({width:1440,height:960});await setup(page,dark,true);await page.goto('/dashboard/AAPL');await expect(page.getByRole('heading',{name:'股价走势',exact:true})).toBeVisible();await expect(page.getByRole('region',{name:'股价走势'}).locator('canvas,svg').first()).toBeVisible();await expect(page.getByText('Twelve Data',{exact:false}).first()).toBeVisible();await expect(page.getByRole('heading',{name:'最近一次 AI 分析'})).toBeVisible();await expect(page.getByRole('heading',{name:'自选列表',exact:true})).toBeVisible();await capture(page,`dashboard-${dark?'dark':'light'}-1440`);if(hasDesignReference('Dashboard')){const reference=await browser.newPage({viewport:{width:1440,height:960}});await renderDesignReference(reference,'Dashboard',dark);await capture(reference,`reference-dashboard-${dark?'dark':'light'}-1440`);await reference.close();}await page.setViewportSize({width:390,height:844});await capture(page,`dashboard-${dark?'dark':'light'}-390`);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);});
+  test(`design Welcome ${dark ? 'dark' : 'light'}`, async ({ page, browser }) => {
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await setup(page, dark, false);
+    await page.goto('/welcome');
+    await expect(page.getByRole('heading', { name: '用 AI 读懂一家公司' })).toBeVisible();
+    if (!dark) await page.getByRole('button', { name: '切换主题' }).click();
+    const theme = dark ? 'dark' : 'light';
+    await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+    const preview = page.getByRole('figure', { name: '英伟达行情和财报核验示例' });
+    await expect(preview).toContainText('示例数据');
+    await expect(preview.getByRole('heading', { name: 'NVDA · NVIDIA' })).toBeVisible();
+    await expect(preview.locator('svg')).toBeVisible();
+    await page.getByRole('button', { name: '邮箱验证码登录', exact: true }).click();
+    await expect(page.getByRole('button', { name: '发送验证码', exact: true })).toBeVisible();
+    await capture(page, `welcome-${theme}-1440`);
+    if (hasDesignReference('Welcome')) {
+      const reference = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+      await renderDesignReference(reference, 'Welcome', dark);
+      await capture(reference, `reference-welcome-${theme}-1440`);
+      await reference.close();
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(preview.locator('svg')).toBeVisible();
+    await capture(page, `welcome-${theme}-390`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+ test(`design Dashboard ${dark?'dark':'light'}`,async({page,browser})=>{await page.setViewportSize({width:1440,height:960});await setup(page,dark,true);await page.goto('/dashboard/AAPL');await expect(page.getByRole('heading',{name:'股价走势',exact:true})).toBeVisible();await expect(page.getByRole('region',{name:'股价走势'}).locator('canvas,svg').first()).toBeVisible();await expect(page.getByText('Twelve Data',{exact:false}).first()).toBeVisible();await expect(page.getByRole('heading',{name:'最近研究'})).toBeVisible();await expect(page.getByRole('heading',{name:'自选列表',exact:true})).toBeVisible();await capture(page,`dashboard-${dark?'dark':'light'}-1440`);if(hasDesignReference('Dashboard')){const reference=await browser.newPage({viewport:{width:1440,height:960}});await renderDesignReference(reference,'Dashboard',dark);await capture(reference,`reference-dashboard-${dark?'dark':'light'}-1440`);await reference.close();}await page.setViewportSize({width:390,height:844});await capture(page,`dashboard-${dark?'dark':'light'}-390`);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);});
  test(`design TrackRecord ${dark?'dark':'light'}`,async({page,browser})=>{await page.setViewportSize({width:1440,height:960});await setup(page,dark,false);await page.goto('/track-record');await expect(page.getByRole('heading',{name:'预测战绩',exact:true})).toBeVisible();await expect(page.locator('.track-record-header').getByText(/每个交易日给 20 只美股/)).toBeVisible();await expect(page.getByTestId('prediction-baseline-delta')).toContainText('低 50.0');await expect(page.locator('summary').filter({hasText:'统计口径'})).toBeVisible();await capture(page,`track-record-${dark?'dark':'light'}-1440`);if(hasDesignReference('TrackRecord')){const reference=await browser.newPage({viewport:{width:1440,height:960}});await renderDesignReference(reference,'TrackRecord',dark);await capture(reference,`reference-track-record-${dark?'dark':'light'}-1440`);await reference.close();}await page.setViewportSize({width:390,height:844});await capture(page,`track-record-${dark?'dark':'light'}-390`);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);});
 }

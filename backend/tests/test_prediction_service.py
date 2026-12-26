@@ -220,6 +220,33 @@ async def test_generate_returns_queued_run_without_market_or_llm_and_reuses_acti
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("monitor_first", [False, True])
+async def test_shared_prediction_keeps_the_original_basis(monkeypatch, monitor_first):
+    store = _Store()
+    prompts: list[str] = []
+    service = PredictionService(store=store, market_gateway=_Gateway(_market()),
+                                invoke_llm=_observed_invoke([_draft_payload()], prompts))
+    monkeypatch.setattr("backend.services.prediction_service._compute_indicators", lambda _bars: {"rsi": 55})
+    monkeypatch.setattr("backend.services.research_library.message_basis",
+                        lambda owner, ref, symbol: {"answer": ref["message_id"], "run_id": "original-version"})
+    scheduled = []
+    monkeypatch.setattr(service, "_schedule", scheduled.append)
+    first = None if monitor_first else {"kind": "message", "session_id": "public:alice:one", "message_id": "first-basis"}
+    second = {"kind": "message", "session_id": "public:alice:two", "message_id": "other-basis"}
+    _, created = await service.generate(user_id="alice", symbol="AAPL", research_ref=first)
+    reused, created_again = await service.generate(user_id="alice", symbol="AAPL", research_ref=second)
+    assert created and not created_again and scheduled == [reused.id]
+    await service._process_run(reused.id)
+    assert store.success is not None and len(prompts) == 1
+    assert "other-basis" not in prompts[0]
+    if monitor_first:
+        assert "research_ref" not in store.success
+    else:
+        assert "first-basis" in prompts[0]
+        assert store.success["research_ref"] == {**first, "run_id": "original-version"}
+
+
+@pytest.mark.asyncio
 async def test_scheduler_thread_enqueue_uses_the_running_service_loop():
     store = _Store()
     service = PredictionService(store=store, market_gateway=_Gateway(_market()))

@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 
-import { installAuthenticatedSession } from './helpers/auth';
+import { E2E_USER_ID, installAuthenticatedSession } from './helpers/auth';
 
 const fulfillJson = (route: Route, payload: unknown, status = 200) => route.fulfill({
   status,
@@ -15,25 +15,26 @@ const installCommonRoutes = async (page: Page) => {
   await page.route('**/api/reports/index**', (route) => fulfillJson(route, { count: 0, items: [] }));
 };
 
-test('root redirects anonymous visitors to Today without reading personal APIs', async ({ page }) => {
+test('新访客点击一次直接看行情，浏览过程只读公开接口', async ({ page }) => {
   const personalRequests: string[] = [];
-  await page.addInitScript(() => {
-    localStorage.clear();
-    sessionStorage.setItem('finsight-welcome-gate-passed', '1');
+  await installCommonRoutes(page);
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (!path.startsWith('/api/')) return route.fallback();
+    if (/^\/api\/(watchlist|predictions|conversations|reports|user|monitor)\b/.test(path)) personalRequests.push(path);
+    if (path === '/api/dashboard') return fulfillJson(route, {
+      state: { active_asset: { symbol: 'GOOGL', display_name: '谷歌', type: 'equity' }, capabilities: {} },
+      data: { snapshot: {}, charts: {}, news: {}, meta: {} },
+    });
+    return fulfillJson(route, { items: [], data: {}, count: 0 });
   });
-  await page.route('**/api/watchlist**', (route) => {
-    personalRequests.push(route.request().url());
-    return fulfillJson(route, { items: [] });
-  });
-  await page.route('**/api/predictions/**', (route) => {
-    personalRequests.push(route.request().url());
-    return fulfillJson(route, { items: [], stats: null });
-  });
-
   await page.goto('/');
-
-  await expect(page).toHaveURL(/\/today$/);
-  await expect(page.getByRole('heading', { name: '登录后查看你的今日摘要' })).toBeVisible();
+  await expect(page).toHaveURL(/\/welcome$/);
+  await page.getByText('直接看行情').click();
+  await expect(page).toHaveURL(/\/dashboard\/GOOGL$/);
+  await expect(page.getByRole('heading', { name: '谷歌' })).toBeVisible();
+  await page.getByTestId('dashboard-tab-research').click();
+  await expect(page.getByText('登录查看与 GOOGL 有关的研究')).toBeVisible();
   expect(personalRequests).toEqual([]);
 });
 
@@ -50,109 +51,113 @@ test('root symbol query redirects to the matching dashboard', async ({ page }) =
   await expect(page).toHaveURL(/\/dashboard\/AAPL\?symbol=AAPL$/);
 });
 
-test('authenticated Today shows empty watchlist and prediction states', async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.clear();
-    sessionStorage.setItem('finsight-welcome-gate-passed', '1');
+test('空账号默认进入新对话，旧今日链接打开行情', async ({ page }) => {
+  await installAuthenticatedSession(page);
+  await installCommonRoutes(page);
+  await page.route('**/api/conversations**', (route) => fulfillJson(route, { items: [], conversation: { messages: [] } }));
+  await page.route('**/api/watchlist**', (route) => fulfillJson(route, { items: [] }));
+  await page.goto('/');
+  await expect(page).toHaveURL(/\/chat$/);
+  await expect(page.locator('#chat-input')).toBeEditable();
+  await expect(page.getByLabel('快捷研究模板').getByRole('button')).toHaveCount(3);
+  await expect(page.getByRole('heading', { name: /跟踪变化|继续研究/ })).toHaveCount(0);
+  await page.goto('/today');
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole('heading', { name: '热门股票' })).toBeVisible();
+  await expect(page.getByLabel('搜索行情')).toBeEditable();
+  for (const symbol of ['AAPL', 'MSFT', 'NVDA', 'GOOGL']) {
+    const image = page.getByRole('article').filter({ hasText: symbol }).locator('img');
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  }
+});
+
+test('首页停留期间同步已完成的研究、跟踪变化和其他设备的已读状态', async ({ page }) => {
+  const start = Date.now();
+  const session = `public:${E2E_USER_ID}:recent`;
+  const predictionId = '11111111-1111-4111-8111-111111111111';
+  const filing = { id: 'quarter', title: '最新季报', kind: 'filing', source: 'SEC EDGAR',
+    published_at: new Date(start + 90_000).toISOString() };
+  let complete = false;
+  let read = false;
+  await page.clock.install({ time: new Date(start) });
+  await installAuthenticatedSession(page);
+  await installCommonRoutes(page);
+  await page.route('**/api/**', (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (!pathname.startsWith('/api/')) return route.fallback();
+    if (pathname === '/api/conversations') return fulfillJson(route, { success: true, items: [{
+      session_id: session, title: '利润率变化', message_count: 2, current_focus: 'AAPL',
+      updated_at: start / 1000 + (complete ? 20 : 0), run_status: complete ? 'completed' : 'running',
+      last_message_preview: complete ? '利润率上升了两个百分点' : '',
+    }] });
+    if (pathname === '/api/conversations/search') return fulfillJson(route, { items: [{
+      session_id: session, message_id: 'answer', symbols: ['AAPL'], prediction_ids: [predictionId],
+      tracking: { focus: '利润率', symbol: 'AAPL', since: start - 1_000, paused: false, later: [], read: read ? [filing.id] : [] },
+    }] });
+    if (pathname === '/api/conversations/changes') return fulfillJson(route, { items: complete ? [filing] : [] });
+    if (pathname === `/api/predictions/${predictionId}`) return fulfillJson(route, {
+      prediction: { symbol: 'AAPL', prediction_id: predictionId },
+      outcome: complete ? { status: 'hit_target', resolved_at: new Date(start + 30_000).toISOString() } : null,
+    });
+    return fulfillJson(route, { success: true, items: [], models: [], conversation: { messages: [] } });
   });
+  const firstFeed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/conversations/changes');
+  const firstPrediction = page.waitForResponse(`**/api/predictions/${predictionId}`);
+  await page.goto('/chat');
+  await Promise.all([firstFeed, firstPrediction]);
+  const recent = page.getByRole('region', { name: '继续研究' });
+  const updates = page.getByRole('region', { name: '跟踪变化' });
+  await expect(recent).toContainText('研究中');
+  await expect(page.getByText('正在更新跟踪变化…')).toHaveCount(0);
+  await expect(updates).toHaveCount(0);
+  complete = true;
+  await page.clock.fastForward(61_000);
+  await expect(recent).toContainText('利润率上升了两个百分点');
+  await expect(recent).not.toContainText('研究中');
+  await page.clock.fastForward(241_000);
+  await expect(updates).toContainText(filing.title);
+  await expect(updates).toContainText('达到目标');
+  read = true;
+  await page.clock.fastForward(61_000);
+  await expect(updates).not.toContainText(filing.title);
+  await expect(updates).toContainText('达到目标');
+});
+
+test('一个报价失败时其余行可用，按行重试', async ({ page }) => {
+  await installAuthenticatedSession(page);
+  await installCommonRoutes(page);
+  await page.route('**/api/watchlist**', (route) => fulfillJson(route, { items: [{ ticker: 'MSFT' }, { ticker: 'AAPL' }] }));
+  let fail = true;
+  await page.route('**/api/stock/price/**', (route) => {
+    const symbol = new URL(route.request().url()).pathname.split('/').at(-1);
+    if (fail && symbol === 'MSFT') return fulfillJson(route, {}, 503);
+    return fulfillJson(route, { ticker: symbol, data: { data: { price: 233.42, change_percent: 1.08, currency: 'USD' },
+      provider: 'fixture', as_of: '2026-09-15T01:30:00Z', quality: 'trusted' } });
+  });
+  await page.route('**/api/stock/kline/**', (route) => fulfillJson(route, {}, 503));
+  await page.goto('/dashboard');
+  const apple = page.getByRole('article').filter({ hasText: 'AAPL' });
+  const microsoft = page.getByRole('article').filter({ hasText: 'MSFT' });
+  await expect(apple).toContainText('233.42');
+  await expect(apple).toContainText('fixture');
+  await expect(apple).toContainText('2026-09-15');
+  await expect(microsoft).toContainText('报价不可用');
+  fail = false;
+  await microsoft.getByRole('button', { name: /重试/ }).click();
+  await expect(microsoft).toContainText('233.42');
+  await apple.getByRole('link').click();
+  await expect(page).toHaveURL(/\/dashboard\/AAPL$/);
+});
+
+test('个人预测失败时可从全部研究重试', async ({ page }) => {
   await installAuthenticatedSession(page);
   await installCommonRoutes(page);
   await page.route('**/api/watchlist**', (route) => fulfillJson(route, { items: [] }));
-  await page.route('**/api/predictions/history**', (route) => fulfillJson(route, { items: [] }));
-  await page.route('**/api/predictions/stats**', (route) => fulfillJson(route, {
-    stats: { predictions: 0, resolved: 0, hit_rate: null },
-  }));
-
-  await page.goto('/today');
-
-  await expect(page.getByTestId('today-watchlist-empty')).toBeVisible();
-  await expect(page.getByTestId('today-predictions-empty')).toBeVisible();
-  await expect(page.getByTestId('today-followups-empty')).toBeVisible();
-});
-
-test('authenticated Today exposes quote and prediction failures with retry actions', async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.clear();
-    sessionStorage.setItem('finsight-welcome-gate-passed', '1');
-  });
-  await installAuthenticatedSession(page);
-  await installCommonRoutes(page);
-  await page.route('**/api/watchlist**', (route) => fulfillJson(route, {
-    items: [{ ticker: 'AAPL', note: 'Apple', added_at: '2026-09-15T00:00:00Z' }],
-  }));
-  await page.route('**/api/stock/price/**', (route) => route.fulfill({ status: 503, body: 'unavailable' }));
-  await page.route('**/api/stock/kline/**', (route) => route.fulfill({ status: 503, body: 'unavailable' }));
   await page.route('**/api/predictions/history**', (route) => fulfillJson(route, {
     error: { code: 'prediction_store_unavailable', message: '研究假设暂时不可用' },
   }, 503));
   await page.route('**/api/predictions/stats**', (route) => fulfillJson(route, { stats: null }));
-
-  await page.goto('/today');
-
-  await expect(page.getByTestId('today-quotes-error')).toBeVisible();
-  await expect(page.getByTestId('today-predictions-error')).toBeVisible();
-  await expect(page.getByTestId('today-quotes-error').getByRole('button', { name: '重试' })).toBeVisible();
-  await expect(page.getByTestId('today-predictions-error').getByRole('button', { name: '重试' })).toBeVisible();
-});
-
-test('authenticated Today renders sourced data and navigates from cards', async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.clear();
-    sessionStorage.setItem('finsight-welcome-gate-passed', '1');
-  });
-  await installAuthenticatedSession(page);
-  await installCommonRoutes(page);
-  await page.route('**/api/watchlist**', (route) => fulfillJson(route, {
-    items: [{ ticker: 'AAPL', note: 'Apple', added_at: '2026-09-15T00:00:00Z' }],
-  }));
-  await page.route('**/api/stock/price/**', (route) => fulfillJson(route, {
-    ticker: 'AAPL',
-    data: {
-      data: { price: 233.42, change: 2.5, change_percent: 1.08, currency: 'USD' },
-      provider: 'finnhub',
-      source: 'quote',
-      as_of: '2026-09-15T01:30:00Z',
-      freshness_seconds: 10,
-      quality: 'trusted',
-      degraded: false,
-      error_code: null,
-      attempted_providers: ['finnhub'],
-      cached: false,
-    },
-    cached: false,
-  }));
-  await page.route('**/api/predictions/history**', (route) => fulfillJson(route, {
-    items: [{
-      prediction: {
-        prediction_id: 'prediction-1',
-        symbol: 'AAPL',
-        agent: 'prediction_analyst',
-        direction: 'long',
-        status: 'open',
-        thesis: '服务收入增长仍是主要公开证据。',
-        source_type: 'ai',
-        evidence_provider: 'SEC 10-Q',
-        evidence_as_of: '2026-09-14T20:00:00Z',
-        created_at: '2026-09-15T00:00:00Z',
-      },
-      outcome: null,
-    }],
-  }));
-  await page.route('**/api/predictions/stats**', (route) => fulfillJson(route, {
-    stats: { predictions: 1, resolved: 0, hit_rate: null },
-  }));
-
-  await page.goto('/today');
-
-  const quoteCard = page.getByTestId('today-watchlist-card');
-  await expect(quoteCard).toContainText('233.42');
-  await expect(quoteCard).toContainText(/finnhub/i);
-  await expect(quoteCard).toContainText('可信数据');
-  const predictionCard = page.getByTestId('today-prediction-card');
-  await expect(predictionCard).toContainText('SEC 10-Q');
-  await expect(predictionCard).toContainText('服务收入增长仍是主要公开证据。');
-  await expect(page.getByTestId('today-followup-item')).toBeVisible();
-
-  await quoteCard.click();
-  await expect(page).toHaveURL(/\/dashboard\/AAPL$/);
+  await page.goto('/history?view=predictions');
+  await expect(page.getByRole('button', { name: /重试/ }).first()).toBeVisible();
 });

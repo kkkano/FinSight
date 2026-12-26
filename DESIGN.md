@@ -3,24 +3,23 @@
 ## Source of truth
 
 - Status: **Active**。当前发布、验证范围和未提交修复以 [生产运行手册](docs/11_PRODUCTION_RUNBOOK.md) 为准。无可信终态时不按当前时钟推算历史研究耗时；工具、正文与来源使用真实保存数据。
-- Last refreshed: **2026-11-13**（当前运行架构与核查交付合同校准）。
-- Primary product surfaces: 主对话、研究过程、对话图表、个股看板、研究侧栏、预测战绩、欢迎与登录。
-- 历史设计审阅基线为 research-completeness 分支 **a5103511**；当前实施工作树为 E:\FinSight\.omx\worktrees\research-completeness，运行事实以当前源码为准。
-- 新原生 runtime 尚未部署，48 项最终验收未执行；M4 只读核查已默认接入代码，注错评测仍在进行。设计状态 Active 不等于上线或验收通过。
-- B工作树中的本文件是实施用设计合同；主目录同名文件为审阅镜像。资料随实施分支版本化；主目录已有工作保留，发布身份以实际清单和运行手册为准。
-- E:\FinSight 主目录的 main 与未提交工作不是同一基线；不得拿旧路径覆盖本分支，或把旧审计问题直接列成待修。
-- 视觉主参考：[Claude 在线画板](https://claude.ai/artifact/XGaESQcceGvooyd265AUED)；仓库快照优先于在线后续变化。
-- 当前执行计划为 [Agentic 重构计划](docs/plans/2026-11-10_agent_runtime_agentic_rebuild.md)，与本设计合同共同随实施分支维护；原始计划中的历史状态和本轮实际进度分开记录。
-- 七份原型HTML/CSS是DOM、布局、间距和文案层次的实施依据，必须逐区块对照；原版Logo、真实数据、metadata口径、权限与红涨绿跌要求覆盖原型演示内容。
+- 本次校准日期为 2026-12-26。产品路径、交互验收与发布范围见[对话优先实施计划](docs/plans/2026-12-26_conversation_first_research_product_plan.md)。
+- 视觉沿用[原设计画板](https://claude.ai/artifact/XGaESQcceGvooyd265AUED)的布局、密度和明暗层次。2026-11-07 对图记录保留当时的页面名，现行路由、文案和状态以实现及[事件合同](docs/execution-event-contract.md)为准。
 
-| 已审阅证据 | 用途与边界 |
-| --- | --- |
-| [Main](docs/design/2026-11-06_claude_agent_chat/Main.dc.html) / [Streaming](docs/design/2026-11-06_claude_agent_chat/Streaming.dc.html) | 正文、折叠过程、单行工具、并行子代理的目标参考 |
-| [ChatChart](docs/design/2026-11-06_claude_agent_chat/ChatChart.dc.html) / [Dashboard](docs/design/2026-11-06_claude_agent_chat/Dashboard.dc.html) | 按需图表和个股信息层级；图中价格、曲线及评分均为样例 |
-| [RightPanel](docs/design/2026-11-06_claude_agent_chat/RightPanel.dc.html) | 当前研究关联标的、来源与辅助查看 |
-| [TrackRecord](docs/design/2026-11-06_claude_agent_chat/TrackRecord.dc.html) / [Welcome](docs/design/2026-11-06_claude_agent_chat/Welcome.dc.html) | 战绩可读性与入口布局；每周预测和 GitHub 按钮不作为当前功能协议 |
-| [canvas.json](docs/design/2026-11-06_claude_agent_chat/canvas.json) / [来源清单](docs/design/2026-11-06_claude_agent_chat/source-manifest.json) | 七画板顺序、来源和文件校验值 |
-| a5103511 的 App、WorkspaceShell、ChatList、useChatStream、ExecutionPanel、RightPanel、index.css | 历史设计审阅证据；当前路由、状态及核查实现以工作树和事件合同为准 |
+| 当前界面 | 验收要点 |
+|---|---|
+| [欢迎页](docs/assets/welcome.png) | 点阵背景、蓝色主按钮和英伟达曲线。默认深色，单独记忆主题。图中的报价、涨幅和财报核验标记均为固定示例，图顶显示「示例数据」。 |
+| [对话首页](docs/assets/research-home.png) | 输入优先，研究中的会话优先显示，最多两条。跟踪变化最多三条，空账户直接提问。 |
+| [原回答与数据表](docs/assets/chat-research.png) · [区间追问](docs/assets/research-answer.png) | 原问题、正文、来源、表格和图表连续可读。待发送选区可移除，编辑后再发送。 |
+| [对照新季报](docs/assets/updated-answer.png) | 从首页「对照原判断」带入原研究与新材料。用户编辑后发送，新回答中的引用可回到原消息。 |
+| [自选与行情](docs/assets/watchlist-markets.png) | 真实公司标志、近月收盘走势、报价及来源时点分开显示。缺数据仅影响对应行。 |
+| [个股概览](docs/assets/dashboard-overview.png) · [财务](docs/assets/dashboard-financials.png) | 每根 K 线按当日开收盘价显示涨跌。毛利率与净利率按各季度金额除以当季营收，以百分数显示。 |
+| [全部研究](frontend/src/pages/HistoryPage.tsx) | 搜索结果定位原消息、报告或预测。跟踪项可标记已读、稍后处理、暂停、恢复和取消。 |
+| [个人预测](docs/assets/prediction-review.png) · [公开基准](docs/assets/track-record.png) | 个人复盘能查到当时的依据与核对结果，公开基准按单条记录展开。 |
+
+[中文封面](docs/assets/cover-cn.png)和[英文封面](docs/assets/cover.png)用同一组模拟财报绘制，尺寸为 1280 × 640。视口宽度不超过 600 像素时，README 使用纵向的[中文封面](docs/assets/cover-cn-mobile.png)或[英文封面](docs/assets/cover-mobile.png)。折线按季度展示服务收入的同比增量和硬件收入同比降幅的绝对金额。中英文分别以亿美元和十亿美元计价。
+
+[操作录屏](docs/assets/demo.gif)与[全部界面截图](README_CN.md#产品界面预览)来自本地固定样例。录屏保留演示标识，首页返回原判断的路径可在[实施计划](docs/plans/2026-12-26_conversation_first_research_product_plan.md#本地验收记录)中复现。产品配色、品牌、数据口径与权限分别按项目主题、标志来源、服务端元数据及账号身份验收。
 
 ## Brand
 
@@ -49,14 +48,14 @@
 
 ## Information architecture
 
-- 主导航保留 a5103511 已有产品范围：今日、对话、个股看板、历史；战绩同时保持公开访问。
-- 核心路由继续兼容 /today、/chat、/history、/dashboard/:symbol?、/track-record、/share/r/:token、/welcome。
+- 主导航为「新对话、搜索、自选与行情」。登录后进入对话，最近研究和跟踪变化在空白会话中按需展示。搜索可进入全部研究，个股「我的研究」汇总原回答、报告和个人预测。公开 US20 保留独立地址。
+- `/` 等待身份恢复。登录后进入 `/chat`，访客从 `/welcome` 直接进入 `/dashboard/GOOGL`。`/today` 转到 `/dashboard`，`/history` 承接全部研究，`/track-record` 和 `/share/r/:token` 保留独立入口。
 - 对话先展示用户问题、公开工作摘要、回答与图表；引用紧邻主张，操作靠近所属消息。
 - 会话列表进入浅灰左栏，默认 240px，允许在 220–264px 内适配；避免再在内容区嵌套重复会话栏。
-- 研究侧栏展示当前 session/run 的标的、行情和来源；用户明确选择的战绩视图保持稳定。
+- 研究侧栏只显示当前会话关联标的、行情和来源。个人日线预测在回答及个股页按需展开，公开基准保留独立页面。
 - 执行诊断移入按需展开的详情/抽屉，不与正文活动列表重复展示 pipeline。
 - 个股看板中的“继续研究”传递标的与选中证据到主对话，复用已存在的 handoff 语义。
-- 欢迎页只提供后端provider确认的登录方式与公开入口；当前GitHub/email均已配置，完整本人OAuth授权不因按钮可见而视为验收通过。
+- 欢迎页提供 GitHub、邮箱验证码和「直接看行情」入口。登录方式暂不可用时给出提示。已登录用户点「继续使用」回到原站内目标和筛选，默认进入新对话。访客转入的选区需本人确认发送。
 
 ## Design principles
 
@@ -183,7 +182,7 @@
 - 区分“没有证据”“数据暂不可用”“任务失败”“结果尚未保存”，不统一写成“分析完成”。
 - 对数字保留日期、时区、币种、单位与口径；估算标“估算”，缓存显示数据截至时间。
 - 预测方向与投资收益不是同一指标；不使用无定义的“综合胜率”暗示交易表现。
-- 欢迎页可用“问一句，它去查、去算、去画图，再告诉你依据”，但每个入口必须可用。
+- 欢迎页标题为「用 AI 读懂一家公司」，副标题点明财报对比、公司动态和引用核对。
 - 原型每周预测文案必须改为后端 metadata 的频率，不能照抄“每周四收盘后”。
 
 ## Implementation constraints
@@ -233,15 +232,11 @@ Test/screenshot expectations：本文件完成仅代表设计合同可实施；�
 | 预测到期 | 每日 US20 metadata、5 交易日、基准与未结算分母一致 |
 | 键盘 / 屏幕阅读器 / 减少动画 | 可展开、关闭、恢复焦点；状态合理播报；无动画仍能完成任务 |
 
-## Open questions
+## 交互验收
 
-- [ ] 产品/实现负责人：新增“追加要求”的服务端接纳事件字段随运行时协议落定；影响发送确认与步骤边界提示，未实现前不展示假成功。
-- [ ] 验收：真实供应商思考按账号设置显示、20000字截断、同owner历史恢复及跨owner拒绝；核查内部推理不公开，不以应用文案冒充供应商思考。
-- [ ] 部署/身份负责人：按主计划P9确认GitHub OAuth回调域名、provider配置与账号关联验收；在接通前只保留已可用登录方式。
-- [ ] 前端负责人：将工具明细、来源抽屉和宽图产物的具体组件拆分写入实施 PR；不得改变本合同的会话身份、来源与终态要求。
-- [ ] 验收负责人：首次实现后补充七画板实际截图与交互证据链接，再决定是否将本文件由 Draft 改为 Active。
-
-实现中遇到视觉与业务事实冲突，先更新本合同或上述问题；原型数据不具有覆盖后端契约的效力。
+- 桌面和窄屏验证新会话、搜索、原文定位、切股、恢复草稿、移除选区、跟踪变化和指定预测复盘。明暗切换后刷新，重新核对涨跌色、图标和图表可读性。
+- 追加要求以服务端实际接收状态为准。生成中有新版本时保护未发送内容和运行中的消息。跨账号访问、第三方登录、真实供应商思考及同账号历史恢复分别记录证据。
+- 同步频率和降级反馈见[前端说明](frontend/README.md)。截图使用带演示标识的页面，正式行情按来源时点验收。
 
 ## 2026-11-07 严格对图验收补充
 

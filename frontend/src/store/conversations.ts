@@ -98,7 +98,6 @@ startNewChat: () => {
     return set((state) => {
       const nextSessionId = buildNewConversationSessionId(state.authIdentity);
       safeLocalStorageSet('finsight-session-id', nextSessionId);
-      createBackendConversation(nextSessionId, [WELCOME_MESSAGE]);
       const conversationSummaries = upsertConversationSummary(
         state.conversationSummaries,
         nextSessionId,
@@ -165,7 +164,7 @@ setSessionId: (sessionId) => {
     if (needHydrate) hydrateMessagesFromBackend(hydrateSid);
   },
 
-selectConversation: (sessionId) => {
+selectConversation: (sessionId, refresh = false) => {
     // FE-01：切走前先把旧会话的 pending 去抖写盘落定，防止读到半新半旧
     flushPersist(useStore.getState().sessionId);
     let needHydrate = false;
@@ -177,7 +176,7 @@ selectConversation: (sessionId) => {
       safeLocalStorageSet('finsight-session-id', normalized);
       const latestUsage = [...messages].reverse().find((item) => item.contextUsage)?.contextUsage;
       if (latestUsage) useContextUsageStore.getState().setSessionUsage(normalized, latestUsage);
-      if (needsBackendHistory(messages) && !state.chatLoadingBySession[normalized]) {
+      if ((refresh || needsBackendHistory(messages)) && !state.chatLoadingBySession[normalized]) {
         needHydrate = true;
         hydrateSid = normalized;
       }
@@ -209,7 +208,7 @@ selectConversation: (sessionId) => {
         },
       };
     });
-    if (needHydrate) hydrateMessagesFromBackend(hydrateSid);
+    if (needHydrate) return hydrateMessagesFromBackend(hydrateSid);
   },
 
 deleteConversation: (sessionId) =>

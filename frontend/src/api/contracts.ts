@@ -11,7 +11,8 @@ import type { DashboardResearchContext } from '../types/chatHandoff';
 export interface ChatContext {
   active_symbol?: string;
   view?: string;
-  source_view?: 'dashboard' | 'command_palette';
+  source_view?: 'dashboard' | 'command_palette' | 'research';
+  research_ref?: DashboardResearchContext['reference'];
   source_tab?: string;
   selection?: SelectionItem;
   selections?: SelectionItem[];

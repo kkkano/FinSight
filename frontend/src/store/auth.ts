@@ -9,6 +9,7 @@ import { sessionBelongsToIdentity, buildUserSessionId, buildAnonymousSessionId }
 import { createInitialAgentStatuses } from './chatSession';
 import { cancelPersist } from './persistScheduler';
 import { safeLocalStorageSet } from './storage';
+import { restoreComposer } from './composer';
 
 export type AuthSlice = Pick<AppState, "entryMode" | "authIdentity" | "setEntryMode" | "setAuthIdentity">;
 
@@ -78,9 +79,7 @@ setAuthIdentity: (identity) => {
         abortController: null,
         abortControllersBySession: {},
         currentTicker: null,
-        draft: '',
-        draftBySession: {},
-        pendingChatHandoffContextBySession: {},
+        ...restoreComposer(nextUserId, nextSessionId),
         agentLogs: [],
         agentStatuses: createInitialAgentStatuses(),
         rawEvents: [],

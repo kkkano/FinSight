@@ -20,6 +20,9 @@ env/
 # Tests & reports
 tests/
 backend/tests/
+test-results/
+.coverage*
+coverage.xml
 *.reference
 tests/rag_quality/reports/
 tests/rag_qualityV2/reports/
@@ -40,10 +43,9 @@ user_config_*.json
 *.sqlite
 *.db
 
-# Node / Frontend (handled by frontend/Dockerfile)
-frontend/node_modules/
-frontend/dist/
-frontend/test-results/
+# 前端使用独立的构建上下文，API 与推理镜像无需前端文件和产品截图。
+frontend/
+docs/assets/
 docs/archive/
 
 # ML model cache (mounted as volume at runtime)

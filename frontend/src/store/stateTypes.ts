@@ -18,6 +18,8 @@ export interface AuthIdentity {
 
 export interface ConversationSummary {
   tickers?: string[];
+  /** 由消息或服务器明确提供，标题中的英文缩写不用于查询公司图标。 */
+  focusSymbol?: string;
   runStatus?: string;
   answerStatus?: string;
   sessionId: string;
@@ -87,7 +89,7 @@ export interface AppState {
   conversationSummaries: ConversationSummary[];
   conversationListStatus: 'idle' | 'loading' | 'ready' | 'error';
   refreshConversationSummaries: () => Promise<void>;
-  selectConversation: (sessionId: string) => void;
+  selectConversation: (sessionId: string, refresh?: boolean) => void | Promise<Message[] | undefined>;
   deleteConversation: (sessionId: string) => void;
   currentTicker: string | null;
   setTicker: (ticker: string | null) => void;

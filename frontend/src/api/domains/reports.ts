@@ -23,6 +23,7 @@ export const reportsApi = {
     sourceType?: string;
     includeBlocked?: boolean;
     limit?: number;
+    offset?: number;
   }, signal?: AbortSignal): Promise<{ session_id: string | null; items: Contracts.ReportIndexItem[]; count: number }> {
     const response = await api.get('/api/reports/index', {
       signal,
@@ -33,6 +34,7 @@ export const reportsApi = {
         source_type: params.sourceType,
         include_blocked: params.includeBlocked,
         limit: params.limit,
+        offset: params.offset,
       },
     });
     return response.data;

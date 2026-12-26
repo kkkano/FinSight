@@ -1,6 +1,6 @@
 # 研究执行事件合同
 
-文档校准：2026-12-23。本文描述当前源码的原生研究事件（含正文/图表/安全 SVG 穿插 blocks 与 `chart-range` 按需扩展）、核查、单事务原子交付与回放合同；旧事件只保留历史展示兼容。模型质量与实际发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准：2026-12-26。本文描述当前源码的原生研究事件（含正文/图表/安全 SVG 穿插 blocks 与 `chart-range` 按需扩展）、核查、单事务原子交付与回放合同；旧事件只保留历史展示兼容。模型质量与实际发布状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 身份、顺序与终态
 
@@ -45,6 +45,8 @@ SSE 同时携带 `type=done/error/cancelled` 与 `runtime_type` 时，终态 `ty
 | 输入 | 用途 | 服务端约束 |
 |---|---|---|
 | query、history、context、tickers | 用户问题与可见研究上下文 | 不授予 owner 或写权限 |
+| `context.source_view`、`selected_metric`、`time_range`、`selection(s)` | 转入来源、数值、单位与区间 | `source_view` 支持 `dashboard`、`command_palette` 和 `research`。用户可移除选区。 |
+| `context.research_ref` | 可选的原消息、报告或预测定位 | 重新按 owner 回读，校验版本与标的。旧客户端可省略。 |
 | session_id、run_id、客户端消息 ID | 会话/运行关联与幂等占位 | 核对已认证 owner；冲突不重跑 |
 | options、output_mode、analysis_depth、budget | 显式输出与运行设置 | 在本轮预算和 schema 允许范围内使用 |
 | skill_ids | 已安装研究方法 | 最多 3 项，未知 ID 拒绝，不扩工具权限 |
@@ -53,6 +55,24 @@ SSE 同时携带 `type=done/error/cancelled` 与 `runtime_type` 时，终态 `ty
 | resume_from_run_id、review_revision | 新轮续研、显式按核查修订或对 `unavailable` 核查仅复查原文 | 校验原 owner/session/消息/核查状态（`completed`/`unavailable`）及原文摘要 |
 
 `X-FinSight-Model` 属于认证模型生成请求的请求头合同，传输必须 HTTPS；不得随行情、目录、重放、取消或公开战绩请求发送。服务器保存的 run/request 指纹和已验证身份为事实源，客户端显示 ID 不是授权凭证。
+
+### 续研引用与跟踪接口
+
+| `research_ref.kind` | 定位与校验 |
+|---|---|
+| `message` | `session_id` 与 `message_id` 必需，可附 `run_id` 与 `artifact_id`。原回答须可见、可用，指定产物须存在。 |
+| `report` | 按 `report_id` 读取本人的报告、资料摘要和时间。 |
+| `prediction` | 按 `prediction_id` 读取本人的预测与 Outcome，存在关联时读取原研究。 |
+
+生成前由服务端组装 `research_basis`，引用失效或标的不匹配返回 `404 research_not_found`。保存的助手消息可含 `research_ref`、`tickers` 和 `followups`。核查建议优先，去重后最多三条，每条至多 120 字。前端使用已保存消息恢复原文链接，旧记录缺少这些字段时仍可阅读。
+
+| 认证接口 | 行为 |
+|---|---|
+| `GET /api/conversations/search` | `q`、`symbol`、`status`、`tracked` 过滤，`cursor` 为非负偏移，`limit` 默认 20、最大 100。返回 `items` 和 `next_cursor`，含原消息位置及可选跟踪状态。 |
+| `PATCH /api/conversations/{session_id}/messages/{message_id}/tracking` | `follow` 需要标的和问题，`pause`、`resume`、`cancel` 管理跟踪。`read`、`later` 携带事件 ID，稍后处理可保存匹配的事件快照。每种状态最多保留最近 100 个 ID。 |
+| `GET /api/conversations/changes?symbol=…` | 返回披露与报道 `items`，失败来源单列 `unavailable`。个人预测按已关联 ID 独立读取。 |
+
+跟踪状态和 `prediction_ids` 随最新会话记录回读。首页同步可推进其他设备的运行终态，迟到快照受本地流式接收与删除状态约束。上述读取接口独立于研究 SSE，刷新无需重放生成请求。
 
 ## 事件与块
 

@@ -23,7 +23,7 @@ describe('performChatHandoff', () => {
     useDashboardStore.setState({ activeAsset: null, activeSelections: [] });
   });
 
-  it('overwrites the current draft and carries selections outside the URL', () => {
+  it('keeps the selected object in the session draft and out of the URL', () => {
     const navigateMock = vi.fn();
     const navigate = navigateMock as unknown as NavigateFunction;
     const selection = {
@@ -42,16 +42,15 @@ describe('performChatHandoff', () => {
     }, navigate)).toBe(true);
 
     expect(useStore.getState().draft).toBe('请分析这条新闻');
-    expect(useDashboardStore.getState().activeSelections).toEqual([selection]);
+    expect(useDashboardStore.getState().activeSelections).toEqual([]);
     expect(useStore.getState().pendingChatHandoffContextBySession['public:test-user:handoff']).toEqual({
       sessionId: 'public:test-user:handoff',
-      sourceView: 'dashboard',
+      sourceView: 'dashboard', activeSymbol: 'AAPL', selections: [selection],
       sourceTab: 'news', selectedMetric:undefined,timeRange:undefined,dataRefs:undefined,
     });
     const destination = navigateMock.mock.calls[0]?.[0] as { pathname: string; search: string };
     expect(destination.pathname).toBe('/chat');
-    expect(destination.search).toContain('prompt=');
-    expect(destination.search).toContain('context_symbol=AAPL');
+    expect(destination.search).toBe('');
     expect(destination.search).not.toContain('private');
     expect(destination.search).not.toContain('source');
   });
@@ -74,5 +73,23 @@ describe('performChatHandoff', () => {
     expect(performChatHandoff({ draft: '  ', sourceView: 'dashboard' }, navigate)).toBe(false);
     expect(navigateMock).not.toHaveBeenCalled();
     expect(useStore.getState().pendingChatHandoffContextBySession).toEqual({});
+  });
+
+  it('同一指标重复转入只保留一份，切换指标或标的后原稿仍在', () => {
+    const navigate = vi.fn() as unknown as NavigateFunction;
+    const metric = { id: 'trailing_pe', value: 32.1 };
+    const handoff = { draft: '请分析指标', activeSymbol: 'AAPL', sourceView: 'dashboard' as const, selectedMetric: metric };
+    performChatHandoff(handoff, navigate);
+    const original = useStore.getState().sessionId;
+    performChatHandoff(handoff, navigate);
+    expect(useStore.getState().sessionId).toBe(original);
+    performChatHandoff({ ...handoff, selectedMetric: { id: 'eps', value: 6.68 } }, navigate);
+    const second = useStore.getState().sessionId;
+    expect(second).not.toBe(original);
+    performChatHandoff({ ...handoff, activeSymbol: 'MSFT' }, navigate);
+    expect(useStore.getState().sessionId).not.toBe(second);
+    useStore.getState().selectConversation(original);
+    expect(useStore.getState().draft).toBe(handoff.draft);
+    expect(useStore.getState().pendingChatHandoffContextBySession[original]).toMatchObject({ activeSymbol: 'AAPL', selectedMetric: metric });
   });
 });

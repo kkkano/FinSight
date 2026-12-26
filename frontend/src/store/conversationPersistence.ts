@@ -6,7 +6,7 @@ import { apiClient } from '../api/client';
 import { buildAuthHeaders } from '../api/http';
 import { zh } from '../locales/zh';
 import { extractTickers } from '../utils/ticker';
-import { buildUserSessionId, sessionBelongsToIdentity, sessionsHaveSameOwner } from './sessionIdentity';
+import { sessionBelongsToIdentity, sessionsHaveSameOwner } from './sessionIdentity';
 import { safeLocalStorageSet } from './storage';
 import { parseServerContextUsage, useContextUsageStore } from './contextUsage';
 
@@ -612,6 +612,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
           sessionId: String(item?.sessionId || '').trim(),
           title: String(item?.title || '').trim().slice(0, 20) || zh.chat.newConversation,
           tickers: Array.isArray(item?.tickers) ? item.tickers : [],
+          focusSymbol: typeof item?.focusSymbol === 'string' ? item.focusSymbol : undefined,
           runStatus: item?.runStatus,
           answerStatus: item?.answerStatus,
           lastMessagePreview: String(item?.lastMessagePreview || '').trim(),
@@ -647,11 +648,13 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
     const preservedUpdatedAt = previous && nonWelcome.length >= previous.messageCount ? (previous.updatedAt || 0) : 0;
     const updatedAt = Math.max(latestTimestamp, preservedUpdatedAt, touchedAt) || previous?.updatedAt || Date.now();
     const lastAnswer = [...messages].reverse().find((message) => message.role === 'assistant' && message.id !== WELCOME_MESSAGE.id);
+    const tickers = [...new Set(messages.flatMap((message) => message.tickers ?? []))];
   
     return {
       sessionId,
       title: titleSource.replace(/\s+/g, ' ').trim().slice(0, 20) || zh.chat.newConversation,
-      tickers: [...new Set(messages.filter((message) => message.role === 'user').flatMap((message) => extractTickers(message.content)))],
+      tickers,
+      focusSymbol: tickers.length === 1 ? tickers[0] : undefined,
       runStatus: lastAnswer?.isLoading ? 'running' : lastAnswer?.runStatus || (lastAnswer?.error ? 'failed' : undefined),
       answerStatus: lastAnswer?.answerStatus,
       lastMessagePreview: previewSource.replace(/\s+/g, ' ').trim().slice(0, 90),
@@ -797,10 +800,11 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
       if (!isCurrent()) return;
       const state = useStore.getState();
       const merged = new Map(state.conversationSummaries.map((item) => [item.sessionId, item]));
-      const saved: ConversationSummary[] = [];
       for (const item of items) {
         const sid = typeof item?.session_id === 'string' ? item.session_id : '';
         if (!sessionBelongsToIdentity(sid, identity) || (previousIds.has(sid) && !merged.has(sid))) continue;
+        // 其他设备上的「研究中」可以由服务端终态推进，本机正在接收或删除的消息仍以本机操作为准。
+        if (state.chatLoadingBySession[sid] || pendingDeleteIds.has(sid)) continue;
         const messages = Array.isArray(item.messages) ? item.messages.filter((message) => message?.id !== WELCOME_MESSAGE.id) : undefined;
         const count = messages?.length ?? Number(item.message_count);
         const updatedAt = Number(item.updated_at) * 1000;
@@ -808,29 +812,21 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
         const createdAt = Number(item.created_at) * 1000 || updatedAt;
         const previous = merged.get(sid);
         const title = typeof item.title === 'string' && item.title.trim() ? item.title : zh.chat.newConversation;
+        const focusSymbol = typeof item.current_focus === 'string' ? item.current_focus.trim().toUpperCase() : undefined;
         const summary: ConversationSummary = {
           sessionId: sid, title,
           messageCount: count, createdAt, updatedAt,
           lastMessagePreview: typeof item.last_message_preview === 'string' ? item.last_message_preview : '',
-          tickers: [...new Set([...(previous?.tickers ?? []), ...extractTickers(title),
-            ...(typeof item.current_focus === 'string' ? [item.current_focus] : [])])],
+          tickers: [...new Set([...(previous?.tickers ?? []), ...extractTickers(title), ...(focusSymbol ? [focusSymbol] : [])])],
+          focusSymbol,
           runStatus: typeof item.run_status === 'string' ? item.run_status : undefined,
           answerStatus: typeof item.answer_status === 'string' ? item.answer_status : undefined,
         };
-        saved.push(summary);
-        const isLocallyRunning = Boolean(state.chatLoadingBySession[sid]);
-        if (!previous?.messageCount || (!isLocallyRunning && previous.runStatus !== 'running' && summary.updatedAt > previous.updatedAt)) merged.set(sid, summary);
+        if (!previous?.messageCount || summary.updatedAt > previous.updatedAt) merged.set(sid, summary);
       }
       const summaries = [...merged.values()].sort((a, b) => b.updatedAt - a.updatedAt);
       persistConversationSummaries(summaries);
       useStore.setState({ conversationSummaries: summaries, conversationListStatus: 'ready' });
-      // 新设备上只有默认空会话时，恢复最近一条；明确选择或已开始输入时不跳转。
-      if (state.sessionId === buildUserSessionId(identity.userId) && state.sessionId === initial.sessionId
-        && state.messages === initial.messages && isEmptyLocalHistory(state.messages) && !state.draft
-        && !saved.some((item) => item.sessionId === state.sessionId)) {
-        const latest = saved.sort((a, b) => b.updatedAt - a.updatedAt)[0];
-        if (latest) state.selectConversation(latest.sessionId);
-      }
     } catch {
       if (isCurrent()) useStore.setState({ conversationListStatus: 'error' });
     } finally {
@@ -864,6 +860,9 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
         content: pending && placeholder ? zh.chat.savedAnswerInterrupted : content,
         timestamp: typeof row.timestamp === 'number' ? row.timestamp : Date.now(),
         runId: typeof row.run_id === 'string' ? row.run_id : undefined,
+        tickers: Array.isArray(row.tickers) ? row.tickers : undefined,
+        followups: Array.isArray(row.followups) ? row.followups : undefined,
+        researchRef: row.research_ref as Message['researchRef'],
         ...(Array.isArray(row.blocks) ? { blocks: publicResearchBlocks(row.blocks) } : {}),
         ...(row.review_revision && typeof row.review_revision === 'object'
           ? { reviewRevision: row.review_revision as Message['reviewRevision'] } : {}),
@@ -890,14 +889,14 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
   /**
    * 恢复空历史或未保存的回答；只替换同一问题的已完成快照，不覆盖新消息或正在生成的内容。
    */
-  const hydrateMessagesFromBackend = (sessionId: string): void => {
+  const hydrateMessagesFromBackend = async (sessionId: string): Promise<Message[] | undefined> => {
     const sid = String(sessionId || '').trim();
     if (!sid || !canSyncBackendConversation(sid)) return;
     const ownerId = useStore.getState().authIdentity?.userId;
     const opGen = getConversationGeneration(sid);
     const originalMessages = useStore.getState().messages;
     recoverPendingRun(sid);
-    void apiClient
+    return apiClient
       .getConversation(sid)
       .then((resp) => {
         const state = useStore.getState();
@@ -917,7 +916,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
         }
         let restored = deserializeBackendMessages(conversation?.messages);
         recordSyncedMessageIds(sid, restored, opGen);
-        if (!restored.length) return;
+        if (!restored.length) return [];
         const syncContextUsage = (msgs: Message[]) => {
           const latestUsage = [...msgs].reverse().find((item) => item.contextUsage)?.contextUsage;
           if (latestUsage) useContextUsageStore.getState().setSessionUsage(sid, latestUsage);
@@ -957,7 +956,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
         };
         if (state.messages !== originalMessages) {
           patchPendingOnly();
-          return;
+          return restored;
         }
         let canReplaceAll = true;
         if (!isEmptyLocalHistory(state.messages)) {
@@ -1001,7 +1000,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
         }
         if (!canReplaceAll) {
           patchPendingOnly();
-          return;
+          return restored;
         }
   
         const localById = new Map(state.messages.map((message) => [message.id, message]));
@@ -1027,6 +1026,7 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
         });
         syncContextUsage(recovered);
         recoverPendingRun(sid);
+        return recovered;
       })
       .catch(() => undefined);
   };
@@ -1079,6 +1079,9 @@ export const createConversationServices = (setState: StoreApi<AppState>['setStat
                   runStatus: run.status, answerStatus: message?.answer_status || result?.answer_status,
                   ...(Array.isArray(blocks) ? { blocks: publicResearchBlocks(blocks) } : {}),
                   reviewRevision: message?.review_revision || result?.review_revision || pending.reviewRevision,
+                  tickers: message?.tickers ?? result?.tickers ?? pending.tickers,
+                  followups: message?.followups ?? result?.followups ?? pending.followups,
+                  researchRef: message?.research_ref ?? result?.research_ref ?? pending.researchRef,
                   thinking: message?.thinking || result?.thinking,
                   evidence_pool: message?.evidence_pool || result?.evidence_pool,
                   priceLevels: message?.price_levels || result?.price_levels,

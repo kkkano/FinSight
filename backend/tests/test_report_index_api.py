@@ -43,6 +43,7 @@ class FakeReportStore:
         source_type: str | None = None,
         include_blocked: bool = False,
         limit: int = 50,
+        offset: int = 0,
         **_kwargs: Any,
     ) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
@@ -67,7 +68,7 @@ class FakeReportStore:
                 "quality_state": "pass" if row["publishable"] else "block",
                 "publishable": row["publishable"],
             })
-        return items[:limit]
+        return items[offset:offset + limit]
 
     def get_report_replay(
         self,
@@ -169,6 +170,9 @@ def test_account_report_directory_includes_two_sessions_and_preserves_owner_boun
         store.add(user_id=owner, session_id=f"web:{owner}:{session}", report={"report_id": report_id, "title": report_id})
     client = build_client(store, user_id="alice")
     assert {item["report_id"] for item in client.get("/api/reports/index").json()["items"]} == {"rpt-first", "rpt-second"}
+    page = client.get("/api/reports/index", params={"limit": 1, "offset": 1}).json()
+    assert [row["report_id"] for row in page["items"]] == ["rpt-second"]
+    assert client.get("/api/reports/index", params={"offset": 2}).json()["items"] == []
     assert client.get("/api/reports/replay/rpt-second").status_code == 200
     assert client.get("/api/reports/replay/rpt-other").status_code == 404
     assert build_client(store, user_id="public").get("/api/reports/index").status_code == 401

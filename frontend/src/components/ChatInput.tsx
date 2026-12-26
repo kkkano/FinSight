@@ -11,16 +11,16 @@ import { MAX_PNG_ATTACHMENTS } from '../utils/pngAttachments';
 import { useWatchlist } from '../hooks/useWatchlist';
 import { zh } from '../locales/zh';
 import { researchFailureMessage } from '../store/researchStream';
-import { useDashboardStore } from '../store/dashboardStore';
 import { useStore } from '../store/useStore';
 import { safeLocalStorageSet } from '../store/storage';
 import { useModelSelectionStore } from '../store/modelSelection';
 import { parseServerContextUsage, useContextUsageStore } from '../store/contextUsage';
 import { formatTokenCount } from './chat/contextUsageUtils';
 import { useToast } from './ui/Toast';
-import { TICKER_PATTERN } from '../utils/ticker';
 import { AiDisclaimer } from './common/AiDisclaimer';
+import { TickerLogo } from './common/TickerLogo';
 import { buildChatSuggestions } from './chatSuggestions';
+import { formatChartTimestamp } from '../utils/chartSources';
 import { SelectedSkills, SkillPicker } from "./chat/SkillPicker";
 import { useSkillPicker } from "./chat/SkillPicker.utils";
 import { hasUnselectedSkillCommand, parseCompactCommand, removeSkillCommand } from '../utils/skillCommands';
@@ -28,27 +28,6 @@ import { isValidHistoryMessage } from '../utils/chatHistory';
 import type { CompactionCheckpoint } from '../types/index';
 import type { ResearchSkill } from '../types/runtime';
 import styles from './chat/ChatDesign.module.css';
-
-const EMPTY_RESEARCH_PROMPTS = new Set([
-  'hi', 'hello', 'hey', '你好', '您好', '嗨', '哈喽', '在吗', '在么',
-]);
-
-const hasActionableResearchInput = (text: string): boolean => {
-  const trimmed = text.trim();
-  if (!trimmed) return false;
-  const compact = trimmed.replace(/\s+/g, '').toLowerCase();
-  const withoutPunctuation = compact.replace(/[?!,.，。！？、；;:：'"“”‘’()[\]{}<>《》]/g, '');
-  if (!withoutPunctuation || EMPTY_RESEARCH_PROMPTS.has(withoutPunctuation)) return false;
-  if (!/[A-Za-z0-9\u3400-\u9FFF]/.test(trimmed)) return false;
-  return withoutPunctuation.length >= 2 || TICKER_PATTERN.test(trimmed.toUpperCase());
-};
-
-const selectionKindLabel = (type: string): string => {
-  if (type === 'news') return zh.chat.selectionKinds.news;
-  if (type === 'risk') return zh.chat.selectionKinds.risk;
-  if (type === 'insight') return zh.chat.selectionKinds.insight;
-  return zh.chat.selectionKinds.report;
-};
 
 interface ChatInputProps {
   onDashboardRequest?: (symbol: string) => void;
@@ -78,18 +57,28 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
   const unsupportedModel = modelMetadata?.native_tool_calls === false || modelMetadata?.supports_tools === false || modelMetadata?.capability_status === 'unsupported';
   const draft = useStore((state) => state.draft);
   const setDraft = useStore((state) => state.setDraft);
-  const currentTicker = useStore((state) => state.currentTicker);
   const sessionId = useStore((state) => state.sessionId);
   const ownerId = useStore((state) => state.authIdentity?.userId);
   const png = usePngAttachments(sessionId, ownerId);
   const skills = useSkillPicker(sessionId, ownerId, isChatLoading);
   const hasSkillCommand = hasUnselectedSkillCommand(input);
   const unsupportedVision = png.attachments.length > 0 && modelMetadata?.vision === false;
-  const { activeAsset, activeSelections, clearSelection } = useDashboardStore();
+  const pending = useStore((state) => state.pendingChatHandoffContextBySession[sessionId]);
+  const activeSelections = pending?.selections ?? [];
+  const metric = pending?.selectedMetric;
+  const range = pending?.timeRange;
+  const contextLabel = [pending?.activeSymbol, pending?.referenceLabel,
+    metric && `${metric.label || metric.id} ${metric.value == null ? '暂无数据' : `${metric.value}${metric.unit || ''}`}`,
+    range?.period, ...new Set([range?.start, range?.end].map((date) => formatChartTimestamp(date) || date).filter(Boolean)),
+    ...(activeSelections.length === 1 ? [activeSelections[0].title] : []),
+    pending?.dataRefs?.length ? `${pending.dataRefs.length} 项数据引用` : undefined,
+  ].filter(Boolean).join(' · ');
+  const hasContext = Boolean(contextLabel || activeSelections.length);
   const { watchlist } = useWatchlist();
   const suggestions = buildChatSuggestions(watchlist);
+  const returning = useStore((state) => state.conversationSummaries.some((item) => item.messageCount > 0));
   const chatStream = useChatStream(sessionId);
-  const hasUserMessages = useStore((state) => state.messages.some((message) => message.role === 'user'));
+  const hasMessages = useStore((state) => state.messages.some((message) => message.id !== 'welcome'));
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastSessionIdRef = useRef(sessionId);
@@ -272,44 +261,14 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
     }
   };
 
-  const canGenerateReport = Boolean(
-    activeAsset?.symbol
-    || currentTicker
-    || activeSelections.length > 0
-    || hasActionableResearchInput(input),
-  );
+  const canGenerateReport = Boolean(input.trim() || hasContext);
 
   useEffect(() => {
     if (!canGenerateReport && outputMode === 'investment_report') setOutputMode('chat');
   }, [canGenerateReport, outputMode]);
 
   return (
-    <div className={`chat-composer ${styles.composerOuter} ${footnoteHidden ? styles.composerOuterCompact : ''}`}>
-      {!hasUserMessages && !isChatLoading && (
-        <div className={styles.starterGrid} aria-label="快捷研究模板">
-          {suggestions.map((suggestion) => (
-            <button
-              key={suggestion.label}
-              type="button"
-              className={styles.starterCard}
-              onClick={() => {
-                setOutputMode(suggestion.report ? 'investment_report' : 'chat');
-                setComposerText(suggestion.prompt);
-                inputRef.current?.focus();
-              }}
-              disabled={isChatLoading}
-            >
-              <div className="flex w-full items-center justify-between gap-2">
-                <span className="truncate text-[13px] font-medium text-t-text">{suggestion.label}</span>
-                {suggestion.report && (
-                  <span className="shrink-0 rounded-full bg-t-accent/12 px-2 py-0.5 text-[10.5px] font-medium text-t-accent">深度研究</span>
-                )}
-              </div>
-              <span className="line-clamp-1 w-full text-[11.5px] text-t-text3">{suggestion.description || suggestion.prompt}</span>
-            </button>
-          ))}
-        </div>
-      )}
+    <div className={`chat-composer ${styles.composerOuter} ${!hasMessages ? styles.homeComposer : ''} ${footnoteHidden ? styles.composerOuterCompact : ''}`}>
       {!skills.open && <SelectedSkills skills={skills.selected} onRemove={skills.remove} />}
       {unsupportedModel && <div className="mx-auto mb-2 text-sm text-fin-danger" style={{ maxWidth: 'var(--t-chat-max, 780px)' }} role="alert">
         <span>{zh.chat.unsupportedModel}</span><ModelPickerButton label={zh.chat.changeModel} />
@@ -327,27 +286,20 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
           {unsupportedVision ? '当前模型不支持图片，请更换模型或移除附件。' : '此模型的图像能力尚未确认，发送时由服务器校验。'}
         </p>}
       </div>}
-      {activeSelections.length > 0 && (
-        <div className="mx-auto mb-2" style={{ maxWidth: 'var(--t-chat-max, 780px)' }}>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/10 text-amber-500 text-xs font-medium max-w-[400px] border border-amber-500/20">
-            <Paperclip size={12} className="shrink-0" />
-            <span className="truncate">
-              {selectionKindLabel(activeSelections[0].type)}{' '}
-              {zh.chat.selectedPrefix}: {activeSelections.length === 1
-                ? `${activeSelections[0].title.slice(0, 40)}${activeSelections[0].title.length > 40 ? '...' : ''}`
-                : zh.chat.selectedCount(activeSelections.length, selectionKindLabel(activeSelections[0].type))}
-            </span>
-            <button
-              onClick={clearSelection}
-              className="shrink-0 p-0.5 rounded-full hover:bg-amber-500/20 transition-colors"
-              title={zh.chat.clearSelection}
-              aria-label={zh.chat.clearSelection}
-            >
-              <X size={12} />
-            </button>
-          </span>
-        </div>
-      )}
+      {hasContext && pending && <div className="relative z-[1] mx-auto mb-2 flex max-w-[var(--t-chat-max,780px)] flex-wrap gap-2">
+        {contextLabel && <div className="inline-flex min-w-0 items-center gap-2 rounded-lg bg-t-accent/10 px-3 py-1 text-xs text-t-accent">
+          <Paperclip size={13} className="shrink-0" />
+          <span className="line-clamp-2 break-all" title={contextLabel}>{contextLabel}</span>
+          <button type="button" className="shrink-0 p-1.5" aria-label="移除引用" title="移除引用"
+            onClick={() => useStore.getState().takePendingChatHandoffContext(sessionId)}><X size={14} /></button>
+        </div>}
+        {activeSelections.length > 1 && activeSelections.map((selection, index) => <button key={`${selection.id}-${index}`}
+          type="button" className="inline-flex min-w-0 items-center gap-2 rounded-lg bg-t-accent/10 px-3 py-2 text-xs text-t-accent"
+          aria-label={`移除引用 ${selection.title}`} onClick={() => {
+            const selections = activeSelections.filter((_, i) => i !== index);
+            useStore.getState().setPendingChatHandoffContext(sessionId, { ...pending, selections });
+          }}><span className="truncate">{selection.title}</span><X size={14} /></button>)}
+      </div>}
       <div className={styles.composer}>
         {skills.open && <SkillPicker rows={skills.rows} selected={skills.selected} activeIndex={skills.activeIndex}
           loading={skills.loading} error={skills.error} onSelect={handleSkillSelect} onRemove={skills.remove} onClose={skills.close} onRetry={skills.retry} />}
@@ -473,9 +425,34 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onDashboardRequest: _onDas
               aria-label="不再显示底部提示"
               title="不再显示底部提示"
             >
-              不再显示
+              <X size={14} />
             </button>
           </div>
+        </div>
+      )}
+      {!hasMessages && !returning && !isChatLoading && !hasContext && !input && (
+        <div className={styles.starterGrid} aria-label="快捷研究模板">
+          {suggestions.map((suggestion) => (
+            <button
+              key={suggestion.label}
+              type="button"
+              className={styles.starterCard}
+              onClick={() => {
+                setOutputMode(suggestion.report ? 'investment_report' : 'chat');
+                setComposerText(suggestion.prompt);
+                inputRef.current?.focus();
+              }}
+              disabled={isChatLoading}
+            >
+              <span aria-hidden="true" className="inline-flex shrink-0 -space-x-1.5 max-[740px]:w-11">
+                {suggestion.symbols.map((symbol) => <TickerLogo key={symbol} symbol={symbol} size={25} />)}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-medium text-t-text">{suggestion.label}</span>
+                <span className="mt-1 block text-xs leading-5 text-t-text3">{suggestion.report && '深度研究 · '}{suggestion.description || suggestion.prompt}</span>
+              </span>
+            </button>
+          ))}
         </div>
       )}
     </div>

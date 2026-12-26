@@ -5,7 +5,7 @@ export const githubLoginEnabled = (): boolean => SUPABASE_AUTH_ENABLED
 
 export function safeLoginDestination(from: string | null): string {
   const value = String(from || '').trim();
-  if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\') || value.startsWith('/welcome')) return '/dashboard/AAPL';
+  if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\') || value.startsWith('/welcome')) return '/chat';
   return value;
 }
 

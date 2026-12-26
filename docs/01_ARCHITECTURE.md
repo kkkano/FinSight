@@ -1,18 +1,30 @@
 # FinSight 当前架构
 
-文档校准：2026-12-23。本文描述原生研究请求从 SSE 到交付存储、图文与安全 SVG 混排以及看板并发取数的调用路径。质量对照与实际部署状态见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准：2026-12-26。本文描述原生研究请求从 SSE 到交付存储、图文与安全 SVG 混排以及看板并发取数的调用路径。质量对照与实际部署状态见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 1. 产品与入口
 
-主工作区为 Today、Dashboard、Chat、History；Welcome/Login、只读 Shared Report 与 TrackRecord 独立。根路径转 Today，对话和历史要求登录，Dashboard 与公开报告只展示允许的只读内容。右栏提供本次研究标的、真实走势与来源，不维护第二条执行流。
+[路由入口](../frontend/src/App.tsx)先等待身份恢复。已登录用户从 `/` 进入 `/chat`，访客从 `/welcome` 直接看 `/dashboard/GOOGL`。主导航提供新对话、搜索、自选与行情。`/today` 兼容跳转 `/dashboard`，个股使用 `/dashboard/:symbol`。`/history` 承接全部研究和跟踪清单，`/track-record` 提供公开 US20 及个人旧链接，`/share/r/:token` 是只读分享。
 
-组合管理、Screener、Backtest、自动交易、独立 RAG Inspector 和工具目录不是当前产品。Ask AI 通过结构化 handoff 进入 Chat，不从展示文字恢复授权或内部状态。
+`ChatWorkspace` 在空白页按需呈现最近会话和跟踪变化。自选与个股先展示有来源和时间的行情，选两股或选择具体指标后进入可编辑草稿。个人预测从回答与个股发起，核对任务独立运行。页面入口、更新频率与兼容参数见[前端说明](../frontend/README.md)。
+
+### 检索、跟踪与续研
+
+1. 全局搜索并行读取本人可见的会话正文、报告索引和预测历史，结果按消息、报告、预测 ID 回到原处。会话检索从 `conversation_threads` 读取当前快照，排除归档、删除和非用户可见消息。按时间、会话与消息序号排列，旧消息保留位置回退。
+2. `conversation_store` 在会话行锁内合并权威消息，核对回答版本和状态后写入 `research_tracking`，在同一事务更新消息与快照。日线预测成功时写入对应 `prediction_ids`。这两类标注沿用已有 JSONB 字段。
+3. `research_library` 按股票并行检查财报和报道。浏览器按问题合并已关联预测、已读与稍后项。来源异常通过 `unavailable` 单列。定时读取仅访问数据接口。
+4. 主动发问才经 `POST /api/execute`。`context.research_ref` 在服务端解析为本人可见的 `research_basis`。原回答、报告或预测只提供资料，本轮工具重新查证当前事实。终态与原文通过引用关联。
 
 ## 2. 运行总览
 
 ```mermaid
 flowchart LR
     WEB[React SPA / 终端工作台] --> API[FastAPI]
+    API --> LIB[本人消息检索与跟踪] --> PG
+    LIB --> SOURCES[披露与报道线索]
+    LIB -->|原回答或报告| DRAFT[可编辑的续研草稿]
+    USERPRED -->|按 ID 复盘| DRAFT
+    DRAFT -->|用户发送| EXEC
     API --> EXEC[唯一 execute SSE 与 chart-range 入口]
     EXEC --> LOOP[原生研究循环 / TODO 规划]
     LOOP <--> MODEL[本轮用户模型]
@@ -53,7 +65,7 @@ flowchart LR
 | system_router | livez、readyz、health、公开能力和 metrics |
 | execution_router | Chat/Report、持久运行回放、取消、追加要求、操作确认、续研与核查修订 |
 | market_router | quote/Kline/financials/news/Dashboard |
-| conversation_router、watchlist_router、user_router | 已认证会话、自选与个人资料 |
+| conversation_router、watchlist_router、user_router | 已认证会话、正文检索、跟踪状态、变化来源、自选与个人资料 |
 | report_router | 私有报告索引/回放及受限分享 |
 | predictions_router | 用户异步 Prediction/Outcome |
 | prediction_router | 固定 US20 公开账本只读视图 |
@@ -168,7 +180,7 @@ PostgreSQL schema 由 Alembic 管理，应用启动只验证 revision，2026-12-
 
 图表和表格从服务端数据产物生成，支持通过 `POST /api/execute/chart-range` 按需扩展历史行情窗口；概念与传导机制图解经 `render_svg` 白名单净化后由前端 `SvgArtifactView` 通过 Blob `<img>` 隔离渲染，禁止执行模型任意脚本。正文中的 `[[artifact:<id>]]` 占位符由 `blocks.py` 拆分为有序穿插块，正文 Markdown 中出现工具名或代码仍不触发工具执行；无 blocks 的历史消息保留展示兼容，新 runtime 不经过历史补图改写。
 
-固定文案集中 `zh.ts`（含 `review_budget_exhausted` / `review_context_exceeded`），工具名/错误码只在诊断详情中出现。用户可见的“已核查”“资料不足以核实”和“核查未完成”对应不同结构状态。深浅主题、涨跌配色与居中/全宽布局（`layoutMode` -> `:root[data-layout]`）统一由语义 token 驱动；前端工作台提供 FinSight Research Canvas 2×2 启动卡、`/` 技能选择器、`⌘K` 标的直达命令面板、语义化独立核查卡、报告全屏阅读/Markdown 导出/历史制品回放及右侧行情一键联动。
+固定文案集中 `zh.ts`（含 `review_budget_exhausted` / `review_context_exceeded`），工具名/错误码只在诊断详情中出现。用户可见的“已核查”“资料不足以核实”和“核查未完成”对应不同结构状态。深浅主题、涨跌配色与居中/全宽布局（`layoutMode` -> `:root[data-layout]`）统一由语义 token 驱动；前端工作台提供可直接输入的对话首页、`/` 技能选择器、`Ctrl / ⌘ K` 全局搜索、语义化独立核查卡、报告全屏阅读/Markdown 导出/历史制品回放及右侧行情一键联动。
 
 ## 8. 模型与部署边界
 
@@ -176,6 +188,6 @@ PostgreSQL schema 由 Alembic 管理，应用启动只验证 revision，2026-12-
 
 默认 Compose 运行 PostgreSQL、API 和前端；compute 与 local-ml 为显式可选 profile。API 镜像不安装本地重型推理库，不在 QA 子进程另开 BGE 副本。RAG 默认词法，可选独立托管 embedding/rerank 或私网 local-ml；相同维数不代表相同向量身份，语义不可用时明确词法降级。
 
-本轮已确认的生产服务仍是旧 backend、frontend、watchdog 与计算镜像组合。最新源码候选已在本机完成依赖、冻结预测文件和镜像核验；早期候选有远端预验证记录，但在后续代码变更后已过时，不能用于切换。当前源码对应的正式质量对照、发布清单及部署后验收状态集中在运行手册。服务 healthy 与新模型探针均不能替代完整研究质量、认证浏览器和发布后验收。
+发布身份按实际软链接、运行镜像和 `app-version.json` 核对。运行时提示词属于部署和评测输入，前端演示与评测夹具单独存放。
 
 完整质量对比、核查检出/误报、验收、真实登录与部署观察分别留证。旧图已退役，新功能不能恢复其生产路由。发布、迁移、备份和回滚统一见[生产运行手册](11_PRODUCTION_RUNBOOK.md)；研究、检索、数值与事件细节分别见 [Agent 指南](AGENTS_GUIDE.md)、[RAG 架构](05_RAG_ARCHITECTURE.md)、[图表合同](REPORT_CHART_SPEC.md)和[事件合同](execution-event-contract.md)。

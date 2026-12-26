@@ -353,6 +353,8 @@ def create_app() -> FastAPI:
             list_session_contexts=_list_session_contexts,
             clear_session_context=_clear_session_context,
             list_conversation_records=lambda user_id: get_conversation_store().list(user_id=user_id),
+            search_research=lambda owner, **filters: get_conversation_store().search(owner, **filters),
+            track_research=lambda *args: get_conversation_store().track(*args),
             list_conversation_summaries=lambda user_id: get_conversation_store().list_summaries(user_id=user_id),
             get_conversation_record=lambda session_id, user_id: get_conversation_store().get(
                 session_id, user_id=user_id

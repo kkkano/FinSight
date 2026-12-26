@@ -5,6 +5,23 @@ ROOT = Path(__file__).resolve().parents[2]
 NGINX_CONFIG = ROOT / "frontend" / "nginx.conf"
 
 
+def test_frontend_images_default_to_same_origin_api() -> None:
+    dockerfile = (ROOT / "frontend" / "Dockerfile").read_text(encoding="utf-8")
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "ARG VITE_API_BASE_URL=" in dockerfile.splitlines()
+    assert "VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}" in compose
+    assert "proxy_pass http://backend:8000;" in NGINX_CONFIG.read_text(encoding="utf-8")
+
+
+def test_service_worker_leaves_api_requests_to_browser_cancellation() -> None:
+    config = (ROOT / "frontend" / "vite.config.ts").read_text(encoding="utf-8")
+    rules = config.split("runtimeCaching: [", 1)[1].split("urlPattern:")[1:]
+    for rule in rules:
+        matcher = rule.split("handler:", 1)[0]
+        if "'/app-version.json'" not in matcher:
+            assert "!url.pathname.startsWith('/api/')" in matcher
+
+
 def test_service_worker_release_files_are_never_immutable() -> None:
     config = NGINX_CONFIG.read_text(encoding="utf-8")
     release_location = (

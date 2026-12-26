@@ -304,7 +304,9 @@ class PostgresResearchRunStore:
         if isinstance(payload.get("thinking"), list):
             message["thinking"] = message_activities(payload["thinking"])
             payload["thinking"] = message["thinking"]
-        for key in ("price_levels", "evidence_pool"):
+        if isinstance(payload.get("research_ref"), dict):
+            message["research_ref"] = payload["research_ref"]
+        for key in ("price_levels", "evidence_pool", "tickers", "followups"):
             if isinstance(payload.get(key), list):
                 message[key] = payload[key]
         if isinstance(payload.get("artifacts"), list):

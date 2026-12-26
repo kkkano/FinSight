@@ -33,6 +33,7 @@ const FAILURE_MESSAGES: Record<string, string> = {
   llm_policy_rejected: 'AI 安全策略拒绝了这个请求。',
   prediction_validation_failed: 'AI 返回内容未通过 Prediction 合同校验。',
   prediction_not_found: '未找到这条 AI 判断。',
+  research_not_found: '原研究已移除、版本已变更或标的不匹配，请重新选择。',
   prediction_run_not_found: '未找到这次生成任务。',
   store_unavailable: 'Prediction 存储服务暂时不可用。',
 };
@@ -138,10 +139,11 @@ export const predictionsApi = {
   async generatePrediction(
     symbol: string,
     signal?: AbortSignal,
+    researchRef?: components['schemas']['MessageReference'],
   ): Promise<GeneratePredictionResponse> {
     return requestJson('/api/predictions/generate', {
       method: 'POST',
-      body: JSON.stringify({ symbol, timeframe: '1d' }),
+      body: JSON.stringify({ symbol, timeframe: '1d', research_ref: researchRef }),
       signal,
     });
   },
@@ -175,6 +177,8 @@ export const predictionsApi = {
     params: {
       symbol?: string;
       direction?: 'long' | 'short' | 'neutral';
+      q?: string;
+      status?: string;
       limit?: number;
       offset?: number;
     } = {},
@@ -184,6 +188,8 @@ export const predictionsApi = {
       appendQuery('/api/predictions/history', {
         symbol: params.symbol,
         direction: params.direction,
+        q: params.q,
+        status: params.status,
         limit: params.limit ?? 50,
         offset: params.offset ?? 0,
       }),

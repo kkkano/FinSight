@@ -5,9 +5,12 @@
 :root {
   /* 工作区及看板共用面板色，对话阅读区单独设置明暗对比。 */
   --chat-font: 'Geist Variable', Geist, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
-  --t-bg: #ffffff;            /* 页面底 */
-  --t-bg-2: #f6f7f9;
-  --t-surface: #ffffff;        /* 面板 */
+  --t-bg-rgb: 255 255 255;
+  --t-bg-2-rgb: 246 247 249;
+  --t-surface-rgb: 255 255 255;
+  --t-bg: rgb(var(--t-bg-rgb));
+  --t-bg-2: rgb(var(--t-bg-2-rgb));
+  --t-surface: rgb(var(--t-surface-rgb));
   --t-card: #ffffff;           /* 卡片 */
   --t-elevated: #f6f7f9;       /* 卡片内嵌块 */
   --t-border: #e2e5ea;
@@ -71,9 +74,9 @@
 
 :root.dark {
   /* ===== TERMINAL 设计语言 · 深色（主态）===== */
-  --t-bg: #0e1014;
-  --t-bg-2: #14171c;
-  --t-surface: #1a1d24;
+  --t-bg-rgb: 14 16 20;
+  --t-bg-2-rgb: 20 23 28;
+  --t-surface-rgb: 26 29 36;
   --t-card: #1a1d24;
   --t-elevated: #20252d;
   --t-border: #2b313b;
@@ -146,9 +149,12 @@
 
 /* 阅读区和相邻输入区共用底色，抽屉保留独立的面板层次。 */
 :has(> #chat-scroll-container), #chat-scroll-container {
-  --t-bg: #ffffff;
-  --t-bg-2: #f6f6f7;
-  --t-surface: #ffffff;
+  --t-bg-rgb: 255 255 255;
+  --t-bg-2-rgb: 246 246 247;
+  --t-surface-rgb: 255 255 255;
+  --t-bg: rgb(var(--t-bg-rgb));
+  --t-bg-2: rgb(var(--t-bg-2-rgb));
+  --t-surface: rgb(var(--t-surface-rgb));
   --t-text: #101011;
   --t-text-2: #242426;
   --t-text-3: #5c5c60;
@@ -161,9 +167,9 @@
   --chat-weight: 415;
 }
 :root.dark :has(> #chat-scroll-container), :root.dark #chat-scroll-container {
-  --t-bg: #000000;
-  --t-bg-2: #161617;
-  --t-surface: #101011;
+  --t-bg-rgb: 0 0 0;
+  --t-bg-2-rgb: 22 22 23;
+  --t-surface-rgb: 16 16 17;
   --t-text: #f5f5f5;
   --t-text-2: #e4e4e4;
   --t-text-3: #a5a5a7;

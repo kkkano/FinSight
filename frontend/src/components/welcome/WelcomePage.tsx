@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { buildApiUrl } from '../../config/runtime';
 import { getSupabaseClient, isSupabaseAuthConfigured } from '../../api/supabaseClient';
-import { buildAnonymousSessionId, buildUserSessionId, useStore } from '../../store/useStore';
+import { buildAnonymousSessionId, useStore } from '../../store/useStore';
 import { applyThemeClass } from '../../store/theme';
 import type { Theme } from '../../store/stateTypes';
 import { Button, Input, useToast } from '../ui';
@@ -15,203 +15,37 @@ const WELCOME_GATE_KEY = 'finsight-welcome-gate-passed';
 const defaultDashboard = '/dashboard/GOOGL';
 const welcomeThemeKey = 'finsight-welcome-theme';
 
-function ProductCapabilityGraphic() {
+const sampleCurve = `
+  M0 183 C34 174 49 167 77 169 S129 155 156 158 S202 139 249 141 S278 121 346 134 S425 141 461 128
+  S516 114 546 123 S588 119 614 122 S671 102 704 99 S739 108 773 97 S809 95 835 89 S873 103 909 94
+  C940 88 962 71 987 70 S1017 64 1033 58 S1055 46 1082 51 S1128 56 1156 43 S1196 17 1221 19 S1249 16
+  1268 9 S1293 3 1306 4
+`;
+
+function MarketPreview() {
   return (
-    <figure className="welcome-diagram" aria-label="FinSight 核心研究能力示意图">
-      <svg
-        className="welcome-diagram-svg"
-        viewBox="0 0 1040 340"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        role="img"
-        aria-label="提问规划、金融图表与原理图解混排、引用原文核验与实时行情看板"
-      >
-        <defs>
-          <linearGradient id="welcome-area-fill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--w-line-primary)" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="var(--w-line-primary)" stopOpacity="0" />
-          </linearGradient>
-          <marker id="welcome-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto">
-            <path d="M1 1.5L8.5 5L1 8.5" stroke="var(--w-accent)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-          </marker>
-        </defs>
-
-        {/* Left module: Autonomous Research Planning & Multi-Source Retrieval */}
-        <g>
-          <rect x="16" y="20" width="268" height="300" rx="16" fill="var(--w-card)" stroke="var(--w-border)" />
-          <text x="38" y="50" fill="var(--w-fg)" fontSize="13.5" fontWeight="600">自主规划与取数</text>
-
-          {/* Question pill */}
-          <rect x="38" y="68" width="224" height="36" rx="10" fill="var(--w-elevated)" stroke="var(--w-border)" />
-          <text x="52" y="90" fill="var(--w-fg)" fontSize="12">QQQ 走势与利率传导？</text>
-
-          {/* Folded F badge + TODO checklist */}
-          <g transform="translate(38 122)">
-            <path fill="#FF8C00" d="M0.7 15.4 3.6 4.5Q4.5 1.4 7.6 1.4H16.1L13.9 4.9H7.6L7 7H12.5L10.2 10.5H6.05Z" />
-            <path fill="#2979FF" d="M2.8 15.4 6.65 11.9H11.1L15.8 4.5 13.65 12.3Q12.9 15.4 9.9 15.4Z" />
-            <text x="24" y="13" fill="var(--w-muted)" fontSize="11.5" fontWeight="500">Thinking · 3 步任务</text>
-          </g>
-
-          <g transform="translate(38 152)">
-            <circle cx="8" cy="8" r="6" fill="var(--w-up-soft)" stroke="var(--w-up)" strokeWidth="1.2" />
-            <path d="M5.4 8.2L7.2 10L10.8 6.3" stroke="var(--w-up)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-            <text x="22" y="12" fill="var(--w-fg)" fontSize="12">拉取日线与预热均线</text>
-          </g>
-
-          <g transform="translate(38 184)">
-            <circle cx="8" cy="8" r="6" fill="var(--w-up-soft)" stroke="var(--w-up)" strokeWidth="1.2" />
-            <path d="M5.4 8.2L7.2 10L10.8 6.3" stroke="var(--w-up)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-            <text x="22" y="12" fill="var(--w-fg)" fontSize="12">核对 SEC 财报与日程</text>
-          </g>
-
-          <g transform="translate(38 216)">
-            <circle cx="8" cy="8" r="6" fill="var(--w-up-soft)" stroke="var(--w-up)" strokeWidth="1.2" />
-            <path d="M5.4 8.2L7.2 10L10.8 6.3" stroke="var(--w-up)" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-            <text x="22" y="12" fill="var(--w-fg)" fontSize="12">生成图表与原理图解</text>
-          </g>
-
-          {/* Source pills */}
-          <line x1="38" y1="252" x2="262" y2="252" stroke="var(--w-border)" />
-          <g transform="translate(38 268)">
-            <rect x="0" y="0" width="52" height="24" rx="12" fill="var(--w-elevated)" stroke="var(--w-border)" />
-            <text x="26" y="15.5" textAnchor="middle" fill="var(--w-muted)" fontSize="10.5">SEC</text>
-            <rect x="58" y="0" width="52" height="24" rx="12" fill="var(--w-elevated)" stroke="var(--w-border)" />
-            <text x="84" y="15.5" textAnchor="middle" fill="var(--w-muted)" fontSize="10.5">行情</text>
-            <rect x="116" y="0" width="52" height="24" rx="12" fill="var(--w-elevated)" stroke="var(--w-border)" />
-            <text x="142" y="15.5" textAnchor="middle" fill="var(--w-muted)" fontSize="10.5">宏观</text>
-            <rect x="174" y="0" width="50" height="24" rx="12" fill="var(--w-elevated)" stroke="var(--w-border)" />
-            <text x="199" y="15.5" textAnchor="middle" fill="var(--w-muted)" fontSize="10.5">新闻</text>
-          </g>
-        </g>
-
-        {/* Flow arrow 1 -> 2 */}
-        <line x1="288" y1="170" x2="318" y2="170" stroke="var(--w-accent)" strokeWidth="1.5" strokeDasharray="3 3" markerEnd="url(#welcome-arrow)" />
-
-        {/* Center module: Financial Chart + Freeform SVG Mechanism Diagram */}
-        <g>
-          <rect x="324" y="20" width="404" height="300" rx="16" fill="var(--w-card)" stroke="var(--w-border)" />
-          <text x="348" y="50" fill="var(--w-fg)" fontSize="13.5" fontWeight="600">金融图表与原理图解混排</text>
-
-          {/* Period tabs */}
-          <g transform="translate(576 35)">
-            <rect x="0" y="0" width="128" height="22" rx="11" fill="var(--w-elevated)" />
-            <text x="21" y="14.5" textAnchor="middle" fill="var(--w-muted)" fontSize="10">1M</text>
-            <rect x="42" y="2" width="40" height="18" rx="9" fill="var(--w-fg)" />
-            <text x="62" y="14.5" textAnchor="middle" fill="var(--w-bg)" fontSize="10" fontWeight="600">3M</text>
-            <text x="104" y="14.5" textAnchor="middle" fill="var(--w-muted)" fontSize="10">1Y</text>
-          </g>
-
-          {/* Financial chart area */}
-          <g transform="translate(348 70)">
-            <line x1="0" y1="22" x2="356" y2="22" stroke="var(--w-grid)" strokeDasharray="3 4" />
-            <line x1="0" y1="62" x2="356" y2="62" stroke="var(--w-grid)" strokeDasharray="3 4" />
-            <line x1="0" y1="102" x2="356" y2="102" stroke="var(--w-grid)" strokeDasharray="3 4" />
-
-            {/* Price area gradient + curve */}
-            <path
-              d="M0 78 L28 70 L56 64 L84 68 L112 52 L140 58 L168 74 L196 92 L224 84 L252 62 L280 50 L308 42 L332 34 L350 28 V116 H0 Z"
-              fill="url(#welcome-area-fill)"
-            />
-            {/* MA20 amber curve */}
-            <path
-              d="M0 82 Q60 72 120 66 T230 74 T350 42"
-              stroke="var(--w-amber)"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              fill="none"
-            />
-            {/* Primary close line */}
-            <path
-              d="M0 78 L28 70 L56 64 L84 68 L112 52 L140 58 L168 74 L196 92 L224 84 L252 62 L280 50 L308 42 L332 34 L350 28"
-              stroke="var(--w-line-primary)"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              fill="none"
-            />
-            <circle cx="350" cy="28" r="3.8" fill="var(--w-line-primary)" stroke="var(--w-card)" strokeWidth="2" />
-
-            {/* Legend */}
-            <line x1="0" y1="8" x2="12" y2="8" stroke="var(--w-line-primary)" strokeWidth="2" />
-            <text x="18" y="11" fill="var(--w-muted)" fontSize="10.5">收盘价</text>
-            <line x1="62" y1="8" x2="74" y2="8" stroke="var(--w-amber)" strokeWidth="1.6" />
-            <text x="80" y="11" fill="var(--w-muted)" fontSize="10.5">MA20</text>
-          </g>
-
-          {/* Divider between chart and freeform SVG diagram */}
-          <line x1="348" y1="204" x2="704" y2="204" stroke="var(--w-border)" />
-
-          {/* Freeform SVG causal mechanism chain */}
-          <g transform="translate(348 224)">
-            <rect x="0" y="10" width="98" height="58" rx="11" fill="var(--w-elevated)" stroke="var(--w-border)" />
-            <text x="49" y="36" textAnchor="middle" fill="var(--w-fg)" fontSize="11.5" fontWeight="600">利率下行</text>
-            <text x="49" y="54" textAnchor="middle" fill="var(--w-muted)" fontSize="10">美债收益率回落</text>
-
-            <line x1="100" y1="39" x2="124" y2="39" stroke="var(--w-accent)" strokeWidth="1.5" markerEnd="url(#welcome-arrow)" />
-
-            <rect x="129" y="10" width="98" height="58" rx="11" fill="var(--w-elevated)" stroke="var(--w-amber)" />
-            <text x="178" y="36" textAnchor="middle" fill="var(--w-amber)" fontSize="11.5" fontWeight="600">贴现率下降</text>
-            <text x="178" y="54" textAnchor="middle" fill="var(--w-muted)" fontSize="10">现金流现值抬升</text>
-
-            <line x1="229" y1="39" x2="253" y2="39" stroke="var(--w-accent)" strokeWidth="1.5" markerEnd="url(#welcome-arrow)" />
-
-            <rect x="258" y="10" width="98" height="58" rx="11" fill="var(--w-elevated)" stroke="var(--w-up)" />
-            <text x="307" y="36" textAnchor="middle" fill="var(--w-up)" fontSize="11.5" fontWeight="600">估值扩张</text>
-            <text x="307" y="54" textAnchor="middle" fill="var(--w-muted)" fontSize="10">成长倍数支撑</text>
-          </g>
-        </g>
-
-        {/* Flow arrow 2 -> 3 */}
-        <line x1="732" y1="170" x2="762" y2="170" stroke="var(--w-accent)" strokeWidth="1.5" strokeDasharray="3 3" markerEnd="url(#welcome-arrow)" />
-
-        {/* Right module: Citation Verification & Candlestick Dashboard */}
-        <g>
-          <rect x="768" y="20" width="256" height="300" rx="16" fill="var(--w-card)" stroke="var(--w-border)" />
-          <text x="790" y="50" fill="var(--w-fg)" fontSize="13.5" fontWeight="600">原文核查与实时看板</text>
-
-          {/* Citation card */}
-          <rect x="790" y="68" width="212" height="86" rx="12" fill="var(--w-elevated)" stroke="var(--w-border)" />
-          <rect x="804" y="84" width="122" height="7" rx="3.5" fill="var(--w-fg)" fillOpacity="0.22" />
-          <rect x="932" y="81" width="22" height="14" rx="7" fill="var(--w-accent-soft)" />
-          <text x="943" y="91" textAnchor="middle" fill="var(--w-accent)" fontSize="9.5" fontWeight="600">[1]</text>
-          <rect x="804" y="104" width="150" height="7" rx="3.5" fill="var(--w-fg)" fillOpacity="0.14" />
-          <rect x="804" y="124" width="84" height="18" rx="9" fill="var(--w-up-soft)" />
-          <text x="846" y="136.5" textAnchor="middle" fill="var(--w-up)" fontSize="10" fontWeight="600">引用可核对</text>
-
-          {/* Real candlestick mini chart */}
-          <g transform="translate(790 176)">
-            <rect x="0" y="0" width="212" height="122" rx="12" fill="var(--w-elevated)" stroke="var(--w-border)" />
-            <text x="14" y="22" fill="var(--w-muted)" fontSize="10.5">K 线 · 财报 · 估值</text>
-
-            {/* Candlesticks */}
-            <g transform="translate(18 36)">
-              <line x1="10" y1="30" x2="10" y2="66" stroke="var(--w-up)" strokeWidth="1.4" />
-              <rect x="6" y="38" width="8" height="20" rx="1.5" fill="var(--w-up)" />
-
-              <line x1="34" y1="22" x2="34" y2="54" stroke="var(--w-up)" strokeWidth="1.4" />
-              <rect x="30" y="28" width="8" height="18" rx="1.5" fill="var(--w-up)" />
-
-              <line x1="58" y1="26" x2="58" y2="62" stroke="var(--w-down)" strokeWidth="1.4" />
-              <rect x="54" y="32" width="8" height="22" rx="1.5" fill="var(--w-down)" />
-
-              <line x1="82" y1="36" x2="82" y2="70" stroke="var(--w-down)" strokeWidth="1.4" />
-              <rect x="78" y="44" width="8" height="18" rx="1.5" fill="var(--w-down)" />
-
-              <line x1="106" y1="24" x2="106" y2="58" stroke="var(--w-up)" strokeWidth="1.4" />
-              <rect x="102" y="32" width="8" height="18" rx="1.5" fill="var(--w-up)" />
-
-              <line x1="130" y1="14" x2="130" y2="48" stroke="var(--w-up)" strokeWidth="1.4" />
-              <rect x="126" y="20" width="8" height="20" rx="1.5" fill="var(--w-up)" />
-
-              <line x1="154" y1="8" x2="154" y2="38" stroke="var(--w-up)" strokeWidth="1.4" />
-              <rect x="150" y="14" width="8" height="18" rx="1.5" fill="var(--w-up)" />
-
-              <line x1="176" y1="12" x2="176" y2="40" stroke="var(--w-up)" strokeWidth="1.4" />
-              <rect x="172" y="16" width="8" height="14" rx="1.5" fill="var(--w-up)" />
-            </g>
-          </g>
-        </g>
-      </svg>
+    <figure className="welcome-preview" aria-label="英伟达行情和财报核验示例">
+      <figcaption className="welcome-window-bar">
+        <i /><i /><i />
+        <span>示例数据</span>
+      </figcaption>
+      <div className="welcome-chart">
+        <div className="welcome-preview-head">
+          <h2>NVDA · NVIDIA</h2>
+          <span>[Q3 10-Q 已核验]</span>
+        </div>
+        <p className="welcome-quote">$142.80 <span>+3.45%</span></p>
+        <svg className="welcome-plot" viewBox="0 0 1306 192" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="welcome-shade" x1="0" y1="0" x2="0" y2="1">
+              <stop stopColor="currentColor" stopOpacity=".23" />
+              <stop offset="1" stopColor="currentColor" stopOpacity=".018" />
+            </linearGradient>
+          </defs>
+          <path d={`${sampleCurve} V192 H0 Z`} fill="url(#welcome-shade)" />
+          <path d={sampleCurve} fill="none" stroke="currentColor" strokeWidth="4" />
+        </svg>
+      </div>
     </figure>
   );
 }
@@ -235,9 +69,6 @@ const writeWelcomeTheme = (value: Theme): void => {
     window.localStorage.setItem(welcomeThemeKey, value);
   } catch { /* ignore restricted storage */ }
 };
-
-const isAuthenticatedDestination = (path: string): boolean =>
-  path === '/chat' || path.startsWith('/chat?') || path === '/history' || path.startsWith('/history?');
 
 export function WelcomePage() {
   const navigate = useNavigate();
@@ -301,7 +132,6 @@ export function WelcomePage() {
     markWelcomeGatePassed();
     setAuthIdentity({ userId, email: userEmail });
     setEntryMode('authenticated');
-    setSessionId(buildUserSessionId(userId));
     navigate(destination, { replace: true });
   };
 
@@ -316,7 +146,6 @@ export function WelcomePage() {
     if (!authIdentity?.userId) return;
     markWelcomeGatePassed();
     setEntryMode('authenticated');
-    setSessionId(buildUserSessionId(authIdentity.userId));
     navigate(destination, { replace: true });
   }, [authIdentity?.userId, destination, location.search, location.hash, navigate, setEntryMode, setSessionId, toast]);
 
@@ -329,8 +158,7 @@ export function WelcomePage() {
     setAuthIdentity(null);
     setEntryMode('anonymous');
     setSessionId(buildAnonymousSessionId());
-    const hasDestination = new URLSearchParams(location.search).has('from');
-    navigate(hasDestination && !isAuthenticatedDestination(destination) ? destination : defaultDashboard, { replace: true });
+    navigate(destination.startsWith('/dashboard/') ? destination : defaultDashboard, { replace: true });
   };
 
   const signInWithGithub = async () => {
@@ -412,7 +240,7 @@ export function WelcomePage() {
   };
 
   return (
-    <main className="welcome-page" id="main-content">
+    <main className="welcome-page h-dvh" id="main-content">
       <div className="welcome-layout">
         <header className="welcome-header">
           <div className="welcome-brand">
@@ -422,7 +250,7 @@ export function WelcomePage() {
           <nav className="welcome-nav" aria-label="公开页面">
             <Link to="/track-record">公开战绩</Link>
             <button type="button" onClick={toggleTheme} aria-label="切换主题">
-              {theme === 'dark' ? <Sun size={18} strokeWidth={1.8} /> : <Moon size={18} strokeWidth={1.8} />}
+              {theme === 'dark' ? <Sun /> : <Moon />}
             </button>
           </nav>
         </header>
@@ -439,7 +267,7 @@ export function WelcomePage() {
                   className="welcome-primary"
                   onClick={() => enterAuthenticated(authIdentity.userId, authIdentity.email)}
                 >
-                  继续使用 <ArrowRight size={17} strokeWidth={2} />
+                  继续使用 <ArrowRight size={18} />
                 </button>
               ) : (
                 <>
@@ -468,7 +296,7 @@ export function WelcomePage() {
                 </>
               )}
               <button type="button" className="welcome-visitor" onClick={openDashboard}>
-                直接看行情 <ArrowRight size={16} strokeWidth={1.9} />
+                直接看行情 <ArrowRight />
               </button>
             </div>
 
@@ -523,7 +351,7 @@ export function WelcomePage() {
             )}
           </section>
 
-          <ProductCapabilityGraphic />
+          <MarketPreview />
         </div>
       </div>
     </main>

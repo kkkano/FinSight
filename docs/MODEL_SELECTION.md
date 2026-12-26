@@ -1,6 +1,6 @@
 # 统一模型选择
 
-文档校准：2026-11-14。以下为当前源码的请求选择、供应商凭据、能力与评测合同。用户已选择 APIKL 的 `gpt-6.1-terra`；实际测量、候选与运行服务状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准：2026-12-26。以下为当前源码的请求选择、供应商凭据、能力与评测合同。用户已选择 APIKL 的 `gpt-6.1-terra`；实际测量、候选与运行服务状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 ## 研究模型解析
 
@@ -45,7 +45,7 @@ Step 5 支持 low/medium/high effort；其原生研究上下文为 1M，运行 m
 
 ### APIKL 当前接入与预算
 
-API 基址为 `https://apikl.ai/v1`，`/keys` 是密钥管理页面，不是聊天接口。拟发布模型为 `gpt-6.1-terra`；此前请求的 `gpt-6-luna` 未作为当前生产默认配置。新的接口必须按原生 tools/tool_calls 与 SSE 实测准入，不能只因为 `/models` 返回名称就认定完整能力。
+API 基址为 `https://apikl.ai/v1`，`/keys` 是密钥管理页面，不是聊天接口。原质量对照使用的研究模型为 `gpt-6.1-terra`；此前请求的 `gpt-6-luna` 未作为当前生产默认配置。新的接口必须按原生 tools/tool_calls 与 SSE 实测准入，不能只因为 `/models` 返回名称就认定完整能力。
 
 研究专属配置由服务端安全环境提供：
 
@@ -65,7 +65,7 @@ FINSIGHT_AGENT_MAX_OUTPUT_TOKENS=16384
 
 ## 预算与失败
 
-原生研究按 RuntimeSettings 使用 FINSIGHT_RUN_TIMEOUT_SECONDS、FINSIGHT_RUN_TIMEOUT_BRIEF_SECONDS、FINSIGHT_RUN_TIMEOUT_REPORT_SECONDS；当前部署配置为研究/brief 300 秒、报告 600 秒；未配置新名时仍兼容旧预算名称及其默认值。模型上下文、输出额度、轮数、整 run token 与 provider RPM/TPM 分别约束。
+原生研究由 `FINSIGHT_RUN_TIMEOUT_SECONDS`、`FINSIGHT_RUN_TIMEOUT_BRIEF_SECONDS` 和 `FINSIGHT_RUN_TIMEOUT_REPORT_SECONDS` 分别控制。2026-12-26 只读核对线上配置为 600、600、900 秒。`FINSIGHT_AGENT_MAX_ACTIVE_RUNS` 与 `FINSIGHT_AGENT_MAX_ACTIVE_RUNS_PER_USER` 均为 10。`FINSIGHT_AGENT_TOKEN_BUDGET=0` 关闭单次累计 token 上限，模型窗口、最大输出、轮数、超时和供应商 RPM/TPM 仍生效。历史对照按各自记录的预算解释。
 
 循环截断后在剩余预算内续写；供应商 429 的有界退避、模型探针、工具、压缩与核查各有真实成本记录。主回答预留剩余时间的四分之一、最多 90 秒用于核查，循环依据上一轮实际模型耗时安排无工具的最后一轮；必要追加或保留原版的修订最多 120 秒，阶段切换不延长原截止时间。M4 核查最多 4 轮/90 秒，缺少结构化提交时在剩余轮数内要求模型提交，代码不代填结论；超时或无效结果不能伪装通过。具体调用次数和费用以 usage 为准，不以角色数量推定。
 
@@ -86,6 +86,10 @@ FINSIGHT_AGENT_MAX_OUTPUT_TOKENS=16384
 供应商原始错误、模型头和连接测试体不进入普通日志。公开 metadata 仅投影非敏感模型信息。核查员内部推理不向用户公开，主研究员的供应商原始推理按账户开关和私有消息合同处理。
 
 个人异步 Prediction 保留创建时选择与非敏感模型指纹；重启后不能恢复用户凭据的旧任务明确结束，不换用他人或默认模型继续。固定 US20 则使用冻结系统策略，清除浏览用户选择，与用户自带 key 无关。
+
+### 搜索、跟踪与续研
+
+搜索、跟踪状态、变化来源、预测详情和运行恢复只读取已有数据。点击建议、选区或「对照原判断」时先填入草稿，用户发送后采用当前会话的模型选择。原研究与旧预测只提供历史依据，不能带回旧凭据。日线预测在确认生成时捕获本次选择，复用已有结果显示原记录来源。公开 US20 独立使用冻结配置。
 
 ## 验证
 

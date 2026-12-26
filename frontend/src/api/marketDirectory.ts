@@ -25,8 +25,18 @@ export interface TickerTrendingResponse {
   updated_at: string;
 }
 
+// 来自行情服务的公司标志，随前端发布，离线演示也可显示。
+const companyIcons = new Set(['AAPL', 'MSFT', 'NVDA', 'GOOGL', 'AMZN', 'META', 'TSLA']);
+
+export function bundledCompanyIcon(symbol: string): string | undefined {
+  const ticker = symbol === 'GOOG' ? 'GOOGL' : symbol;
+  if (companyIcons.has(ticker)) return `/company-icons/${ticker}.png`;
+}
+
 export function getTickerLogoUrl(symbol: string): string {
   const normalized = (symbol || '').trim().toUpperCase();
+  const local = bundledCompanyIcon(normalized);
+  if (local) return local;
   const base = (API_BASE_URL || '').replace(/\/$/, '');
   return `${base}/api/market/logo/${encodeURIComponent(normalized)}`;
 }

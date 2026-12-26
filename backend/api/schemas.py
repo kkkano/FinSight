@@ -46,10 +46,29 @@ class TimeRangeContext(BaseModel):
     period: str | None = Field(None, max_length=128)
 
 
+class MessageReference(BaseModel):
+    kind: Literal["message"]
+    session_id: str = Field(min_length=1, max_length=220)
+    message_id: str = Field(min_length=1, max_length=128)
+    run_id: str | None = Field(None, max_length=128)
+    artifact_id: str | None = Field(None, max_length=256)
+
+
+class ReportReference(BaseModel):
+    kind: Literal["report"]
+    report_id: str = Field(min_length=1, max_length=256)
+
+
+class PredictionReference(BaseModel):
+    kind: Literal["prediction"]
+    prediction_id: str = Field(min_length=1, max_length=64)
+
+
 class ChatContext(BaseModel):
     active_symbol: str | None = None
     view: str | None = None
-    source_view: Literal["dashboard", "command_palette"] | None = None
+    source_view: Literal["dashboard", "command_palette", "research"] | None = None
+    research_ref: MessageReference | ReportReference | PredictionReference | None = None
     source_tab: str | None = Field(
         None,
         min_length=1,

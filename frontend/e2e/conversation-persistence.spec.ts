@@ -77,11 +77,17 @@ test('设备没有本地历史时从账号恢复对话列表和正文，刷新�
   const threads = [SESSION, `public:${USER}:older-thread`];
   const titles = ['INTC 最新研究', 'AMD 已保存研究'];
   const replies = [ANSWER, 'AMD 的历史回答已经保存。'];
+  const requestedLogos: string[] = [];
   const now = Date.now();
+  await page.route('**/api/market/logo/*', (route) => {
+    requestedLogos.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ status: 204 });
+  });
   await page.route((url) => url.pathname === '/api/conversations' && url.searchParams.has('summary_only'), (route) => {
     expect(route.request().headers()['authorization']).toBe('Bearer fixture-token');
     return json(route, { success: true, items: threads.map((sid, index) => ({
       session_id: sid, title: titles[index], message_count: 2,
+      current_focus: index === 0 ? 'INTC' : null,
       updated_at: now / 1000 - index * 600, created_at: now / 1000 - index * 600,
     })) });
   });
@@ -95,6 +101,12 @@ test('设备没有本地历史时从账号恢复对话列表和正文，刷新�
     ] } });
   });
   await page.goto('/chat');
+  await expect(page.getByRole('heading', { name: '今天想研究什么？' })).toBeVisible();
+  const recent = page.getByRole('region', { name: '继续研究' });
+  await expect(recent.getByTitle('INTC 暂无图标')).toBeVisible();
+  expect(requestedLogos).toContain('/api/market/logo/INTC');
+  expect(requestedLogos).not.toContain('/api/market/logo/AMD');
+  await recent.getByText(titles[0], { exact: true }).click();
   await expect(page.locator('#chat-scroll-container').getByText(ANSWER, { exact: true })).toBeVisible();
   expect((await snapshot(page)).sessionId).toBe(SESSION);
   await expect(page.getByTestId('conversation-item').getByText(titles[1], { exact: true })).toBeVisible();

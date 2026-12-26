@@ -206,6 +206,9 @@ export interface CompactionCheckpoint {
 }
 
 export interface Message {
+  tickers?: string[];
+  followups?: string[];
+  researchRef?: import('./chatHandoff').ResearchReference;
   reviewRevision?: import('./runtime').ReviewRevisionRequest;
   priceLevels?: ResearchPriceLevel[];
   blocks?: ResearchBlock[];

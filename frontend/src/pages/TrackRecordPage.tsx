@@ -34,11 +34,8 @@ export function TrackRecordPage() {
       <Sidebar
         onChatClick={() => { navigate('/chat'); setMobileOpen(false); }}
         onHistoryClick={() => { navigate('/history'); setMobileOpen(false); }}
-        onDashboardClick={(symbol) => { navigate(`/dashboard/${encodeURIComponent(symbol)}`); setMobileOpen(false); }}
-        onTodayClick={() => { navigate('/today'); setMobileOpen(false); }}
-        onTrackRecordClick={() => { navigate('/track-record'); setMobileOpen(false); }}
+        onDashboardClick={(symbol) => { navigate(symbol ? `/dashboard/${encodeURIComponent(symbol)}` : '/dashboard'); setMobileOpen(false); }}
         isMobileOpen={mobileOpen}
-        onMobileOpen={() => setMobileOpen(true)}
         onMobileClose={() => setMobileOpen(false)}
       />
       <main id="main-content" className="track-record-page flex min-w-0 flex-1 flex-col">
@@ -91,7 +88,7 @@ export function TrackRecordPage() {
               ) : (
                 <p className="design-card">
                   登录后查看自己的任意标的预测记录。
-                  <Link className="ml-2 text-t-accent" to="/welcome?from=%2Ftrack-record%3Fscope%3Dpersonal">去登录</Link>
+                  <Link className="ml-2 text-t-accent" to={`/welcome?from=${encodeURIComponent(`/track-record?${params}`)}`}>去登录</Link>
                 </p>
               )}
             </>

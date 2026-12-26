@@ -1,97 +1,62 @@
 <div align="center">
 
-<img src="frontend/public/logo.svg" alt="FinSight AI Logo" width="72" height="72" />
-
 # FinSight AI
 
-**Evidence-First Multi-Agent Financial Research & Visual Workbench**
-
-*Autonomous research loop · Multi-source market & filing data · Interactive ECharts & safe SVG visuals · Read-only verification*
+**Open-source financial research with AI agents. Check filings and market data, then revisit your conclusions as evidence changes.**
 
 <p align="center">
-  <a href="https://finsight-ai.chat/"><img src="https://img.shields.io/badge/Live_Demo-finsight--ai.chat-6366F1?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Demo" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.11+" />
-  <img src="https://img.shields.io/badge/FastAPI-SSE-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 19" />
-  <img src="https://img.shields.io/badge/PostgreSQL-16%20%2F%20pgvector-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL 16" />
+  <a href="README_CN.md">简体中文</a> · <a href="https://finsight-ai.chat/">Live App ↗</a> · <a href="#product-tour">Tour</a> · <a href="#quick-start">Quick Start</a> · <a href="docs/DOCS_INDEX.md">Docs</a>
 </p>
 
-<p align="center">
-  <strong>English</strong> · <a href="README_CN.md">简体中文</a> · <a href="https://finsight-ai.chat/">Live Demo ↗</a> · <a href="https://finsight-ai.chat/track-record">Track Record ↗</a> · <a href="docs/DOCS_INDEX.md">Docs</a>
-</p>
-
-<a href="https://finsight-ai.chat/">
-  <img src="docs/assets/demo.gif" alt="FinSight AI Product Walkthrough" width="100%" />
+<a href="docs/assets/demo.gif">
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/assets/cover-mobile.png" />
+    <img src="docs/assets/cover.png" alt="Play the FinSight demo. In a sample Apple filing, services growth falls from $3 billion to $1.5 billion, covering 75% of a $2 billion hardware decline." width="100%" />
+  </picture>
 </a>
+
+<sub>Click the cover for a 20.5-second walkthrough in Chinese. All visuals use the same local sample data. See the <a href="docs/11_PRODUCTION_RUNBOOK.md">runbook</a> for the live release.</sub>
 
 </div>
 
 ---
 
-## Why FinSight?
+## Start with a question
 
-Generic financial AI tools either hallucinate numbers from web snippets or trap research inside rigid workflow graphs.
+After signing in, ask a question in Chat, such as “Can growth in Apple’s services offset a decline in hardware?” Select a table cell or chart interval to follow up. Track the question against a ticker, then open a new filing, news lead or linked prediction update from the home screen. Review the draft before sending it. The new answer links back to the original research.
 
-**FinSight AI** runs on a single **native tool-calling research runtime** where every quote, financial table, chart, and claim stays bound to verifiable raw records, clickable citations (`[1]`, `[2]`), isolated Python calculations, and read-only fact verification.
+| Task | Where to start |
+|---|---|
+| Find an earlier conclusion | Press `Ctrl / ⌘ K` to search the text and reopen a specific turn. All Research also lists reports, tracked questions and personal predictions. |
+| Check the market | Guests can open a public quote from Welcome. Signed-in users can compare two watchlist entries or ask about a specific company metric with its value and date attached. |
+| Review a prediction | Confirm a daily prediction from an answer or a company page. Review its conditions and outcome by ID. The [public US20 benchmark](https://finsight-ai.chat/track-record) has a separate ledger. |
 
-| | Generic Finance Chatbot | Fixed Workflow Graph | FinSight AI |
-| :--- | :--- | :--- | :--- |
-| **Research Loop** | Single-turn prompt + search | Hardcoded stages & regex | **Native tool loop** with autonomous TODOs & parallel specialists |
-| **Visuals** | LLM-retyped numbers | Static chart templates | **Data-bound ECharts/Tables** & **sanitized freeform SVG** inline |
-| **Quant Compute** | LLM mental math | Fixed helper scripts | **Isolated Docker Python worker** + deterministic `finsight` lib |
-| **Fact Checking** | Prompt disclaimers | Silent text rewriting | **Read-only verifier**, inline citations & versioned revisions |
-| **Track Record** | None | Cherry-picked examples | **Public immutable US20 5-day ledger** vs. always-bullish baseline |
-
----
+While visible, the chat home refreshes conversation summaries every minute. Home and Tracking check the tracking list every minute and look for filings, news and linked prediction updates every five minutes. Markets checks quotes every minute and daily prices every five minutes. Source timestamps, close prices, cached values and unavailable feeds are shown where applicable. Stale data is rechecked on return.
 
 ## Product Tour
 
-<table>
-  <tr>
-    <td width="50%">
-      <a href="docs/assets/dashboard-overview.png"><img src="docs/assets/dashboard-overview.png" alt="Market Overview with Curve and K-Line Toggle" width="100%" /></a>
-      <p align="center"><sub><strong>Market Overview</strong> — Live quotes, Curve / K-Line toggle &amp; source-attributed KPIs</sub></p>
-    </td>
-    <td width="50%">
-      <a href="docs/assets/chat-research.png"><img src="docs/assets/chat-research.png" alt="AI Research Chat with Interleaved ECharts and SVG" width="100%" /></a>
-      <p align="center"><sub><strong>AI Research Chat</strong> — Citations, data-bound ECharts &amp; safe mechanism SVG diagrams</sub></p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <a href="docs/assets/dashboard-financials.png"><img src="docs/assets/dashboard-financials.png" alt="Quarterly Financials" width="100%" /></a>
-      <p align="center"><sub><strong>Quarterly Financials</strong> — Multi-quarter P&amp;L statements &amp; dual-axis margin trends</sub></p>
-    </td>
-    <td width="50%">
-      <a href="docs/assets/dashboard-technical.png"><img src="docs/assets/dashboard-technical.png" alt="Technical K-Line & Auto S/R" width="100%" /></a>
-      <p align="center"><sub><strong>Technical K-Line</strong> — Candlesticks, auto support/resistance &amp; 12 indicator signals</sub></p>
-    </td>
-  </tr>
-</table>
+In the sample filings, services revenue grew by $3 billion year over year last quarter and $1.5 billion this quarter. Hardware sales fell by $2 billion in each period. Watch the researcher open the latest filing, edit a follow-up and return to the earlier answer to check the figures.
 
-<details>
-<summary>More Screenshots — Landing Page, News Sentiment &amp; Track Record</summary>
-<br />
-<table>
-  <tr>
-    <td width="50%">
-      <a href="docs/assets/welcome.png"><img src="docs/assets/welcome.png" alt="FinSight Landing Page" width="100%" /></a>
-      <p align="center"><sub><strong>Landing Page</strong> — Clean dark/light cover with adaptive SVG capability overview</sub></p>
-    </td>
-    <td width="50%">
-      <a href="docs/assets/dashboard-news.png"><img src="docs/assets/dashboard-news.png" alt="News & Sentiment" width="100%" /></a>
-      <p align="center"><sub><strong>News &amp; Catalysts</strong> — Source reliability scoring, sentiment &amp; event timeline</sub></p>
-    </td>
-  </tr>
-  <tr>
-    <td colspan="2">
-      <a href="docs/assets/track-record.png"><img src="docs/assets/track-record.png" alt="Track Record" width="100%" /></a>
-      <p align="center"><sub><strong>Track Record</strong> — Public US20 benchmark &amp; personal predictions with searchable filters</sub></p>
-    </td>
-  </tr>
-</table>
-</details>
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/updated-answer.png" />
+  <img src="docs/assets/demo.gif" alt="Inspect a chart interval, open a new filing from tracked updates, edit and send a follow-up, then reopen the original answer from the revised conclusion." width="100%" />
+</picture>
+
+| Task | Screenshots of the Chinese interface |
+|---|---|
+| Revisit a question | [Chat home](docs/assets/research-home.png) · [Answer and table](docs/assets/chat-research.png) · [Chart interval](docs/assets/research-answer.png) · [Updated answer](docs/assets/updated-answer.png) |
+| Compare companies | [Welcome](docs/assets/welcome.png) · [Watchlist comparison](docs/assets/watchlist-markets.png) |
+| Inspect a stock | [Daily candles](docs/assets/dashboard-overview.png) · [Financials](docs/assets/dashboard-financials.png) · [News](docs/assets/dashboard-news.png) · [Technical indicators](docs/assets/dashboard-technical.png) |
+| Review a prediction | [Personal prediction and linked research](docs/assets/prediction-review.png) · [Sample US20 record](docs/assets/track-record.png) |
+
+Start the local demo from the repository root. It signs you in with a sample account.
+
+```bash
+npm ci --prefix frontend
+node frontend/e2e/research-preview.mjs
+```
+
+Open [Chat](http://127.0.0.1:5174/chat) and click the Apple question under **跟踪变化** to start with the original answer. Select **重置回访数据** from the top menu to restore the sample session. Quotes and answers come from local fixtures. See [Quick Start](#quick-start) for authentication, market data and model configuration.
 
 ---
 
@@ -101,8 +66,8 @@ Generic financial AI tools either hallucinate numbers from web snippets or trap 
 - **Interleaved Charts & Safe SVG Visuals** — Financial charts bind directly to raw market/filing handles with interactive range switching and SVG/PNG/CSV export; conceptual diagrams render as theme-adaptive, static-sanitized SVGs inline with prose.
 - **Isolated Python Quant Worker** — Quantitative scripts run inside a network-isolated Docker sandbox backed by a deterministic financial math library—never inside the API process.
 - **Read-Only Verification & Citations** — Every claim links to raw persisted sources (`[1]`, `[2]`). Formal reports undergo read-only verification without silently overwriting already-streamed prose.
-- **Real-Time Market Dashboard** — Concurrent multi-source quotes, Curve / K-Line toggle on Overview, quarterly financials, technical indicators, and one-click *Ask AI* handoff.
-- **Transparent Prediction Track Record** — Separates the public immutable US20 5-day benchmark from private arbitrary-ticker user predictions.
+- **Watchlist and Markets** — Company logos, a month of daily closes, line and candlestick charts, financials, technical indicators and selection-based questions.
+- **Personal Predictions and the US20 Benchmark** — Separates the public US20 five-session benchmark from private arbitrary-ticker user predictions.
 
 > **Out of Scope:** Portfolio management, stock screening, strategy backtesting, and automated trading.
 
@@ -110,9 +75,14 @@ Generic financial AI tools either hallucinate numbers from web snippets or trap 
 
 ## Architecture
 
+React 19 connects to FastAPI (Python 3.11+) over HTTP and SSE. PostgreSQL 16 with pgvector stores research records and search data.
+
 ```mermaid
 flowchart LR
     UI[React Workspace] -->|HTTP / SSE| API[FastAPI Gateway]
+    API --> LIB[Research search and tracking] --> PG
+    LIB --> FEED[Filings and news leads]
+    API --> PRED[Personal predictions and outcomes] --> PG
     API --> LOOP[Native Tool Loop & TODOs]
     LOOP <--> MODEL[OpenAI-Compatible LLM]
     LOOP --> TOOLS[Tool Registry & Specialists]
@@ -161,20 +131,29 @@ Open **[finsight-ai.chat](https://finsight-ai.chat/)**, click **Direct Market Vi
 git clone https://github.com/kkkano/FinSight.git
 cd FinSight
 cp .env.server.example .env.server
-docker compose --env-file .env.server up -d --build
+# Configure authentication, models, database, trusted market data and unique image tags.
+docker compose -p finsight --env-file .env.server config --quiet
+docker compose -p finsight --env-file .env.server build backend frontend
+docker compose -p finsight --env-file .env.server up -d --wait postgres
+# New, empty database only. For an existing deployment, verify backups and revision first.
+docker compose -p finsight --env-file .env.server run --rm --no-deps backend python -m alembic upgrade head
+docker compose -p finsight --env-file .env.server up -d --wait backend frontend
 ```
 
-Optional profiles: `--profile compute` (isolated Python worker), `--profile local-ml` (local embedding/reranker), `--profile predictions` (US20 benchmark scheduler).
+By default Nginx proxies API requests on the same origin. Check readiness at `http://127.0.0.1:5173/readyz`. For a separate API host, set `VITE_API_BASE_URL` before building. Optional profiles include `compute` for isolated jobs, `local-ml` for the private embedding and reranking worker, and `predictions` for the public benchmark watchdog. For production rollout, collection settings and rollback see the [runbook](docs/11_PRODUCTION_RUNBOOK.md).
 
 ### 3. Local Development
 
-Requires **Python 3.11+**, **Node.js 24+**, **PostgreSQL 16 (`pgvector`)**, and any OpenAI-compatible LLM API.
+Requires **Python 3.11+**, **Node.js 26**, **PostgreSQL 16 (`pgvector`)**, and an OpenAI-compatible model with native tool calling.
 
 ```bash
 # Backend
 python -m venv .venv
+# Activate the virtual environment. In Windows PowerShell use .\.venv\Scripts\Activate.ps1
+source .venv/bin/activate
 python -m pip install -r requirements.txt
 cp .env.example .env.runtime.local
+# Fill in local settings. Initialize an approved empty development DB with FINSIGHT_POSTGRES_DSN in the process.
 python -m alembic upgrade head
 python scripts/run_agent_runtime.py --env-file .env.runtime.local --host 127.0.0.1 --port 8000
 
@@ -185,12 +164,11 @@ npm run dev --prefix frontend
 
 ---
 
-## Contributing & Documentation
-
-Contributions are welcome via new research skills (`backend/agent_runtime/skills/`), data adapters (`backend/agent_runtime/adapters/`), or quant helpers (`backend/analysis_worker/`). See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+## Documentation
 
 | Topic | Link |
 | :--- | :--- |
+| Product scope, routes and checks | [Implementation plan](docs/plans/2026-12-26_conversation_first_research_product_plan.md) |
 | System Architecture | [docs/01_ARCHITECTURE.md](docs/01_ARCHITECTURE.md) |
 | Agent Loop, Specialists & Tools | [docs/AGENTS_GUIDE.md](docs/AGENTS_GUIDE.md) |
 | SSE Event & Visual Artifact Specs | [docs/execution-event-contract.md](docs/execution-event-contract.md) · [docs/REPORT_CHART_SPEC.md](docs/REPORT_CHART_SPEC.md) |

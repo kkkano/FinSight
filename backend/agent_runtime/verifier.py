@@ -47,6 +47,8 @@ class Review(BaseModel):
     verdict: Literal["pass", "revise", "insufficient"]
     findings: list[ReviewFinding]
     coverage: list[Coverage]
+    followups: list[str] = Field(default_factory=list, max_length=3,
+                                 description="有明确证据或缺口时，给出可直接提问的后续研究问题，每条不超过 120 字。")
 
 
 def should_review(runtime: AgentRuntime) -> bool:
@@ -121,7 +123,7 @@ async def review_answer(runtime: AgentRuntime, answer: str, model=None, max_seco
             async with asyncio.timeout(seconds):
                 outcome = await run(reviewer, spec, task, handles=list(runtime.data.records))
         if submitted is not None:
-            result = {"status": "completed", **submitted.model_dump(mode="json"),
+            result = {"status": "completed", **submitted.model_dump(mode="json", exclude_defaults=True),
                       "review_id": review_id, "data_refs": outcome["data_refs"]}
         else:
             attempted = any(item["name"] == "submit_review" for item in reviewer.registry.attempts)

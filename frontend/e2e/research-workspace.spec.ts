@@ -62,7 +62,8 @@ async function setup(page: Page, authenticated = true, ended = false) {
 test('战绩进入独立页面，公开账本可筛选和查看明细', async ({ page }, testInfo) => {
   const requests = await setup(page, true, true);
   await page.goto('/dashboard/AAPL');
-  await page.getByTestId('sidebar-nav-track-record').click();
+  await page.getByTestId('sidebar-nav-command-palette').click();
+  await page.getByRole('option', { name: /公开 US20 基准/ }).click();
   await expect(page).toHaveURL(/\/track-record$/);
   await expect(page.getByTestId('direction-results')).toContainText('25.0%');
   await page.getByRole('button', { name: '标的筛选', exact: true }).click();

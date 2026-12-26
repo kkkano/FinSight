@@ -3,7 +3,7 @@ import type { AppState } from './stateTypes';
 import { createConversationServices } from './conversationPersistence';
 import { createChatSessionSlice, getInitialTraceRawEnabled, getInitialTraceViewMode, getInitialTraceRawShowRawJson } from './chatSession';
 import { createConversationsSlice } from './conversations';
-import { createComposerSlice } from './composer';
+import { createComposerSlice, persistComposer } from './composer';
 import { createThemeSlice, getInitialTheme, getInitialColorConvention, getInitialLayout, applyThemeClass, applyColorConventionClass, applyLayoutModeClass } from './theme';
 import { createAuthSlice } from './auth';
 import { getInitialEntryMode, getInitialSessionId, buildAnonymousSessionId } from './sessionIdentity';
@@ -39,5 +39,6 @@ export const useStore = create<AppState>((set, get, api) => {
 
 // FE-01：页面卸载前把所有 pending 的去抖写盘落定，避免丢最后 ≤500ms 的流式内容
 if (typeof window !== 'undefined') {
+  useStore.subscribe(persistComposer);
   window.addEventListener('beforeunload', () => flushPersist());
 }

@@ -165,6 +165,9 @@ describe('chat retry and recovery', () => {
       callbacks.onDone?.(oldReport, [], { response: oldReport.summary, persistence_status: 'ephemeral' });
     });
     const sessionId = useStore.getState().sessionId;
+    useStore.getState().setPendingChatHandoffContext(sessionId, {
+      sessionId, sourceView: 'dashboard', activeSymbol: '002174.SZ', selections: [selection],
+    });
     await useChatStream(sessionId).send('分析这份公告并生成报告', { outputMode: 'investment_report' });
     const originalRequest = send.mock.calls[0][0];
     const answer = useStore.getState().messages.at(-1)!;
@@ -200,7 +203,7 @@ describe('chat retry and recovery', () => {
     expect(retrying?.content).toBe('');
     expect(retryRequest.query).toBe(originalRequest.query);
     expect(retryRequest.options?.output_mode).toBe('investment_report');
-    expect(retryRequest.context).toEqual({ active_symbol: '002174.SZ', view: 'chat', selection: {
+    expect(retryRequest.context).toEqual({ active_symbol: '002174.SZ', source_view: 'dashboard', view: 'chat', selection: {
       type: 'filing', id: 'original-filing', title: 'Original filing',
     }, show_provider_reasoning:false });
     expect(retryRequest.history).toEqual(originalRequest.history);

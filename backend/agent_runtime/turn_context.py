@@ -11,7 +11,7 @@ from .turn_budget import AUTO_COMPACT_RATIO, compute_effective_input_budget, sho
 
 _UI_CONTEXT_KEYS = ("view", "active_symbol", "source_view", "source_tab", "tickers", "tickers_override",
     "selection", "selections", "strict_selection", "selected_metric", "time_range", "data_refs",
-    "output_mode", "skill_ids", "selected_skills", "selected_agents", "review_revision")
+    "output_mode", "skill_ids", "selected_skills", "selected_agents", "review_revision", "research_ref", "research_basis")
 
 
 def _has_ui_value(value):

@@ -46,6 +46,8 @@ import { parseChartMarkers } from '../utils/chartIntent';
 import { createTickerLinkPlugin, tickerFromDashboardHref } from '../utils/tickerMarkdown';
 import { TickerLink } from './common/TickerLink';
 import { ReportArchiveLink } from './common/ReportArchiveLink';
+import { ResearchActions } from './research/ResearchActions';
+import { applyChatHandoff } from '../hooks/useChatHandoff';
 
 // ── Shared sub-components ──
 
@@ -152,8 +154,9 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
       return textMatches && !showReportCard ? <div key={block.id} data-block-id={block.id}><MessageBody content={block.content} /></div> : null;
     }
     if (block.kind === 'artifact') {
-      const ArtifactView = block.artifact.kind === 'svg' ? SvgArtifactView : ResearchArtifactView;
-      return <ArtifactView key={block.id} artifact={block.artifact} sources={msg.evidence_pool} />;
+      if (block.artifact.kind === 'svg') return <SvgArtifactView key={block.id} artifact={block.artifact} sources={msg.evidence_pool} />;
+      return <ResearchArtifactView key={block.id} artifact={block.artifact} sources={msg.evidence_pool}
+        message={msg.isLoading || msg.error ? undefined : msg} />;
     }
     if (block.kind === 'action') return <ActionConfirmationCard key={block.id} action={block.action} runId={msg.runId} />;
     if (block.kind === 'review' || block.kind === 'plan') return null;
@@ -220,6 +223,7 @@ const AssistantContent: React.FC<{
   onSupplement: () => void;
   actionsInline?: boolean;
 }> = ({ msg, onRetry, onDelete, onRevise, onSupplement, actionsInline }) => {
+  const owner = useStore((s) => s.authIdentity?.userId);
   const errorStep = [...(msg.thinking ?? [])].reverse().find((step) => step.result?.error_code || step.result?.failure_detail);
   const stepErrorCode = typeof errorStep?.result?.error_code === 'string' ? errorStep.result.error_code : undefined;
   const failureTitle = msg.error ? researchFailureMessage({ error_code: stepErrorCode || msg.error }) : '';
@@ -239,6 +243,7 @@ const AssistantContent: React.FC<{
       as_of={msg.as_of}
       tried_sources={msg.tried_sources}
     />
+    {owner && !msg.isLoading && !msg.error && msg.content && msg.id !== 'welcome' && <ResearchActions message={msg} />}
     {!msg.isLoading && msg.id !== 'welcome' && <MessageActions
       messageId={msg.id}
       content={msg.content}
@@ -264,7 +269,7 @@ const FlatMessageImpl: React.FC<{
   if (isUser) {
     // TERMINAL：用户消息 = 右对齐轻色块，无头像
     return (
-      <div className={`chat-message group/msg ${styles.message}`}>
+      <div id={`message-${msg.id}`} className={`chat-message group/msg ${styles.message}`}>
         <div className={styles.user}>
           <div className={styles.userBubble}>
             <p className="whitespace-pre-wrap m-0">{msg.content}</p>
@@ -286,7 +291,7 @@ const FlatMessageImpl: React.FC<{
     <div id={`message-${msg.id}`} className={`chat-message group/msg ${styles.message} ${msg.report || msg.blocks?.some((block) => block.kind === 'artifact') ? styles.messageWide : ''}`}>
       <div>
         <div className="relative">
-          <div className={styles.answer}>
+          <div className={styles.answer} data-answer-id={!msg.isLoading && !msg.error ? msg.id : undefined}>
             <AssistantContent msg={msg} onRetry={onRetry} onDelete={onDelete} onRevise={onRevise} onSupplement={onSupplement} actionsInline />
           </div>
         </div>
@@ -415,6 +420,79 @@ function resolveActiveCompactionPlacement(visibleMessages: Message[]): { index: 
   return bestAfter ?? fallbackBefore;
 }
 
+type AnswerExcerpt = { messageId: string; text: string; artifact?: string; x: number; y: number };
+
+function AnswerSelection({ container }: { container: React.RefObject<HTMLDivElement | null> }) {
+  const [selection, setSelection] = useState<AnswerExcerpt>();
+  const toolbar = useRef<HTMLDivElement>(null);
+  const message = useStore((state) => selection && state.messages.find((row) => row.id === selection.messageId));
+  useEffect(() => {
+    const root = container.current;
+    if (!root) return;
+    const pick = (target: EventTarget | null) => {
+      if (!(target instanceof Element) || !root.contains(target) || target.closest('button, a, [role="dialog"]')) return;
+      const messageId = target.closest<HTMLElement>('[data-answer-id]')?.dataset.answerId;
+      if (!messageId) return;
+      const range = window.getSelection();
+      const cell = target.closest('td');
+      const body = target.closest('.fs-prose');
+      let text = '';
+      if (cell && (body || cell.closest('.research-artifact'))) {
+        const headers = cell.closest('table')?.tHead?.rows[0]?.cells;
+        const row = cell.closest('tr')?.cells[0];
+        text = [cell.cellIndex > 0 && headers?.[0]?.textContent, row !== cell && row?.textContent,
+          headers?.[cell.cellIndex]?.textContent, cell.textContent].filter(Boolean).join(' · ');
+      } else if (body && range?.anchorNode && range.focusNode && body.contains(range.anchorNode) && body.contains(range.focusNode)) {
+        text = range.toString().trim();
+      }
+      if (!text) return;
+      const rect = cell?.getBoundingClientRect() ?? range?.getRangeAt(0).getBoundingClientRect();
+      if (rect) setSelection({ messageId, text: text.slice(0, 2000), artifact: cell?.closest('figure')?.dataset.artifactId,
+        x: Math.max(8, Math.min(window.innerWidth - 172, rect.left)), y: Math.max(8, Math.min(window.innerHeight - 58, rect.bottom + 4)) });
+    };
+    const onSelection = () => {
+      const range = window.getSelection();
+      if (range && !range.isCollapsed) pick(range.anchorNode?.parentElement ?? null);
+    };
+    const onPointer = (event: PointerEvent) => pick(event.target);
+    const dismiss = () => setSelection(undefined);
+    const onPress = (event: PointerEvent) => {
+      if (event.target instanceof Node && !toolbar.current?.contains(event.target)) dismiss();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') dismiss();
+      if (event.key === 'Enter' && event.target instanceof HTMLTableCellElement) pick(event.target);
+    };
+    document.addEventListener('selectionchange', onSelection);
+    document.addEventListener('pointerdown', onPress);
+    document.addEventListener('keydown', onKey);
+    root.addEventListener('pointerup', onPointer);
+    const scroller = root.parentElement;
+    scroller?.addEventListener('scroll', dismiss);
+    return () => {
+      document.removeEventListener('selectionchange', onSelection);
+      document.removeEventListener('pointerdown', onPress);
+      document.removeEventListener('keydown', onKey);
+      root.removeEventListener('pointerup', onPointer);
+      scroller?.removeEventListener('scroll', dismiss);
+    };
+  }, [container]);
+  if (!selection || !message || message.isLoading || message.error) return null;
+  const ask = () => {
+    const session = useStore.getState().sessionId;
+    applyChatHandoff({ draft: '请解释选中内容的依据与影响，并核对数据口径。', sourceView: 'research', targetSession: session,
+      activeSymbol: message.tickers?.length === 1 ? message.tickers[0] : undefined,
+      reference: { kind: 'message', session_id: session, message_id: message.id, run_id: message.runId, artifact_id: selection.artifact },
+      selections: [{ id: selection.artifact || message.id, type: 'doc', title: selection.text.slice(0, 96), snippet: selection.text }] });
+    setSelection(undefined);
+    window.getSelection()?.removeAllRanges();
+  };
+  return <div ref={toolbar} className="fixed z-50 flex rounded-lg border border-t-border bg-t-surface text-sm shadow-lg" style={{ top: selection.y, left: selection.x }}>
+    <button type="button" className="px-3 py-2 text-t-accent" onClick={ask}>引用并追问</button>
+    <button type="button" className="px-3 py-2 text-t-text3" onClick={() => setSelection(undefined)}>取消</button>
+  </div>;
+}
+
 export const ChatList: React.FC = () => {
   const messages = useStore((state) => state.messages);
   const visibleMessages = useMemo(
@@ -493,6 +571,7 @@ export const ChatList: React.FC = () => {
         )}
       </React.Fragment>
     ))}</div>
+    <AnswerSelection key={sessionId} container={contentRef} />
     {showJump && <div className={styles.jumpWrap}><button type="button" className={styles.jumpButton}
       onClick={() => { pinned.current = true; setShowJump(false); followLatest(); }}
       aria-label={zh.chat.backToLatest}>↓ {zh.chat.backToLatest}</button></div>}
@@ -516,6 +595,7 @@ const MessageMarkdown: React.FC<{ content: string; tickerCandidates?: string[] }
       return ticker ? <TickerLink ticker={ticker}>{children}</TickerLink> : <SourceLink href={href || ''} label={children} />;
     },
     table: ({ children }) => <div className={`${styles.tableWrap} scrollbar-hide`}><table>{children}</table></div>,
+    td: ({ children, style }) => <td style={style} tabIndex={0} className="cursor-pointer hover:bg-t-hover">{children}</td>,
   }}>{renderedContent}</ReactMarkdown>;
 };
 

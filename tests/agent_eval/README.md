@@ -1,16 +1,22 @@
 # Agent 评测与回放
 
-更新：2026-11-13。生产代码仅有 `backend/agent_runtime/`；`baseline_runtime/` 和 `reference/` 只用于冻结旧实现对照，不进入生产镜像。原始失败记录保留，不用挑选成功尝试拼成通过结果。
+更新：2026-12-26。生产代码仅有 `backend/agent_runtime/`；`baseline_runtime/` 和 `reference/` 只用于冻结旧实现对照，不进入生产镜像。原始失败记录保留，不用挑选成功尝试拼成通过结果。
 
-## 当前状态
+## 对话与持续研究候选
+
+从仓库根目录运行 `python tests/agent_eval/run.py --list` 核对 60 题和[产品计划第 6 节](../../docs/plans/2026-12-26_conversation_first_research_product_plan.md#6-对话质量评测)的 12 题子集。列题、协议回放、真实模型回答与独立评分分别记录。新增产品场景核对跨轮换股、选区、原文定位、续研、跟踪与指定预测复盘。
+
+`prompts/system.md`、工具声明、核查和终态交付均参与本轮变更。重新绑定候选源码、冻结语料、模型与调度，保留全部失败和缺失样本。检查旧依据与新证据是否分开、追问是否来自模型、复盘是否读取指定记录，以及遇到缺来源时是否保留原判断日期。浏览器演示、合同夹具和历史对照分别留证。
+
+## 2026-11 历史评测
 
 - M1 旧实现基线已完成：`results/m1_qwen_baseline_complete.json`，60/60 独立评分，均分 3.33/7，正常完成 12/60。它是录制阶段基线，不能直接作为新实现回放的比较对象。
 - 当前被测模型为用户指定的 APIKL `gpt-6.1-terra`，独立评分模型为 `gpt-6.1-sol`。原生工具调用与 SSE 已通过[模型探针](results/m0_apikl_terra_probe_20261113.json)，独立 `submit_score` 链路通过[合成探针](results/m0_apikl_judge_probe_20261113.json)；这些探针不代表 60 题质量门槛已通过。
 - 原先指定的 `gpt-6-luna` 在 Chat Completions 与 Responses 路径均返回 `model_not_found`，不是可用别名，见[协议核验](results/m0_apikl_protocol_followup_20261113.json)。Vectide 的历史对照保留在 `results/vectide_matched_execution.json`：当前实现录制完成 34/60，基线随后因周额度耗尽中断，不能与 APIKL 批次混用或算最终通过。
 - M4 用 `run_review.py` 单独测量 12 对正确/注错答案；合成资料明确标注，不能当真实行情。Step 5 已有完整测量；Vectide 失败与恢复批次分别保存于 `results/m4_vectide*`，不能混为一个批次。
 - APIKL Terra 的[本轮核查测量](results/m4_apikl_terra_review_20261113.json)与[独立 Sol 语义裁定](results/m4_apikl_terra_adjudication_20261113.json)均完整完成 24/24：注错语义检出 12/12、原答案语义误报 0/12、不可用 0/24。结构测量中 1 条原答案收到完整性提醒，独立评审判定该提醒有资料依据；它仍保留在原测量，不改写为无 finding。评分阶段两条无效提交仅补判失败项，原提交保存在 `previous_attempts`，有效评分未重跑。
-- M3 [原严格 Tape 测量](results/apikl_matched_execution_20261113.json)保留完整录制及回放失败。当前/基线录制各 60/60、正常全回合终态 52/49；双方严格回放各 60/60、正常终态 54/50，但新自然查询参数大量 `tape_miss`，不能算通过。严格回放数据不混入新语料 provider 的正式比较。
-- 新 M3 代次使用统一冻结文档全文检索及原生产者快照离线重执行。原模型参数、预算、调度、被测源码和冻结基线保持绑定；独立分页评分统一评价全部 120 题。首次试跑的全进程 socket 阻断误伤 Windows 模型事件循环，原失败和部分答案已保留；现改为专用离线子进程，32 项相关合同测试通过，[新双方试跑](results/apikl_frozen_pilot_execution_20261113_isolated.json)各完成 5 题采集，当前/基线正常终态 4/5。当前实现 1 题真实预算耗尽，结果未重试。现正[各完整回放 60 题并统一评分](results/apikl_frozen_remaining_execution_20261113_isolated.json)，实际完整测量与质量门槛尚未完成。
+- M3 原严格 Tape 测量（历史批次 `apikl_matched_execution_20261113.json`）保留完整录制及回放失败。当前/基线录制各 60/60、正常全回合终态 52/49；双方严格回放各 60/60、正常终态 54/50，但新自然查询参数大量 `tape_miss`，不能算通过。严格回放数据不混入新语料 provider 的正式比较。
+- 新 M3 代次使用统一冻结文档全文检索及原生产者快照离线重执行。原模型参数、预算、调度、被测源码和冻结基线保持绑定；独立分页评分统一评价全部 120 题。首次试跑的全进程 socket 阻断误伤 Windows 模型事件循环，原失败和部分答案已保留；现改为专用离线子进程，32 项相关合同测试通过，新双方试跑（历史批次 `apikl_frozen_pilot_execution_20261113_isolated.json`）各完成 5 题采集，当前/基线正常终态 4/5。当前实现 1 题真实预算耗尽，结果未重试。后续各完整回放 60 题并统一评分（历史批次 `apikl_frozen_remaining_execution_20261113_isolated.json`），该时点的完整测量与质量门槛尚未完成。
 - [APIKL 模型元数据](results/m0_apikl_terra_metadata_20261113.json)与[公开文档查证](results/m0_apikl_terra_public_docs_20261113.json)均未提供 Terra 的官方容量和视觉规格。[实际长输入与 PNG 探针](results/m0_apikl_terra_capacity_vision_20261113.json)已通过：供应商报告输入 101285 tokens；96×96 PNG 的四象限颜色全部识别正确。131072/16384 仍是本地预算，101285 是本次最大已测输入，不能推断官方上限或金融图表 OCR 精度。
 - 第 12 节 48 项产品验收独立于本目录评分。资产单测、接口探针和录制成功都不等于上线验收通过。
 
@@ -44,7 +50,7 @@
 
 ```powershell
 chcp 65001 > $null
-& tmp/agentic-venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py --list
+& ./.venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py --list
 ```
 
 `--runtime` 只接受 `current`（默认）和 `baseline`。选择基线时逐文件核对冻结 manifest，不恢复生产路由。
@@ -53,7 +59,7 @@ chcp 65001 > $null
 
 APIKL 本轮独立评分使用 `FINSIGHT_EVAL_JUDGE_MODEL=gpt-6.1-sol`、相同 API 地址与安全引用的 API key，`--judge-protocol tools`；评分模型必须与被测模型不同。研究运行从一开始绑定相同评分配置，`--no-judge` 只推迟评分，不改变评分身份。新冻结语料批次通过 `run_paged_grading.py` 实际调用同一独立模型，不使用旧非分页评分拼接结果。
 
-当前对照固定 `--jobs 2 --request-interval 6.1`，并保留 `FINSIGHT_AGENT_MIN_REQUEST_INTERVAL_SECONDS=10`、RPM 30、TPM 250000、单次运行 token 160000 的原配置。每题存储隔离，模型配额在整批之间共享。不要为了加速绕过共享限额；2026-11-13 的 4 进程快速批次触发本地额度耗尽，已单独保留为失败证据。
+下方 2026-11 对照使用 `--jobs 2 --request-interval 6.1`，原配置为 `FINSIGHT_AGENT_MIN_REQUEST_INTERVAL_SECONDS=10`、RPM 30、TPM 250000、单次运行 token 160000。新候选需核对[实际模型与预算](../../docs/MODEL_SELECTION.md)，记录双方使用的同一测量配置并重新绑定。每题存储隔离，模型配额在整批之间共享。2026-11-13 的 4 进程快速批次触发本地额度耗尽，已单独保留为失败证据。
 
 先为两个实现收集工具参数的并集，再冻结同一个资料库分别回放。`record` 复用已有同键记录，只采集缺失键；`replay` 的金融工具不联网，缺失键返回 `tape_miss`。查询参数由模型生成，不能为匹配旧录制而改写模型调用。
 
@@ -62,10 +68,10 @@ APIKL 本轮独立评分使用 `FINSIGHT_EVAL_JUDGE_MODEL=gpt-6.1-sol`、相同 
 $evalArgs = @('--provider','apikl','--jobs','2','--request-interval','6.1',
   '--timeout','180','--model-protocol','sse','--no-judge','--judge-protocol','tools',
   '--fixtures-root','fixtures/apikl-matched-20261113')
-& tmp/agentic-venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime current --mode record --output tests/agent_eval/results/current_record.json
-& tmp/agentic-venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime baseline --mode record --output tests/agent_eval/results/baseline_record.json
-& tmp/agentic-venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime current --mode replay --output tests/agent_eval/results/current_replay.json
-& tmp/agentic-venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime baseline --mode replay --output tests/agent_eval/results/baseline_replay.json
+& ./.venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime current --mode record --output tests/agent_eval/results/current_record.json
+& ./.venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime baseline --mode record --output tests/agent_eval/results/baseline_record.json
+& ./.venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime current --mode replay --output tests/agent_eval/results/current_replay.json
+& ./.venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime baseline --mode replay --output tests/agent_eval/results/baseline_replay.json
 ```
 
 本机行情代理若有需要，可用现有 `tmp/agent-eval/run_with_yahoo_forward.py` 入口；它只加载本任务回环代理，不修改生产网络配置。定向定位可用重复的 `--case` 或 `--limit`，但部分题目不能冒充完整测量。
@@ -73,9 +79,9 @@ $evalArgs = @('--provider','apikl','--jobs','2','--request-interval','6.1',
 研究运行完成后，使用 `--grade-report` 对原始结果实际判分，不重新生成答案。使用原生外部评审模式时才提供 `--external-judgments-dir` 导入已完成的绑定裁定。基线和当前报告都须为完整 `replay`，题集、资料摘要、模型/调度、评分配置相同；`compare()` 再逐组比较质量、完成率、引用、产物与耗时。缺分显示 `N/A`，不补默认分。
 
 ```powershell
-& tmp/agentic-venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime current --mode replay --grade-report tests/agent_eval/results/current_replay.json --output tests/agent_eval/results/current_graded.json
-& tmp/agentic-venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime baseline --mode replay --grade-report tests/agent_eval/results/baseline_replay.json --output tests/agent_eval/results/baseline_graded.json
-& tmp/agentic-venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run_review.py --provider apikl --output tests/agent_eval/results/review_measurement.json
+& ./.venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime current --mode replay --grade-report tests/agent_eval/results/current_replay.json --output tests/agent_eval/results/current_graded.json
+& ./.venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run.py @evalArgs --runtime baseline --mode replay --grade-report tests/agent_eval/results/baseline_replay.json --output tests/agent_eval/results/baseline_graded.json
+& ./.venv/Scripts/python.exe -B -X utf8 tests/agent_eval/run_review.py --provider apikl --output tests/agent_eval/results/review_measurement.json
 ```
 
 `ready: true` 只表示整套测量与评分齐备。预算终态保留原始完成率，内容分只依据实际答复；缺题、缺评分、录制缺失、未知传输失败或绑定错误仍不能过门槛。未评分录制的非零退出码是正常的未就绪状态；必须查看报告和日志，不把非零统一解释为脚本崩溃。

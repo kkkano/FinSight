@@ -1,6 +1,13 @@
 # FinSight 文档索引
 
-更新：2026-12-23。本目录仅保留当前有效的架构、契约、评估与运维规范；历史归档、一次性报告和过时设计稿已清理（可从 Git 历史追溯）。
+更新于 2026-12-26。功能与接口以当前源码为准，发布身份、验收结果和待补证据见运行手册首表。
+
+## 当前产品与发布
+
+- [产品演示与截图](../README_CN.md#产品界面预览)提供免登录启动命令和静态界面。[20.5 秒录屏](assets/demo.gif)展示用模拟财报核对上次判断的过程。
+- [产品实施计划](plans/2026-12-26_conversation_first_research_product_plan.md)列出产品取舍、旧链接兼容、页面原型和 T01–T18 验收条件。
+- [前端说明](../frontend/README.md)涵盖对话首页、全局搜索、跟踪与行情刷新。图标和配色分别见[品牌来源](../frontend/public/model-icons/SOURCES.md)与[主题变量](../frontend/src/styles/tokens.md)。
+- [生产运行手册](11_PRODUCTION_RUNBOOK.md)记录已部署基线、候选门禁、切换与回退顺序。[研究质量评测](../tests/agent_eval/README.md)记录同资料对照与评分边界。[更新日志](../CHANGELOG.md)按交付版本追溯改动。
 
 ## 建议阅读顺序
 
@@ -15,12 +22,12 @@
 
 | 文档 | 作用 |
 |---|---|
-| [`execution-event-contract.md`](execution-event-contract.md) | 后端事件、质量/保存状态、消息 ID、持久运行恢复与前端消费边界 |
+| [`execution-event-contract.md`](execution-event-contract.md) | 续研引用、跟踪接口、事件终态、消息 ID 与持久恢复 |
 | [`REPORT_CHART_SPEC.md`](REPORT_CHART_SPEC.md) | 真实句柄图表/表格、安全 SVG 图解、报告核查与版本关系 |
 | [`HALLUCINATION_MITIGATION.md`](HALLUCINATION_MITIGATION.md) | 三层事实治理、只读核查与发布边界 |
 | [`rag-evaluation-guide.md`](rag-evaluation-guide.md) | RAG 质量评估方法与门禁 |
 | [`MODEL_SELECTION.md`](MODEL_SELECTION.md) | 登录用户的模型切换、凭据与研究上下文边界 |
-| [`PREDICTION_TRACK_RECORD.md`](PREDICTION_TRACK_RECORD.md) | 固定 US20 公开预测账本、冻结口径、结算与独立告警 |
+| [`PREDICTION_TRACK_RECORD.md`](PREDICTION_TRACK_RECORD.md) | 个人预测生成、原研究关联、复盘与独立 US20 账本 |
 | [`../DESIGN.md`](../DESIGN.md) | 自主研究与对话视觉设计合同 |
 | [`../CONTRIBUTING.md`](../CONTRIBUTING.md) / [`../frontend/README.md`](../frontend/README.md) | 开发环境、测试与前端架构说明 |
 

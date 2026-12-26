@@ -28,6 +28,13 @@ test.afterEach(async ({ page }, testInfo) => {
   await testInfo.attach('final-state', { path, contentType: 'image/png' });
 });
 
+test('从旧个人预测链接登录时保留原股票筛选', async ({ page }) => {
+  const destination = '/track-record?scope=personal&ticker=AAPL';
+  await page.goto(destination);
+  await page.getByRole('link', { name: '去登录', exact: true }).click();
+  await expect(page).toHaveURL((url) => url.pathname === '/welcome' && url.searchParams.get('from') === destination);
+});
+
 // 所有返回值都是明确标记的界面测试样本，不代表真实战绩。
 async function mockLedger(page: Page, getData: () => PredictionTrackRecord, fail?: () => boolean) {
   const headers: Array<Record<string, string>> = [];

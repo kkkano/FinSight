@@ -1,9 +1,10 @@
 # docs 协作规则
 
-本目录只在根层保留当前有效的架构、契约、评估和运维文档，以及 `assets/`（README 使用的产品截图与演示图）。历史归档、一次性报告和草稿不再堆积在仓库中，统一以 Git 历史追溯。
+本目录根层维护当前有效的架构、契约、评估和运维文档。`assets/` 保存 README 使用的产品图，`plans/` 仅版本化当前获确认的产品实施计划。历史归档、一次性报告和草稿通过 Git 历史或本机证据追溯。
 
 ## 当前事实源
 
+- 产品范围与验收：`plans/2026-12-26_conversation_first_research_product_plan.md`
 - 架构：`01_ARCHITECTURE.md`
 - 研究与角色：`AGENTS_GUIDE.md`、`execution-event-contract.md`
 - RAG：`05_RAG_ARCHITECTURE.md`、`rag-evaluation-guide.md`

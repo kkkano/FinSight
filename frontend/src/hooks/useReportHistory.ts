@@ -7,10 +7,12 @@ export const reportIndexKey = (owner: string | undefined) => ['reports', owner |
 export const reportDetailKey = (owner: string | undefined, reportId: string | null) =>
   ['reports', owner || 'anonymous', 'detail', reportId] as const;
 
-export const reportIndexQueryOptions = (owner: string | undefined) => queryOptions({
-  queryKey: reportIndexKey(owner),
-  queryFn: ({ signal }) => apiClient.listReportIndex({ limit: 100 }, signal),
-  enabled: Boolean(owner),
+export const REPORT_PAGE_SIZE = 100;
+
+export const reportIndexQueryOptions = (owner: string | undefined, term = '', enabled = true, offset = 0, sessionId = '') => queryOptions({
+  queryKey: [...reportIndexKey(owner), term, offset, sessionId],
+  queryFn: ({ signal }) => apiClient.listReportIndex({ limit: REPORT_PAGE_SIZE + 1, offset, query: term || undefined, sessionId: sessionId || undefined }, signal),
+  enabled: Boolean(owner && enabled),
   retry: false,
 });
 
@@ -21,10 +23,11 @@ export const reportDetailQueryOptions = (owner: string | undefined, reportId: st
   retry: false,
 });
 
-export function useReportHistory() {
+export function useReportHistory(term = '', enabled = true, offset = 0, sessionId = '') {
   const owner = useStore((state) => state.authIdentity?.userId);
-  const query = useQuery(reportIndexQueryOptions(owner));
-  return { query, items: owner ? query.data?.items ?? [] : [] };
+  const query = useQuery(reportIndexQueryOptions(owner, term, enabled, offset, sessionId));
+  const items = owner && enabled ? query.data?.items ?? [] : [];
+  return { query, items: items.slice(0, REPORT_PAGE_SIZE), hasMore: items.length > REPORT_PAGE_SIZE };
 }
 
 export function useReportDetail(reportId: string | null) {

@@ -31,6 +31,8 @@ const dashboardPayload = (symbol = 'AAPL') => ({
   },
   data: {
     snapshot: { revenue: 100, eps: 3.2, gross_margin: 40, fcf: 10 },
+    valuation: { trailing_pe: 32.1 },
+    meta: { valuation: { provider: 'e2e', as_of: '2026-12-23T21:00:00Z' } },
     charts: {
       market_chart: [
         { time: 1783814400, open: 178, high: 183, low: 177, close: 181, volume: 1_100_000 },
@@ -146,12 +148,43 @@ test('Dashboard 不挂载第二套聊天输入，Chat 保留唯一发送控件',
 test('侧边栏只在当前产品路由间切换', async ({ page }) => {
   await page.goto('/chat');
   await page.getByTestId('sidebar-nav-dashboard').click();
-  await expect(page).toHaveURL(/\/dashboard\/[A-Z0-9._-]+$/);
+  await expect(page).toHaveURL('/dashboard');
 
   await page.getByTestId('sidebar-nav-chat').click();
   await expect(page).toHaveURL('/chat');
-  await page.getByTestId('sidebar-nav-history').click();
+  await page.getByTestId('sidebar-all-research').click();
   await expect(page).toHaveURL('/history');
+});
+
+test('指标转入保留独立草稿，发送后新会话没有旧股票或历史', async ({ page }) => {
+  const requests: Record<string, any>[] = [];
+  await page.route('**/api/execute', async (route) => {
+    requests.push(parseBody(route));
+    await fulfillDoneStream(route, { response: '市盈率来自该日的样例快照。' });
+  });
+  await page.goto('/chat');
+  const chat = page.locator('#chat-input');
+  await chat.fill('原稿仍要保留');
+  await page.getByTestId('sidebar-nav-dashboard').click();
+  await page.getByLabel('搜索行情').waitFor();
+  await page.locator('main article').filter({ hasText: 'AAPL' }).getByRole('link').click();
+  await page.getByRole('button', { name: '问 AI · 市盈率' }).click();
+  await expect(page.locator('[title*="32.1倍"]')).toContainText('2026-12-23');
+  await page.getByTestId('chat-send-btn').click();
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0].context).toMatchObject({ active_symbol: 'AAPL', selected_metric: { id: 'trailing_pe', value: 32.1 },
+    time_range: { end: '2026-12-23T21:00:00Z' } });
+  await page.getByTestId('sidebar-nav-chat').click();
+  await expect(chat).toHaveValue('');
+  await chat.fill('研究 MSFT 的收入增长');
+  await page.getByTestId('chat-send-btn').click();
+  await expect.poll(() => requests.length).toBe(2);
+  expect(requests[1].session_id).not.toBe(requests[0].session_id);
+  expect(requests[1].history).toEqual([]);
+  expect(requests[1].context?.active_symbol).toBeUndefined();
+  expect(requests[1].context?.selected_metric).toBeUndefined();
+  await page.getByTestId('sidebar').getByText(/原稿仍要保留/).click();
+  await expect(chat).toHaveValue('原稿仍要保留');
 });
 
 test('Dashboard 新闻 handoff 进入同一 Chat 会话并保留选择上下文', async ({ page }) => {

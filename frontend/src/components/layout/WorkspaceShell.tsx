@@ -1,7 +1,7 @@
 ﻿import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { MouseEvent } from 'react';
-import { AlertTriangle, Menu, WifiOff } from 'lucide-react';
+import { AlertTriangle, Menu, PanelRightOpen, WifiOff } from 'lucide-react';
 import Sidebar from '../Sidebar';
 import { SettingsModal } from '../SettingsModal';
 import { useStore } from '../../store/useStore';
@@ -9,24 +9,20 @@ import { useIsMobileLayout } from '../../hooks/useIsMobileLayout';
 import { ChatWorkspace } from './ChatWorkspace';
 import { DashboardWorkspace } from './DashboardWorkspace';
 import { HistoryWorkspace } from './HistoryWorkspace';
-import { TodayPage } from '../../pages/TodayPage';
-import { AiDisclaimer } from '../common/AiDisclaimer';
 import { ApplicationUpdateBanner } from '../common/ApplicationUpdateBanner';
 import { useWorkspaceHealth } from '../../hooks/useWorkspaceHealth';
 import { ContextPanelShell } from './ContextPanelShell';
 import { useDashboardStore } from '../../store/dashboardStore';
 
-export type WorkspaceView = 'today' | 'chat' | 'dashboard' | 'history';
+export type WorkspaceView = 'chat' | 'dashboard' | 'history';
 
 type WorkspaceShellProps = {
   view: WorkspaceView;
   dashboardSymbol: string | null;
   initialReportId?: string | null;
-  initialChatDraft?: string | null;
   navigateToChat: () => void;
   navigateToDashboard: (symbol: string) => void;
   navigateToHistory: () => void;
-  navigateToToday: () => void;
 };
 
 const DEFAULT_PANEL_WIDTH = 420;
@@ -53,11 +49,9 @@ export function WorkspaceShell({
   view,
   dashboardSymbol,
   initialReportId,
-  initialChatDraft,
   navigateToChat,
   navigateToDashboard,
   navigateToHistory,
-  navigateToToday,
 }: WorkspaceShellProps) {
   const navigate = useNavigate();
 
@@ -166,11 +160,8 @@ export function WorkspaceShell({
         onDashboardClick={(s) => { openDashboard(s); setIsSidebarOpen(false); }}
         onChatClick={() => { navigateToChat(); setIsSidebarOpen(false); }}
         onHistoryClick={() => { navigateToHistory(); setIsSidebarOpen(false); }}
-        onTodayClick={() => { navigateToToday(); setIsSidebarOpen(false); }}
-        onTrackRecordClick={() => { navigate('/track-record'); setIsSidebarOpen(false); }}
         currentView={view}
         isMobileOpen={isSidebarOpen}
-        onMobileOpen={() => setIsSidebarOpen(true)}
         onMobileClose={() => setIsSidebarOpen(false)}
       />
 
@@ -187,12 +178,14 @@ export function WorkspaceShell({
               <Menu size={20} />
             </button>
             <span className="truncate text-[14.5px] font-semibold tracking-tight text-t-text">
-              {view === 'dashboard' ? (dashboardSymbol || activeSymbol || '个股看板') : view === 'history' ? '研究历史' : '今日市场'}
+              {view === 'dashboard' ? (dashboardSymbol || '自选与行情') : '全部研究'}
             </span>
+            {isMobile && !showRightPanel && <button type="button" data-testid="context-panel-expand" onClick={expandPanel}
+              className="ml-auto inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-t-text2 hover:bg-t-hover"
+              aria-label="展开右侧面板" title="展开右侧面板"><PanelRightOpen size={18} /></button>}
           </header>
         )}
         <ApplicationUpdateBanner />
-        {view === 'today' && <div className="mx-3 mt-3 shrink-0"><AiDisclaimer variant="banner" /></div>}
         {workspaceHealth && workspaceHealth.state !== 'ok' ? (
           <details data-testid="workspace-health-banner" open={workspaceHealth.state === 'unreachable'}
             className={'mx-3 mt-2 shrink-0 rounded-lg border px-3 py-1.5 text-xs ' + (workspaceHealth.state === 'unreachable'
@@ -207,15 +200,7 @@ export function WorkspaceShell({
 
         <div className="relative flex flex-1 min-w-0 min-h-0 overflow-hidden">
           <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-          {view === 'today' ? (
-            <div className="h-full min-h-0 flex-1 overflow-hidden">
-              <div className="h-full min-h-0 overflow-y-auto p-5 max-sm:p-3">
-                <div className="mx-auto" style={{ maxWidth: 'var(--t-shell-max)' }}>
-                  <TodayPage />
-                </div>
-              </div>
-            </div>
-          ) : view === 'dashboard' ? (
+          {view === 'dashboard' ? (
             <DashboardWorkspace
               symbol={dashboardSymbol}
               onBackToChat={navigateToChat}
@@ -231,11 +216,10 @@ export function WorkspaceShell({
               onOpenSidebar={() => setIsSidebarOpen(true)}
               contextPanel={contextPanelProps}
               initialReportId={initialReportId}
-              initialDraft={initialChatDraft}
             />
           )}
           </div>
-          <ContextPanelShell {...contextPanelProps} isMobile={isMobile} showCollapsedToggle={view !== 'chat'}
+          <ContextPanelShell {...contextPanelProps} isMobile={isMobile} showCollapsedToggle={view !== 'chat' && !isMobile}
             symbol={(view === 'chat' ? currentTicker : dashboardSymbol || activeSymbol) || undefined} />
         </div>
       </div>
