@@ -25,8 +25,12 @@ def test_account_directory_and_replay_do_not_cross_owners():
         for owner, session, report_id in reports:
             store.upsert_report(session_id=f"web:{owner}:{session}", user_id=owner,
                 report={"report_id": report_id, "title": session, "report_quality": {"state": "pass", "reasons": []},
+                        "ticker": "AAPL, MSFT" if session != "first" else "AAPL",
                         "citations": [{"source_id": "source", "url": "https://example.com/filing", "title": "原始资料"}]})
         assert {row["report_id"] for row in store.list_reports(user_id=first)} == {row[2] for row in reports[:2]}
+        matches = store.list_reports(user_id=first, ticker="msft", query="MSFT")
+        assert [row["report_id"] for row in matches] == [reports[1][2]]
+        assert store.list_reports(user_id=first, ticker="MS") == []
         replay = store.get_report_replay(user_id=first, report_id=reports[1][2])
         assert replay["session_id"].endswith(":second") and replay["citations"][0]["url"]
         assert store.get_report_replay(user_id=first, report_id=reports[2][2]) is None

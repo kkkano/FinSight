@@ -225,7 +225,8 @@ describe('useStore conversation lifecycle', () => {
       messages: [{ id: 'research-user', role: 'user', content: 'INTC research', timestamp: 1 },
         { id: 'saved-answer', role: 'assistant', content: 'Verified INTC answer', timestamp: 2 }],
     } });
-    await useStore.getState().flushConversationSync(useStore.getState().sessionId);
+    // 等待原会话的在途写入，新建的空草稿不发起同步。
+    await useStore.getState().flushConversationSync(sid);
     vi.clearAllMocks();
     useStore.getState().selectConversation(sid);
     expect(useStore.getState().messages.at(-1)?.error).toBe(zh.chat.missingSavedAnswer);
@@ -276,6 +277,7 @@ describe('useStore conversation lifecycle', () => {
     vi.spyOn(apiClient, 'getExecutionRun').mockResolvedValue({ run_id: 'v2-run', session_id: sid,
       user_message_id: 'v2-user', assistant_message_id: 'v2-answer', status: 'completed', created_at: 1794200000,
       result: { type: 'done', response: '协议正文', answer_status: 'answered',
+        tickers: ['AAPL', 'MSFT'], followups: ['两家的现金流有何不同？'], research_ref: { kind: 'report', report_id: 'previous' },
         ...(source === 'result' ? { blocks: [], review_revision: reviewRevision } : {}),
         ...(source === 'assistant_message' ? { assistant_message: { content: '协议正文', blocks: [], review_revision: reviewRevision } } : {}) },
     });
@@ -283,6 +285,7 @@ describe('useStore conversation lifecycle', () => {
     await vi.waitFor(() => {
       const answer = useStore.getState().messages.find((message) => message.id === 'v2-answer');
       expect(answer).toMatchObject({ content: '协议正文', blocks: [], runId: 'v2-run', replyTo: 'v2-user',
+        tickers: ['AAPL', 'MSFT'], followups: ['两家的现金流有何不同？'], researchRef: { kind: 'report', report_id: 'previous' },
         timestamp: 1794200000000, isLoading: false, runStatus: 'completed', answerStatus: 'answered', reviewRevision });
       expect(answer).toHaveProperty('blocks');
       expect(useStore.getState().sessionId).toBe(sid);

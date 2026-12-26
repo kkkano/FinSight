@@ -1,6 +1,6 @@
 # 用户预测与 US20 公开账本：运行与验收
 
-文档校准：2026-12-23。本文区分已认证用户的异步 Prediction/Outcome 与固定 US20 公开评估。页面 `/track-record` 顶部提供「公开基准 / 我的预测」范围切换，公开基准的 20 只美股筛选采用自定义可搜索弹层并明确标注固定样本池，状态筛选按高频与异常分组展示。forecast、采集、窗口与结算核心合同保持冻结；实际运行、质量与产品验收状态统一见[运行手册](11_PRODUCTION_RUNBOOK.md)。
+文档校准于 2026-12-26。个股「我的研究」和相关回答提供个人日线预测。登录用户可从 `/history?view=predictions` 查看记录，携带 `prediction` 精确定位。`/track-record` 展示固定 US20 公开基准，保留顶部个人视图和 `?scope=personal&ticker=…` 登录回跳。公开筛选覆盖固定样本池，状态按高频与异常分组。线上开关与验收范围见[运行手册](11_PRODUCTION_RUNBOOK.md)。
 
 历史快照：agent-20261107-8b809bee23e0 发布时的生产28日视图HTTP200、metadata正常，当时预测/已对账/等待均0、daily_series为空、下一对账日期null；这些计数不代表当前状态，不生成示例曲线或命中率。
 
@@ -22,10 +22,14 @@
 
 ```mermaid
 flowchart TD
-    USER[已认证用户] --> PERSONAL[异步 PredictionService]
+    USER[已认证用户] --> CONFIRM[个股或回答内确认日线规则]
+    CONFIRM --> PERSONAL[异步 PredictionService]
+    PERSONAL -->|同一行情日已有记录| REUSE[打开原记录和真实来源]
+    REUSE --> PRIVATE
     PERSONAL --> PSQL[(用户 PostgreSQL 运行与预测)]
     PSQL --> OUTCOME[按预测合同重新评估 Outcome]
     OUTCOME --> PRIVATE[当前用户历史与统计]
+    PRIVATE -->|选中 prediction_id| REVIEW[复盘草稿与原研究链接]
     SCHEDULE[交易日采集窗口] --> FREEZE[冻结行情及 ForecastContext]
     FREEZE --> FORECAST[固定 Technical 与 Risk forecast]
     FORECAST --> LEDGER[(US20 独立账本)]
@@ -37,11 +41,23 @@ flowchart TD
 
 ## 用户异步预测
 
-`POST /api/predictions/generate` 当前接受 `symbol` 和 `timeframe=1d`，返回 202 与运行视图、created、idempotent_reuse。后台运行状态为 queued/running/succeeded/unavailable/failed/cancelled，预测对象的 waiting/open/triggered/invalidated/hit_target/hit_stop/held_range/broke_range 属于另一层状态，不可混用。
+`POST /api/predictions/generate` 接受 `symbol`、`timeframe=1d` 和可选的 `research_ref` 消息引用，返回 202 与运行视图、created、idempotent_reuse。后台运行状态为 queued/running/succeeded/unavailable/failed/cancelled，预测对象的 waiting/open/triggered/invalidated/hit_target/hit_stop/held_range/broke_range 属于另一层状态，不可混用。
 
 生成需可信历史 K 线，数据不足或模型失败明确保存失败原因，不伪造预测对象。Prediction 保留 anchor、方向、thesis、入场/止损/目标或区间、情景、提示版本与数据时点；Outcome 另保存实际评估时间、行情来源及 algorithm_version。模型 confidence 是预测字段，不是经公开样本校准的准确率。
 
 `GET /runs/{run_id}` 读取任务，latest/history/stats/详情按 owner 查询；`POST /outcomes/recompute` 只重新评价授权范围内已有预测，不重新生成模型判断。运行创建时捕获模型选择；用户自带 key 仅在内存，重启后无法恢复的旧任务明确终止，不能借默认或其他用户凭据继续。
+
+### 关联、复用与恢复
+
+1. 用户确认日线规则后提交。若从回答生成，服务端先核对 `session_id`、`message_id`、可选 `run_id`、账号和股票。成功落库时在同一事务把新预测 ID 写回原回答。独立生成的记录可没有原研究。
+2. 相同条件的活动任务可复用。行情锚点已有判断时打开原记录，关联仍以原判断为准。页面按账号与股票暂存任务 ID，刷新后按 ID 读取并核对标的。超时可继续查看进度，任务成功后再读取预测详情。
+3. 历史支持 `q`、`symbol`、`status` 和分页。复盘使用 `research_ref.kind=prediction` 和选中的 `prediction_id`，服务端读取对应的条件、结果和可见原研究。已删除、跨账号及无效版本按引用校验处理。同股的另一条记录不会自动替补。
+
+### 个人结果核对
+
+方向判断按入场、失效和目标/止损条件核对。同一日线同时触及止损和目标时按止损处理。区间判断逐日核对锚点之后十个交易日的收盘价，缺行情时保留可核验进度。实际状态、核对所用行情及评估时间分别来自 Prediction 和 Outcome。
+
+配置 PostgreSQL 后，异步生成由 `PREDICTION_GENERATION_ENABLED` 控制。`PREDICTION_OUTCOME_SCHEDULER_ENABLED` 控制结果核对，默认间隔 `PREDICTION_OUTCOME_INTERVAL_MINUTES=1440`。跟踪页每五分钟读取已关联记录，展示有触发或结算时间的进展。页面刷新频率与后台核对周期各自独立。
 
 ## US20 采集与评分
 
@@ -104,7 +120,9 @@ docker compose -p finsight \
 
 ## 验证入口
 
-后端聚焦测试：`backend/tests/test_prediction_forecasting.py`、`test_prediction_pipeline.py`、`test_prediction_watchdog.py`。覆盖结构化真实产出路径、推理 JSON、预算/重启/截止、日历、评分、源口径、失败可见、公开白名单和告警去重。
+个人预测回归覆盖 `backend/tests/test_prediction_service.py`、`test_prediction_service_postgres.py`、`test_predictions_router.py`、`test_prediction_outcomes.py`。对照 `frontend/e2e/today.spec.ts` 与 `research-workspace.spec.ts`，核对按 ID 复盘、失败重试、登录回跳和同股记录归属。
+
+公开基准聚焦测试：`backend/tests/test_prediction_forecasting.py`、`test_prediction_pipeline.py`、`test_prediction_watchdog.py`。覆盖结构化真实产出路径、推理 JSON、预算/重启/截止、日历、评分、源口径、失败可见、公开白名单和告警去重。
 
 前端测试：`frontend/src/pages/trackRecord.test.tsx` 与 `frontend/e2e/track-record.spec.ts`。覆盖公开入口、待结算、AI 落后基准、未知模型、失败明细、历史分页及移动布局。
 

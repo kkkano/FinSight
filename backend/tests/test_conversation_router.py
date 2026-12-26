@@ -3,8 +3,86 @@ from __future__ import annotations
 
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+import pytest
 
 from backend.api.conversation_router import ConversationRouterDeps, create_conversation_router
+
+
+def test_visible_research_search_paginates_and_ignores_private_fields():
+    client, _ = _build_client()
+    sid = "public:user:thread"
+    client.post("/api/conversations", json={"session_id": sid, "title": "苹果", "messages": [
+        {"id": "user1", "role": "user", "content": "放缓一半呢"},
+        {"id": "a", "role": "assistant", "reply_to": "user1", "content": "假设放缓一半",
+         "tickers": ["AAPL", "MSFT"], "thinking": [{"content": "内部过程"}]},
+        {"role": "system", "content": "内部过程"},
+        {"role": "assistant", "deleted": True, "content": "内部过程"},
+        {"role": "user", "content": "最近一轮"},
+    ]})
+    url = "/api/conversations/search"
+    first = client.get(url, params={"q": "放缓一半", "limit": 1, "symbol": "MSFT"}).json()
+    assert first["items"][0]["message_id"] == "a" and first["next_cursor"] == 1
+    assert client.get(url, params={"q": "放缓一半", "cursor": 1}).json()["items"][0]["message_id"] == "user1"
+    assert client.get(url, params={"q": "内部过程"}).json()["items"] == []
+    assert client.get(url, headers={"x-test-user": "other"}).json()["items"] == []
+    assert client.get(url, headers={"x-test-user": "public"}).status_code == 401
+
+
+def test_tracking_read_is_idempotent_and_cannot_revive_cancelled_follow():
+    from backend.services.research_library import apply_tracking
+
+    message = {}
+    apply_tracking(message, {"action": "follow", "focus": "收入变化", "symbol": "aapl"})
+    for action in ("later", "read", "read", "pause"):
+        apply_tracking(message, {"action": action, "event": "filing-1"})
+    tracking = message["research_tracking"]
+    assert tracking["paused"] and tracking["read"] == ["filing-1"] and tracking["later"] == []
+    apply_tracking(message, {"action": "cancel"})
+    with pytest.raises(LookupError):
+        apply_tracking(message, {"action": "read", "event": "filing-1"})
+
+
+def test_research_reference_requires_owned_visible_message_and_artifact(monkeypatch):
+    from backend.services.research_library import message_basis
+
+    message = {"id": "a", "role": "assistant", "content": "原判断", "tickers": ["AAPL"], "run_id": "v2",
+               "blocks": [{"kind": "artifact", "artifact": {"artifact_id": "chart", "spec": {
+                   "series": [{"field": "margin", "unit": "%"}]}}}], "thinking": [{"private": "内部记录"}]}
+
+    class Store:
+        def get(self, sid, user_id):
+            assert sid == "public:user:thread" and user_id == "user"
+            return {"messages": [{"role": "user", "content": "原问题"}, message]}
+
+    monkeypatch.setattr("backend.services.conversation_store.get_conversation_store", Store)
+    ref = {"session_id": "public:user:thread", "message_id": "a", "run_id": "v2", "artifact_id": "chart"}
+    basis = message_basis("user", ref, "AAPL")
+    assert basis["question"] == "原问题" and basis["artifact"]["series"][0]["unit"] == "%"
+    assert "内部记录" not in str(basis)
+    for owner, symbol, patch in [("other", "AAPL", {}), ("user", "MSFT", {}), ("user", "AAPL", {"run_id": "v1"}),
+                                 ("user", "AAPL", {"artifact_id": "missing"})]:
+        with pytest.raises(LookupError):
+            message_basis(owner, {**ref, **patch}, symbol)
+    message["deleted"] = True
+    with pytest.raises(LookupError):
+        message_basis("user", ref)
+
+
+@pytest.mark.asyncio
+async def test_changes_filter_future_reprints_and_independent_source_failure(monkeypatch):
+    from backend.services import research_library
+
+    def unavailable(symbol):
+        raise TimeoutError
+
+    event = {"id": "quarter", "published_at": "2026-01-01", "url": "https://example.org/q"}
+    monkeypatch.setattr(research_library, "_news_changes", unavailable)
+    monkeypatch.setattr(research_library, "_filing_changes", lambda symbol: [
+        event, event, {**event, "id": "restated"}, {**event, "id": "future", "published_at": "2099-01-01"},
+        {**event, "id": "unknown", "published_at": None}])
+    result = await research_library.load_research_changes("AAPL")
+    assert result["unavailable"] == ["新闻"]
+    assert [item["id"] for item in result["items"]] == ["quarter", "restated"]
 
 
 class _FakeContext:

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +21,7 @@ vi.mock('../store/useStore', async (importOriginal) => {
 });
 
 vi.mock('../hooks/usePredictionHistory', () => ({
+  usePredictionDetail: () => ({ data: null }),
   usePredictionHistory: () => ({ ...history, failure: null, refresh: vi.fn() }),
   usePredictionRun: () => ({ llm_provider: 'StepFun', llm_model: 'step-5-preview' }),
 }));
@@ -27,7 +29,7 @@ vi.mock('../hooks/usePredictionHistory', () => ({
 function renderHistory(path = '/history') {
   return renderToStaticMarkup(
     <MemoryRouter initialEntries={[path]}>
-      <HistoryPage />
+      <QueryClientProvider client={new QueryClient()}><HistoryPage /></QueryClientProvider>
     </MemoryRouter>,
   );
 }
@@ -43,8 +45,8 @@ describe('History 页面', () => {
   it('首屏使用清楚的中文视图名称', () => {
     const html = renderHistory();
 
-    expect(html).toContain('历史记录');
-    expect(html).toContain('对话判断');
+    expect(html).toContain('全部研究');
+    expect(html).toContain('个人预测');
     expect(html).toContain('研究报告');
     expect(html).toContain('搜索对话');
     expect(html).toContain('全部状态');

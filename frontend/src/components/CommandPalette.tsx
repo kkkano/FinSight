@@ -21,7 +21,8 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { useStore } from '../store/useStore';
-import { useDashboardStore } from '../store/dashboardStore';
+import { useResearchResults } from '../hooks/useResearchLibrary';
+import { hitLink, plainPreview, hitReference, researchLink } from '../utils/researchLinks';
 import { useWatchlist } from '../hooks/useWatchlist';
 import {
   getTrendingTickers,
@@ -35,6 +36,7 @@ import { TickerLogo } from './common/TickerLogo';
 import { Dialog } from './ui/Dialog';
 
 type PaletteGroup =
+  | '我的研究'
   | '搜索结果'
   | '标的速达'
   | '最近热门标的'
@@ -75,15 +77,17 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
     setTheme,
     colorConvention,
     setColorConvention,
-    setDraft,
     currentTicker,
+    authIdentity,
+    conversationSummaries,
     startNewChat,
   } = useStore();
   const handoffToChat = useChatHandoff();
-  const activeAsset = useDashboardStore((state) => state.activeAsset);
+  const pageSymbol = getDashboardRouteSymbol(location.pathname) || (location.pathname === '/chat' ? currentTicker : null);
   const { watchlist } = useWatchlist();
 
   const [query, setQuery] = useState('');
+  const library = useResearchResults(query, undefined, 5, isOpen);
   const [activeIndex, setActiveIndex] = useState(0);
   const [view, setView] = useState<PaletteView>('recommended');
   const [trendingItems, setTrendingItems] = useState<TickerDirectoryItem[]>([]);
@@ -120,7 +124,7 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
         execute: () => {
           const symbol = getDashboardRouteSymbol(
             location.pathname,
-            activeAsset?.symbol || currentTicker,
+            pageSymbol,
           );
           const tab = new URLSearchParams(location.search).get('tab');
           handoffToChat({
@@ -140,9 +144,8 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
         icon: Sparkles,
         keywords: ['valuation', 'analyze', 'analysis', '估值', '分析', '财报'],
         execute: () => {
-          const seed = (activeAsset?.symbol || currentTicker || 'AAPL').trim().toUpperCase();
-          setDraft(`请深入分析 ${seed} 的最新财报增长质量、估值水平与核心风险`);
-          navigate('/chat');
+          const seed = (pageSymbol || 'AAPL').trim().toUpperCase();
+          handoffToChat({ sourceView: 'command_palette', activeSymbol: seed, draft: `请深入分析 ${seed} 的最新财报增长质量、估值水平与核心风险` });
           onClose();
         },
       },
@@ -154,9 +157,8 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
         icon: GitCompare,
         keywords: ['compare', '对比', '竞品'],
         execute: () => {
-          const seed = (activeAsset?.symbol || currentTicker || '').trim().toUpperCase();
-          setDraft(seed && seed !== 'MSFT' ? `横向对比 ${seed} 与 MSFT 的营收增长、盈利能力、估值水平与核心风险` : '横向对比 AAPL 与 MSFT 的营收增长、盈利能力、估值水平与核心风险');
-          navigate('/chat');
+          const seed = (pageSymbol || '').trim().toUpperCase();
+          handoffToChat({ sourceView: 'command_palette', draft: seed && seed !== 'MSFT' ? `横向对比 ${seed} 与 MSFT 的营收增长、盈利能力、估值水平与核心风险` : '横向对比 AAPL 与 MSFT 的营收增长、盈利能力、估值水平与核心风险' });
           onClose();
         },
       },
@@ -168,38 +170,25 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
         icon: FileText,
         keywords: ['report', '研报', '深度报告'],
         execute: () => {
-          const seed = (activeAsset?.symbol || currentTicker || 'NVDA').trim().toUpperCase();
-          setDraft(`请写一份 ${seed} 深度投资研究报告，结合最新季报、竞争格局、估值区间给出核心结论与风险提示`);
-          navigate('/chat');
-          onClose();
-        },
-      },
-      {
-        id: 'open-today',
-        label: '打开今日摘要',
-        group: '工作区',
-        icon: Sun,
-        keywords: ['today', '今日', '自选'],
-        execute: () => {
-          navigate('/today');
+          const seed = (pageSymbol || 'NVDA').trim().toUpperCase();
+          handoffToChat({ sourceView: 'command_palette', activeSymbol: seed, draft: `请写一份 ${seed} 深度投资研究报告，结合最新季报、竞争格局、估值区间给出核心结论与风险提示` });
           onClose();
         },
       },
       {
         id: 'open-dashboard',
-        label: '打开个股看板',
+        label: '自选与行情',
         group: '工作区',
         icon: Gauge,
         keywords: ['dashboard', '看板', '行情'],
         execute: () => {
-          const seed = (activeAsset?.symbol || currentTicker || watchlist[0]?.symbol || '').trim().toUpperCase();
-          navigate(seed ? `/dashboard/${encodeURIComponent(seed)}` : '/dashboard');
+          navigate('/dashboard');
           onClose();
         },
       },
       {
         id: 'open-history',
-        label: '打开历史与报告库',
+        label: '全部研究',
         group: '工作区',
         icon: History,
         keywords: ['history', 'prediction', 'report', '历史', '预测', '报告'],
@@ -210,7 +199,7 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
       },
       {
         id: 'open-track-record',
-        label: '打开预测战绩',
+        label: '公开 US20 基准',
         group: '工作区',
         icon: Target,
         keywords: ['track', 'record', '战绩', '胜率'],
@@ -256,20 +245,17 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
       },
     ],
     [
-      activeAsset?.symbol,
+      pageSymbol,
       colorConvention,
-      currentTicker,
       location.pathname,
       location.search,
       navigate,
       onClose,
-      setDraft,
       startNewChat,
       setColorConvention,
       handoffToChat,
       setTheme,
       theme,
-      watchlist,
     ],
   );
 
@@ -295,7 +281,7 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
   useEffect(() => {
     if (!isOpen) return;
     const trimmed = query.trim();
-    if (!trimmed) {
+    if (!TICKER_QUERY_RE.test(trimmed.toUpperCase())) {
       setSearchResults([]);
       setSearchLoading(false);
       return;
@@ -367,7 +353,7 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
     [handoffToChat, navigate, onClose],
   );
 
-  const filteredActions = useMemo(() => {
+  const baseActions = useMemo(() => {
     const raw = query.trim();
     const upper = raw.toUpperCase();
     const normalized = raw.toLowerCase();
@@ -395,7 +381,7 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
       const hotPreview = trendingItems
         .slice(0, 6)
         .map((item) => buildTickerAction(item, '最近热门标的', 'hot-rec'));
-      return [...watchlistActions, ...hotPreview, ...actions];
+      return [...actions.filter((action) => action.id === 'open-history'), ...watchlistActions, ...actions.filter((action) => action.id !== 'open-history'), ...hotPreview];
     }
 
     const dynamic: CommandAction[] = [];
@@ -487,6 +473,42 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
     watchlist,
   ]);
 
+  const results: CommandAction[] = [];
+  const open = (path: string) => { navigate(path); onClose(); };
+  if (authIdentity && !query.trim() && view === 'recommended') {
+    for (const item of conversationSummaries.filter((row) => row.messageCount > 0).slice(0, 3)) {
+      const path = `/chat?session=${encodeURIComponent(item.sessionId)}`;
+      results.push({ id: path, label: item.title, hint: plainPreview(item.lastMessagePreview || ''),
+        badge: '最近', group: '我的研究', icon: MessageCircleQuestion, execute: () => open(path) });
+    }
+  }
+  for (const hit of library.messages) {
+    results.push({ id: hitLink(hit), label: hit.question || hit.title, hint: [hit.symbols.join(' / '), new Date(hit.timestamp).toLocaleDateString('zh-CN'), plainPreview(hit.snippet)].filter(Boolean).join(' · '),
+      badge: hit.role === 'user' ? '提问' : '回答', group: '我的研究', icon: MessageCircleQuestion,
+      execute: () => open(hitLink(hit)),
+      onAskAi: hit.message_id && hit.role === 'assistant' ? () => {
+        const state = useStore.getState();
+        handoffToChat({ sourceView: 'research', targetSession: state.sessionId, draft: state.draft || '结合这份研究，请进一步分析',
+          activeSymbol: hit.symbols.length === 1 ? hit.symbols[0] : undefined, reference: hitReference(hit), referenceLabel: hit.question || hit.title });
+        onClose();
+      } : undefined });
+  }
+  for (const item of library.reports) {
+    const path = researchLink({ kind: 'report', report_id: item.report_id });
+    results.push({ id: path, label: item.title || item.ticker || '研究报告', hint: item.summary, badge: '报告',
+      group: '我的研究', icon: FileText, execute: () => open(path) });
+  }
+  for (const { prediction } of library.predictions) {
+    const path = researchLink({ kind: 'prediction', prediction_id: prediction.prediction_id });
+    results.push({ id: path, label: `${prediction.symbol} · ${prediction.created_at.slice(0, 10)}`, hint: prediction.thesis,
+      badge: '预测', group: '我的研究', icon: Target, execute: () => open(path) });
+  }
+  const filteredActions = [...results, ...baseActions];
+  if (authIdentity && query.trim()) {
+    filteredActions.push({ id: 'all-matches', label: '查看全部对话匹配', hint: query.trim(),
+      group: '我的研究', icon: History, execute: () => open(`/history?q=${encodeURIComponent(query.trim())}`) });
+  }
+
   useEffect(() => {
     setActiveIndex(0);
   }, [filteredActions.length]);
@@ -506,8 +528,7 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
     action.execute();
   }, []);
 
-  const handleKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLInputElement>) => {
+  const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
       switch (event.key) {
         case 'ArrowDown':
           event.preventDefault();
@@ -526,9 +547,7 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
         default:
           return;
       }
-    },
-    [filteredActions, activeIndex, executeAction],
-  );
+  };
 
   useEffect(() => {
     if (!listRef.current) return;
@@ -560,9 +579,10 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
           ref={inputRef}
           type="text"
           value={query}
+          maxLength={256}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="模糊搜索全球标的（代码 / 中英文名，如 NVDA、英伟达、0700）或命令…"
+          placeholder="搜索对话正文、报告、个人预测、股票代码或命令…"
           aria-label="搜索标的或命令"
           className="flex-1 bg-transparent text-fin-text text-sm placeholder:text-fin-muted outline-none border-none"
         />
@@ -619,7 +639,9 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
       )}
 
       <div ref={listRef} className="max-h-96 overflow-y-auto p-2" role="listbox">
-        {filteredActions.length === 0 ? (
+        {library.error && <button type="button" className="p-3 text-sm text-t-accent" onClick={library.retry}>部分研究记录读取失败，重试</button>}
+        {library.loading && <p role="status" className="p-3 text-sm text-t-text3">正在检索我的研究…</p>}
+        {filteredActions.length === 0 && !library.loading ? (
           <div className="px-4 py-6 text-center text-sm text-fin-muted">没有匹配的标的或命令</div>
         ) : (
           filteredActions.map((action, index) => {
@@ -677,7 +699,7 @@ export const CommandPalette: FC<CommandPaletteProps> = ({ isOpen, onClose }) => 
                       }}
                       className="shrink-0 rounded-md border border-fin-border px-2 py-1 text-[11px] text-fin-muted hover:border-fin-primary hover:text-fin-primary transition-colors cursor-pointer"
                     >
-                      问 AI
+                      {action.group === '我的研究' ? '引用到对话' : '问 AI'}
                     </button>
                   )}
                 </div>

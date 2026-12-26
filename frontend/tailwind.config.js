@@ -12,7 +12,10 @@ export default {
       },
       colors: {
         t: {
-          bg: 'var(--t-bg)', surface: 'var(--t-surface)', card: 'var(--t-card)',
+          bg: 'rgb(var(--t-bg-rgb) / <alpha-value>)', card: 'var(--t-card)',
+          line: 'var(--t-line)', line2: 'var(--t-line-2)',
+          bg2: 'rgb(var(--t-bg-2-rgb) / <alpha-value>)', 'bg-2': 'rgb(var(--t-bg-2-rgb) / <alpha-value>)',
+          surface: 'rgb(var(--t-surface-rgb) / <alpha-value>)',
           elevated: 'var(--t-elevated)', border: 'rgb(var(--t-border-rgb) / <alpha-value>)', divider: 'rgb(var(--t-divider-rgb) / <alpha-value>)',
           hover: 'rgb(var(--t-hover-rgb) / <alpha-value>)', text: 'var(--t-text)', text2: 'var(--t-text-2)', text3: 'var(--t-text-3)',
           accent: 'rgb(var(--t-accent) / <alpha-value>)', 'accent-hi': 'var(--t-accent-hi)',

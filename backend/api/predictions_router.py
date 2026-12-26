@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.common.prediction_contract import PredictionAnchor, PredictionScenario
+from backend.api.schemas import MessageReference
 from backend.services.prediction_service import (
     PredictionRun,
     PredictionServiceUnavailable,
@@ -128,6 +129,7 @@ class PredictionResponse(BaseModel):
 
     prediction: PredictionView | None
     outcome: PredictionOutcomeView | None = None
+    research_ref: MessageReference | None = None
 
 
 class PredictionHistoryItem(BaseModel):
@@ -181,6 +183,7 @@ class GeneratePredictionRequest(BaseModel):
 
     symbol: str = Field(min_length=1, max_length=32)
     timeframe: Literal["1d"] = "1d"
+    research_ref: MessageReference | None = None
 
     @field_validator("symbol")
     @classmethod
@@ -307,9 +310,12 @@ def create_predictions_router(deps: PredictionsRouterDeps) -> APIRouter:
                     user_id=user_id,
                     symbol=payload.symbol,
                     timeframe=payload.timeframe,
+                    **({"research_ref": payload.research_ref.model_dump(exclude_none=True)} if payload.research_ref else {}),
                 )
             if not created:
                 run_context.finish("completed")
+        except LookupError as exc:
+            raise _error(404, "research_not_found", "原研究不可用或标的不一致，请重新选择。") from exc
         except PredictionServiceUnavailable as exc:
             raise _error(503, "store_unavailable", "Prediction 服务未就绪") from exc
         except UserDailyCostLimitExceeded as exc:
@@ -397,6 +403,8 @@ def create_predictions_router(deps: PredictionsRouterDeps) -> APIRouter:
         request: Request,
         symbol: str | None = Query(default=None, max_length=32),
         direction: Literal["long", "short", "neutral"] | None = None,
+        q: str | None = Query(default=None, max_length=256),
+        status: str | None = Query(default=None, max_length=32),
         limit: int = Query(default=25, ge=1, le=100),
         offset: int = Query(default=0, ge=0, le=10000),
     ) -> PredictionHistoryResponse:
@@ -406,6 +414,8 @@ def create_predictions_router(deps: PredictionsRouterDeps) -> APIRouter:
                 user_id=user_id,
                 symbol=symbol,
                 direction=direction,
+                **({"q": q} if q else {}),
+                **({"status": status} if status else {}),
                 limit=limit,
                 offset=offset,
             )
@@ -463,11 +473,14 @@ def create_predictions_router(deps: PredictionsRouterDeps) -> APIRouter:
             raise _error(404, "prediction_not_found", "prediction not found")
         try:
             outcome = await service().get_outcome(prediction.id, user_id=user_id)
+            lookup = getattr(service(), "research_origin", None)
+            origin = await lookup(prediction.id, user_id=user_id) if lookup else None
         except Exception as exc:
             raise _error(503, "store_unavailable", "Prediction Outcome 暂时无法读取") from exc
         return PredictionResponse(
             prediction=_public_prediction(prediction),
             outcome=_public_outcome(outcome, prediction_id=prediction.id),
+            research_ref=origin,
         )
 
     return router

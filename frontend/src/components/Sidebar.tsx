@@ -1,25 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Command,
+  Search,
   Plus,
   Trash2,
-  History,
-  Target,
-  LayoutDashboard,
+  ChartNoAxesCombined,
   Loader2,
-  MessageSquare,
-  Sun,
   Settings,
   ChevronDown,
   ChevronRight,
   X,
 } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useDashboardStore } from '../store/dashboardStore';
+import { useQueries } from '@tanstack/react-query';
+import { quoteQuery } from '../hooks/useDailyHistory';
 import { useStore, type ConversationSummary } from '../store/useStore';
 import { useWatchlist } from '../hooks/useWatchlist';
 import { cleanConversationTitle, conversationTimeHint, groupConversations, recentConversationView } from '../utils/conversationHistory';
 import { ConversationDeleteDialog } from './chat/ConversationDeleteDialog';
+import { TickerLogo } from './common/TickerLogo';
 import { BRAND_LOGO_URL } from '../constants/brand';
 
 interface SidebarProps {
@@ -27,11 +25,8 @@ interface SidebarProps {
   onDashboardClick?: (symbol: string) => void;
   onChatClick?: () => void;
   onHistoryClick?: () => void;
-  onTodayClick?: () => void;
-  onTrackRecordClick?: () => void;
-  currentView?: 'today' | 'chat' | 'dashboard' | 'history' | 'track-record';
+  currentView?: 'chat' | 'dashboard' | 'history' | 'track-record';
   isMobileOpen?: boolean;
-  onMobileOpen?: () => void;
   onMobileClose?: () => void;
 }
 
@@ -46,48 +41,30 @@ const readRecentCollapsed = (): boolean => {
   }
 };
 
-const readStoredDashboardSymbol = (): string => {
-  if (typeof window === 'undefined') return '';
-  try {
-    const raw = window.localStorage.getItem('fs_dashboard_active_v1');
-    const parsed = raw ? JSON.parse(raw) : null;
-    return typeof parsed?.symbol === 'string' ? parsed.symbol.trim() : '';
-  } catch {
-    return '';
-  }
-};
-
 const Sidebar: React.FC<SidebarProps> = ({
   onSettingsClick,
   onDashboardClick,
   onChatClick,
   onHistoryClick,
-  onTodayClick,
-  onTrackRecordClick,
   currentView,
   isMobileOpen = false,
-  onMobileOpen,
   onMobileClose,
 }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { currentTicker, sessionId, conversationSummaries, chatLoadingBySession, unreadBySession, selectConversation, deleteConversation, startNewChat, authIdentity } = useStore();
-  const { activeAsset: lastDashboardAsset } = useDashboardStore();
+  const { sessionId, conversationSummaries, chatLoadingBySession, unreadBySession, selectConversation, deleteConversation, startNewChat, authIdentity } = useStore();
   const { watchlist } = useWatchlist();
   const [deleting, setDeleting] = useState<{ sessionId: string; title: string } | null>(null);
   const [recentCollapsed, setRecentCollapsed] = useState(readRecentCollapsed);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({ '7天内': false, '更早': true });
-  const groups = groupConversations(conversationSummaries);
+  const drafts = useStore((state) => state.draftBySession);
+  const groups = groupConversations(authIdentity ? conversationSummaries : []);
   const recent = recentConversationView(groups, sessionId, collapsedGroups);
 
-  const compactMobile = false;
-  const activeKey = currentView ?? (
-    location.pathname.startsWith('/track-record') ? 'track-record' : location.pathname.startsWith('/today')
-      ? 'today'
-      : location.pathname.startsWith('/history')
-        ? 'history'
-        : 'chat'
-  );
+  const [stocksOpen, setStocksOpen] = useState(true);
+  const stocks = stocksOpen ? watchlist.slice(0, 4) : [];
+  const quotes = useQueries({ queries: stocks.map(({ symbol }) => quoteQuery(symbol)) });
+  const activeKey = currentView ?? (location.pathname.startsWith('/dashboard') ? 'dashboard' : 'chat');
 
   const closeMobile = () => onMobileClose?.();
 
@@ -141,17 +118,15 @@ const Sidebar: React.FC<SidebarProps> = ({
     </div>;
   };
 
-  const openDashboard = () => {
-    if (!onDashboardClick) return;
-    const fallbackSymbol = (
-      lastDashboardAsset?.symbol
-      || currentTicker
-      || readStoredDashboardSymbol()
-      || watchlist[0]?.symbol
-      || 'AAPL'
-    ).toString().trim();
+  const openDashboard = (symbol = '') => {
+    if (onDashboardClick) onDashboardClick(symbol);
+    else navigate(symbol ? `/dashboard/${encodeURIComponent(symbol)}` : '/dashboard');
+    closeMobile();
+  };
 
-    onDashboardClick(fallbackSymbol);
+  const newChat = () => {
+    if (authIdentity) startNewChat();
+    navigate('/chat');
     closeMobile();
   };
 
@@ -181,8 +156,8 @@ const Sidebar: React.FC<SidebarProps> = ({
         <div className="flex h-9 items-center justify-between px-2">
           <button
             type="button"
-            onClick={isMobileOpen ? closeMobile : onMobileOpen}
             className="flex min-w-0 items-center gap-2.5 text-left"
+            onClick={() => { navigate(authIdentity ? '/chat' : '/'); closeMobile(); }}
             aria-label="FinSight 首页"
             title="FINSIGHT"
           >
@@ -203,35 +178,42 @@ const Sidebar: React.FC<SidebarProps> = ({
           )}
         </div>
 
-        <button
-          type="button"
-          data-testid="sidebar-nav-command-palette"
-          onClick={() => {
-            window.dispatchEvent(new CustomEvent('finsight:open-command-palette'));
-            closeMobile();
-          }}
-          className={[
-            'mt-3 flex h-9 items-center gap-2 rounded-lg border border-t-border bg-t-bg px-3 text-[12px] text-t-text3 transition-colors hover:border-t-accent/50 hover:text-t-text',
-            compactMobile ? 'max-lg:justify-center max-lg:px-0' : '',
-          ].join(' ')}
-          title="搜索/命令（⌘K）"
-        >
-          <Command size={15} className="shrink-0" />
-          <span className={compactMobile ? 'max-lg:hidden' : ''}>搜索代码或命令…</span>
-          <kbd className={`${compactMobile ? 'max-lg:hidden' : ''} ml-auto rounded border border-t-border bg-t-surface px-1.5 py-0.5 font-mono text-[10px] text-t-text3`}>⌘K</kbd>
+        <button type="button" data-testid="sidebar-nav-command-palette"
+          onClick={() => { window.dispatchEvent(new CustomEvent('finsight:open-command-palette')); closeMobile(); }}
+          className="mt-3 flex min-h-9 items-center gap-2 rounded-lg border border-t-border bg-t-bg px-3 text-[13px] text-t-text3 transition-colors hover:border-t-accent/50 hover:text-t-text max-lg:min-h-11" title="搜索 (Ctrl / ⌘ K)">
+          <Search size={15} />搜索研究或股票…
+          <kbd className="ml-auto rounded border border-t-border bg-t-surface px-1.5 py-0.5 font-sans text-[11px] max-lg:hidden">Ctrl K</kbd>
         </button>
-
-        <button type="button" className="mt-2.5 flex min-h-9 items-center justify-center gap-2 rounded-lg border border-t-accent/30 bg-t-accent/10 text-[13px] font-medium text-t-accent transition-colors hover:bg-t-accent/15 active:scale-[0.99]"
-          aria-label="新建对话" onClick={() => { startNewChat(); onChatClick?.(); closeMobile(); }}><Plus size={15} /><span className={compactMobile ? 'max-lg:hidden' : ''}>新对话</span></button>
-        <nav className="mt-1 flex min-h-0 flex-1 flex-col">
-          <NavGroupLabel compact={compactMobile}>主工作区</NavGroupLabel>
-          <NavItem icon={<MessageSquare size={16} />} label="对话" active={activeKey === 'chat'} compact={compactMobile} testId="sidebar-nav-chat" onClick={() => { onChatClick?.(); closeMobile(); }} />
-          <NavItem icon={<LayoutDashboard size={16} />} label="看板" active={activeKey === 'dashboard'} compact={compactMobile} testId="sidebar-nav-dashboard" onClick={openDashboard} />
-          <NavItem icon={<History size={16} />} label="历史" active={activeKey === 'history'} compact={compactMobile} testId="sidebar-nav-history" onClick={() => { onHistoryClick?.(); closeMobile(); }} />
-          <NavItem icon={<Sun size={16} />} label="今日" active={activeKey === 'today'} compact={compactMobile} testId="sidebar-nav-today" onClick={() => { onTodayClick?.(); closeMobile(); }} />
-          <NavItem icon={<Target size={16} />} label="战绩" active={activeKey === 'track-record'} compact={compactMobile} testId="sidebar-nav-track-record" onClick={() => { if (onTrackRecordClick) onTrackRecordClick(); else navigate('/track-record'); closeMobile(); }} />
-
-          {groups.length > 0 && <div className={compactMobile ? 'mt-4 min-h-0 flex-1 overflow-y-auto max-lg:hidden' : 'mt-4 min-h-0 flex-1 overflow-y-auto'} data-testid="conversation-rail">
+        <button type="button" className="mb-3 mt-2.5 flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-t-accent/35 bg-t-accent/10 px-3 text-sm font-medium text-t-accent transition-colors hover:bg-t-accent/15 max-lg:min-h-11"
+          data-testid="sidebar-nav-chat" aria-label="新建对话" onClick={newChat}><Plus size={16} />新对话</button>
+        <nav className="flex min-h-0 flex-1 flex-col">
+          <NavItem icon={<ChartNoAxesCombined size={16} />} label="自选与行情" active={activeKey === 'dashboard'} testId="sidebar-nav-dashboard" onClick={() => openDashboard()} />
+          <div className="mt-2 min-h-0 flex-1 overflow-y-auto border-t border-t-border pt-3">
+            {watchlist.length > 0 && <section className="mb-3 border-b border-t-border pb-3">
+              <button type="button" onClick={() => setStocksOpen(!stocksOpen)} aria-expanded={stocksOpen}
+                className="flex w-full items-center gap-1.5 rounded-md px-2 py-2 text-xs font-medium text-t-text3 hover:bg-t-hover max-lg:min-h-11">
+                {stocksOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}自选
+              </button>
+              {stocks.map(({ symbol, name }, index) => {
+                const price = quotes[index].data?.data?.data;
+                const pct = price?.change_percent;
+                const selected = location.pathname === `/dashboard/${encodeURIComponent(symbol)}`;
+                return <button key={symbol} type="button" onClick={() => openDashboard(symbol)} title={price?.source_timestamp || quotes[index].data?.data?.as_of || symbol}
+                  aria-current={selected ? 'page' : undefined}
+                  className="flex min-h-10 w-full items-center gap-1.5 rounded-lg px-2 text-[13px] transition-colors hover:bg-t-hover aria-[current=page]:bg-t-accent/10 max-lg:min-h-11">
+                  <span className="flex shrink-0" aria-hidden="true"><TickerLogo symbol={symbol} name={name} size={20} /></span>
+                  <span className="truncate font-medium text-t-text">{symbol}</span>
+                  <span className="num ml-auto text-xs text-t-text2">{typeof price?.price === 'number' && Number.isFinite(price.price) ? price.price.toFixed(2) : '—'}</span>
+                  {typeof pct === 'number' && <span className={`num min-w-[58px] rounded-md px-1 py-1 text-right text-[11.5px] ${pct > 0 ? 'bg-t-up/10 text-t-up' : pct < 0 ? 'bg-t-down/10 text-t-down' : 'text-t-text3'}`}>{pct > 0 ? '+' : ''}{pct.toFixed(2)}%</span>}
+                </button>;
+              })}
+              {stocksOpen && watchlist.length > stocks.length && <button className="px-3 py-2 text-xs text-t-text3 hover:text-t-accent" onClick={() => openDashboard()}>查看全部自选</button>}
+            </section>}
+          {authIdentity && Object.entries(drafts).filter(([id, draft]) => draft.trim() && !conversationSummaries.some((item) => item.sessionId === id && item.messageCount)).map(([id, draft]) => (
+            <button type="button" className="w-full truncate rounded-lg px-3 py-2 text-left text-sm text-t-text2 hover:bg-t-hover" key={id}
+              onClick={() => { selectConversation(id); onChatClick?.(); closeMobile(); }}><span className="mr-2 text-xs text-t-accent">草稿</span>{draft}</button>
+          ))}
+          {groups.length > 0 && <div data-testid="conversation-rail">
             <button type="button" onClick={toggleRecent} aria-expanded={!recentCollapsed}
               className="flex w-full items-center gap-1.5 rounded-md px-2.5 py-2 text-left text-xs text-t-text3 hover:bg-t-hover hover:text-t-text">
               {recentCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}最近对话
@@ -249,22 +231,30 @@ const Sidebar: React.FC<SidebarProps> = ({
                 </div>)}
                 {recent.pinnedConversation && <div className="mt-2 border-t border-t-border pt-2">{renderConversation(recent.pinnedConversation)}</div>}
               </div>
-              {recent.totalCount > 8 && <button type="button" onClick={() => { onHistoryClick?.(); closeMobile(); }}
-                className="mt-2 w-full rounded-md px-2.5 py-2 text-left text-xs text-t-text3 hover:bg-t-hover hover:text-t-text">
-                查看全部 {recent.totalCount} 条 →
-              </button>}
             </>}
+            <button type="button" data-testid="sidebar-all-research" onClick={() => {
+              if (onHistoryClick) onHistoryClick();
+              else navigate('/history');
+              closeMobile();
+            }}
+              className="mt-2 w-full rounded-md px-2.5 py-2 text-left text-xs text-t-text3 hover:bg-t-hover hover:text-t-text">
+              查看全部 {recent.totalCount} 条 →
+            </button>
           </div>}
+          {authIdentity && groups.length === 0 && <button type="button" data-testid="sidebar-all-research" className="px-3 py-2 text-xs text-t-text3 hover:text-t-accent" onClick={() => { navigate('/history'); closeMobile(); }}>全部研究</button>}
+          </div>
           <div className="mt-auto border-t border-t-border pt-2">
+            {!authIdentity && <button type="button" onClick={() => { navigate('/welcome?from=' + encodeURIComponent(location.pathname + location.search)); closeMobile(); }}
+              className="mb-2 w-full rounded-lg bg-t-accent py-2 text-sm text-white dark:text-black">登录</button>}
             {authIdentity?.email && (
-              <div className={`${compactMobile ? 'max-lg:hidden' : ''} mb-1.5 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] text-t-text3`} title={authIdentity.email}>
+              <div className={`mb-1.5 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] text-t-text3`} title={authIdentity.email}>
                 <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-t-accent/15 text-[10px] font-semibold uppercase text-t-accent">
                   {authIdentity.email.slice(0, 1)}
                 </span>
                 <span className="min-w-0 flex-1 truncate">{authIdentity.email}</span>
               </div>
             )}
-            {onSettingsClick && <NavItem icon={<Settings size={16} />} label="设置" active={false} compact={compactMobile} testId="sidebar-nav-settings" onClick={() => { onSettingsClick(); closeMobile(); }} />}
+            {onSettingsClick && <NavItem icon={<Settings size={16} />} label="设置" active={false} testId="sidebar-nav-settings" onClick={() => { onSettingsClick(); closeMobile(); }} />}
           </div>
         </nav>
       </aside>
@@ -274,21 +264,13 @@ const Sidebar: React.FC<SidebarProps> = ({
   );
 };
 
-const NavGroupLabel: React.FC<{ compact: boolean; children: React.ReactNode }> = ({ compact, children }) => (
-  <div className={`${compact ? 'max-lg:hidden' : ''} px-3 pb-1 pt-4 text-xs text-t-text3`}>
-    {children}
-  </div>
-);
-
 const NavItem: React.FC<{
   icon: React.ReactNode;
   label: string;
   active: boolean;
-  compact: boolean;
   onClick: () => void;
-  badge?: string;
   testId?: string;
-}> = ({ icon, label, active, compact, onClick, badge, testId }) => (
+}> = ({ icon, label, active, onClick, testId }) => (
   <button
     type="button"
     data-testid={testId}
@@ -296,8 +278,7 @@ const NavItem: React.FC<{
     aria-current={active ? 'page' : undefined}
     title={label}
     className={[
-      'relative flex h-9 w-full items-center gap-3 rounded-lg px-3 text-left text-[13px] transition-colors',
-      compact ? 'max-lg:justify-center max-lg:px-0' : '',
+      'relative flex min-h-10 w-full items-center gap-3 rounded-lg px-3 text-left text-[14px] transition-colors',
       active
         ? 'bg-t-card font-medium text-t-text shadow-sm ring-1 ring-t-border/70'
         : 'text-t-text2 hover:bg-t-hover hover:text-t-text',
@@ -305,12 +286,7 @@ const NavItem: React.FC<{
   >
     {active && <span aria-hidden="true" className="absolute left-1 top-2 bottom-2 w-[3px] rounded-full bg-t-accent max-lg:hidden" />}
     <span className={`shrink-0 ${active ? 'text-t-accent' : ''}`}>{icon}</span>
-    <span className={compact ? 'max-lg:hidden' : ''}>{label}</span>
-    {badge && (
-      <span className={`${compact ? 'max-lg:absolute max-lg:ml-5 max-lg:-mt-5 max-lg:px-1' : 'ml-auto px-1.5'} rounded-full bg-t-down text-2xs text-white`}>
-        {badge}
-      </span>
-    )}
+    <span>{label}</span>
   </button>
 );
 

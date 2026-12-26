@@ -514,6 +514,47 @@ async def _native_pipeline_with_preflight(**kwargs):
         yield event
 
 
+async def _research_basis(reference, owner: str, symbol: str | None) -> dict:
+    """在创建运行前重新读取本人可见版本，避免把客户端摘要当成历史事实。"""
+    from backend.services.research_library import message_basis, source_snapshot
+
+    if not owner or owner == "public":
+        raise HTTPException(401, detail="请先登录以查看原研究")
+    try:
+        if reference.kind == "message":
+            return await asyncio.to_thread(message_basis, owner, reference.model_dump(), symbol)
+        if reference.kind == "report":
+            from backend.services.report_index import get_report_index_store
+            replay = await asyncio.to_thread(get_report_index_store().get_report_replay,
+                                             report_id=reference.report_id, user_id=owner)
+            if not replay:
+                raise LookupError
+            report = replay["report"]
+            tickers = [value.strip().upper() for value in str(report.get("ticker") or "").split(",")]
+            if symbol and symbol.upper() not in tickers:
+                raise LookupError
+            return {"report_id": reference.report_id, "run_id": (replay.get("trace_digest") or {}).get("run_id"),
+                    "sources": source_snapshot(replay.get("citations") or report.get("citations")),
+                    "title": report.get("title"), "ticker": report.get("ticker"),
+                    "generated_at": report.get("generated_at"),
+                    "answer": str(report.get("synthesis_report") or report.get("summary") or report.get("sections"))[:10000]}
+        from backend.services.prediction_service import get_prediction_service
+        from uuid import UUID
+        service = get_prediction_service()
+        prediction = await service.get_prediction(str(UUID(reference.prediction_id)), user_id=owner)
+        if not prediction or (symbol and symbol.upper() != prediction.symbol):
+            raise LookupError
+        outcome = await service.get_outcome(prediction.id, user_id=owner)
+        result = {"prediction": prediction.model_dump(mode="json", exclude={"user_id", "report_id"}),
+                  "outcome": {key: value for key, value in (outcome or {}).items() if key != "user_id"}}
+        source = await service.research_origin(prediction.id, user_id=owner)
+        if source:
+            result["original_research"] = await asyncio.to_thread(message_basis, owner, source)
+        return result
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(404, detail={"code": "research_not_found", "message": "原记录已失效，请重新选择。"}) from exc
+
+
 def create_execution_router(deps: ExecutionRouterDeps) -> APIRouter:
     router = APIRouter(tags=["Execution"])
 
@@ -598,6 +639,8 @@ def create_execution_router(deps: ExecutionRouterDeps) -> APIRouter:
             chosen = resolve_model()
             if model_capabilities(chosen.model, chosen.base_url).get("vision") is not True:
                 raise HTTPException(422, detail={"code": "model_vision_unverified", "message": "该模型图片能力尚未确认，请移除图片或选择已验证模型。"})
+        reference = request.context.research_ref if request.context else None
+        basis = await _research_basis(reference, user_id, request.context.active_symbol) if reference else None
         from backend.config.settings import native_budget_seconds
         run_context = NativeRunContext.create(owner=user_id, entry=output_mode or "chat", run_id=run_id,
                                               budget_seconds=native_budget_seconds(output_mode or "chat"))
@@ -624,6 +667,8 @@ def create_execution_router(deps: ExecutionRouterDeps) -> APIRouter:
                 return await asyncio.to_thread(store.checkpoint, run_id, snapshot, user_id=user_id)
             pipeline_extra["checkpoint"] = checkpoint
         ui_context = _request_ui_context(request, user_id)
+        if basis is not None:
+            ui_context["research_basis"] = basis
         auth_messages: list[dict[str, Any]] | None = None
         conv_version: int | None = None
         auth_history_read_failed = False

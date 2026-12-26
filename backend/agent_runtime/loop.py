@@ -54,6 +54,7 @@ class AgentRuntime:
         self.actions, self.instructions, self.applied_instructions = {}, {}, set()
         self.accepting_instructions = True
         self.report_title, self.observed_tickers, self.children = None, [], set()
+        self.followups: list[str] = []
         self._closed, self.tool_count, self.reasoning_chars = False, 0, 0
         self._answer_parts, self._stream_text, self.stages, self._agent_roles = [], "", {}, {}
         self.answer_stream, self.revision_stream = AnswerStream(self), None

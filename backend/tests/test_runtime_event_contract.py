@@ -155,6 +155,31 @@ async def test_research_plan_keeps_latest_full_model_list_outside_answer(make_pi
 
 
 @pytest.mark.asyncio
+async def test_completed_plan_saves_optional_followups_and_both_selected_companies(make_pipeline):
+    question = "剔除一次性费用后，两家的现金流增速还有多大差距？"
+    plan = {"steps": [{"title": "对齐财期", "status": "completed"}],
+            "followups": [question, f" {question} ", " "]}
+    selection = {"source_view": "dashboard", "source_tab": "compare", "selections": [
+        {"type": "doc", "id": "AAPL", "title": "苹果"}, {"type": "doc", "id": "MSFT", "title": "微软"}]}
+    run = make_pipeline([tool_turn(("finish", "update_plan", plan)), text_turn(RAW_ANSWER)], ui_context=selection)
+    final = [event async for event in run.stream][-1]
+    assert final["response"] == RAW_ANSWER
+    assert final["followups"] == run.saved[0]["followups"] == [question]
+    assert final["tickers"] == run.updates[0]["subject"]["tickers"] == ["AAPL", "MSFT"]
+
+
+@pytest.mark.asyncio
+async def test_comparison_removal_keeps_only_remaining_selection_and_no_unfinished_suggestion(make_pipeline):
+    plan = {"steps": [{"title": "对齐财期", "status": "in_progress"}], "followups": ["现金流变了吗？"]}
+    selection = {"source_view": "dashboard", "source_tab": "compare",
+                 "selection": {"type": "doc", "id": "MSFT", "title": "微软"}}
+    run = make_pipeline([tool_turn(("start", "update_plan", plan)), text_turn(RAW_ANSWER)], ui_context=selection)
+    final = [event async for event in run.stream][-1]
+    assert final["tickers"] == ["MSFT"]
+    assert "followups" not in final
+
+
+@pytest.mark.asyncio
 async def test_plan_checkpoint_is_isolated_and_empty_update_clears_it():
     sink = EventSink(asyncio.Queue(), run_id="plan-run", session_id="session")
     steps = [{"title": "核对基金费用", "status": "in_progress"}]

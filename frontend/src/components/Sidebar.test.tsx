@@ -14,17 +14,19 @@ vi.mock('../store/useStore', async (importOriginal) => {
 });
 
 describe('主导航收敛', () => {
-  it('只展示今日、看板、对话和历史四个产品入口', () => {
+  it('主导航只展示新对话、搜索、自选与行情', () => {
     const html = renderToStaticMarkup(
       <QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/history']}>
         <Sidebar currentView="history" />
       </MemoryRouter></QueryClientProvider>,
     );
 
-    expect(html).toContain('data-testid="sidebar-nav-today"');
+    expect(html).not.toContain('data-testid="sidebar-nav-today"');
+    expect(html).not.toContain('data-testid="sidebar-nav-track-record"');
+    expect(html).toContain('data-testid="sidebar-nav-command-palette"');
     expect(html).toContain('data-testid="sidebar-nav-dashboard"');
     expect(html).toContain('data-testid="sidebar-nav-chat"');
-    expect(html).toContain('data-testid="sidebar-nav-history"');
+    expect(html).not.toContain('data-testid="sidebar-nav-history"');
     expect(html).not.toContain('工作台');
     expect(html).not.toContain('A股市场');
     expect(html).not.toContain('筛选器');
@@ -47,11 +49,12 @@ describe('侧栏最近对话', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(now);
-    useStore.setState({ conversationSummaries: items, sessionId: 'sidebar-11' });
+    useStore.setState({ authIdentity: { userId: 'sidebar', email: null }, conversationSummaries: items, sessionId: 'sidebar-11' });
   });
 
   afterEach(() => {
     useStore.setState({
+      authIdentity: original.authIdentity,
       conversationSummaries: original.conversationSummaries,
       sessionId: original.sessionId,
       chatLoadingBySession: original.chatLoadingBySession,
@@ -86,7 +89,7 @@ describe('侧栏最近对话', () => {
     expect(html).toMatch(/aria-expanded="false"[^>]*>.*?<span>更早<\/span><span[^>]*>· 2<\/span>/s);
     expect(html.match(/data-testid="conversation-item"/g)).toHaveLength(1);
     expect(html).toContain('data-session-id="sidebar-1" data-active="true"');
-    expect(html).not.toContain('查看全部');
+    expect(html).toContain('查看全部 2 条');
   });
 
   it('移动端关闭态完全隐藏不占窄侧栏，打开态展示抽屉与遮罩并使用统一折角 F 品牌图标', () => {

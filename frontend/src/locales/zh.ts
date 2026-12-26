@@ -50,6 +50,7 @@ export const zh = {
     llm_policy_rejected: { message: '模型服务拒绝了这个请求。', action: '请调整问题后重试。', retryable: false },
     prediction_validation_failed: { message: '判断返回的数据未通过校验。', action: '请重新生成判断。', retryable: true },
     prediction_not_found: { message: '未找到这条判断。', action: '请刷新记录。', retryable: true },
+    research_not_found: { message: '原研究已移除、版本已变更或标的不匹配。', action: '请重新选择原记录或移除引用。', retryable: false },
     prediction_run_not_found: { message: '未找到这次生成任务。', action: '请刷新记录。', retryable: true },
     prediction_unavailable: { message: '判断暂时无法读取。', action: '请稍后重试。', retryable: true },
     store_unavailable: { message: '记录存储暂时不可用。', action: '请稍后重试。', retryable: true },
@@ -69,7 +70,7 @@ export const zh = {
     png_read: { message: '图片读取失败，请重新选择。', action: '', retryable: true },
     png_decode: { message: 'PNG 图片无法解码，请重新导出后再试。', action: '', retryable: false },
   },
-  history: { reports: '研究报告', predictions: '对话判断', reportsFailed: '报告没加载出来。', login: '登录后查看自己的历史记录。' },
+  history: { reports: '研究报告', predictions: '个人预测', reportsFailed: '报告没加载出来。', login: '登录后查看自己的历史记录。' },
   trackRecord: {
     public: '公开统计', personal: '我的记录', rules: '统计口径', unknownWindow: '统计窗口未注明', allHistory: '全部历史',
     window: (days: number) => `最近 ${days} 天`, sample: (window: string, count: number | null) => `${window} · 已结算 ${count ?? '--'} 条`,

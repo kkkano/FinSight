@@ -575,6 +575,8 @@ class ToolRegistry:
 
     async def _update_plan(self, args):
         steps = [{"title": clean_text(step["title"].strip()), "status": step["status"]} for step in args["steps"]]
+        completed = steps and all(step["status"] == "completed" for step in steps)
+        self.runtime.followups = [clean_text(item) for item in args.get("followups", [])] if completed else []
         await self.runtime.emit("plan.updated", {"steps": steps})
         return ToolResult(status="ok", kind="control", data=args)
 

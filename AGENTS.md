@@ -10,10 +10,12 @@
 - `tests/agent_eval/reference/`：已退役图/Agent 的评测参考，排除在生产镜像外；manifest 中 27 个 protected_files 是冻结预测依赖，不属于删除范围。
 - `backend/research/news_event_quality.py`：新闻时效、主体、出处和报道/线索合同；网关、执行、合成和前端必须保留其语义。
 - `backend/services/research_run_store.py`：服务器权威消息、已提交 blocks/checkpoint、运行终态与幂等恢复；保存成功后才交付 `done`，旧快照不能覆盖最终回答。
+- `backend/services/research_library.py`、`conversation_store.py`：按本人可见消息检索与跟踪，服务端核对续研引用。标的取自结构化资料，跟踪来源只接收股票代码。
+- `backend/services/prediction_service.py`：个人日线预测与原回答绑定，公开 US20 继续使用冻结账本。复盘按预测 ID 和 owner 回查。
 - `backend/analysis_worker/`：可选独立计算 dispatcher/job；`finsight.py` 提供回撤、连续下跌、均线、统计和比较函数，开放代码不进入 Web 进程。
 - `backend/rag/`：memory / working set / knowledge base 的摄取、检索与观测。
 - `backend/rag/worker.py`：可选私网重型推理进程；默认词法检索，托管 API 与 `local-ml` 显式启用，API 不加载本地模型。
-- `frontend/src/`：用户交互、状态和诊断界面；后端契约变化必须同步类型与测试。
+- `frontend/src/`：对话首页、搜索与跟踪、行情和个人研究。`frontend/e2e/research-preview.mjs` 仅供本地样例演示；后端契约变化必须同步类型与测试。
 
 ## 修改规则
 

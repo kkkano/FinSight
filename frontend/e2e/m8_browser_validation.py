@@ -164,7 +164,7 @@ def main():
                         elif name == 'today':
                             expect(page.get_by_text('结构化失效字段，用于界面验收。', exact=True)).to_be_visible()
                         elif name == 'history':
-                            expect(page.get_by_role('tab', name='对话判断')).to_be_visible()
+                            expect(page.get_by_role('tab', name='个人预测')).to_be_visible()
                             expect(page.get_by_test_id('answer-sources')).to_be_visible()
                         elif name == 'track-record':
                             expect(page.get_by_text('最近 84 天 · 已结算 0 条', exact=True).first).to_be_visible()

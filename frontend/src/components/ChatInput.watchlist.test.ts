@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { buildChatSuggestions } from './chatSuggestions';
 
 describe('buildChatSuggestions', () => {
-  it('uses the first four watchlist tickers', () => {
+  it('poses three concrete questions about the watchlist', () => {
     const suggestions = buildChatSuggestions([
       { symbol: 'aapl' },
       { symbol: 'MSFT' },
@@ -12,20 +12,15 @@ describe('buildChatSuggestions', () => {
       { symbol: 'GOOGL' },
     ]);
 
-    expect(suggestions).toHaveLength(4);
-    expect(suggestions.map((item) => item.label)).toEqual([
-      'AAPL 深度研究报告',
-      'AAPL 对比 MSFT',
-      'NVDA 综合分析',
-      'TSLA 综合分析',
-    ]);
+    expect(suggestions).toHaveLength(3);
     expect(suggestions[0].prompt).toContain('AAPL');
-    expect(suggestions[0].report).toBe(true);
+    expect(suggestions[1].prompt).toContain('AAPL 和 MSFT');
+    expect(suggestions[2]).toMatchObject({ report: true, prompt: expect.stringContaining('NVDA') });
   });
 
-  it('keeps the four built-in suggestions when watchlist is empty', () => {
-    const suggestions = buildChatSuggestions([]);
-    expect(suggestions).toHaveLength(4);
-    expect(suggestions[3].report).toBe(true);
+  it('offers a comparison and a report even with zero or one stock', () => {
+    expect(buildChatSuggestions([])[1].prompt).toContain('MSFT 和 GOOGL');
+    expect(buildChatSuggestions([{ symbol: 'GOOGL' }])[1].prompt).toContain('GOOGL 和 MSFT');
+    expect(buildChatSuggestions([])[2].report).toBe(true);
   });
 });

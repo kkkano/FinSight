@@ -97,7 +97,9 @@ def available_tools(registry: ToolRegistry, agent_id: str, role: str, depth: int
             "可与取数工具同轮调用，计划本身不会执行任务。每完成一步及时提交完整清单更新进度，中途不再执行的步骤必须从清单移除；"
             "只有实际完成的任务才标为 completed，输出最终回答前必须确保列出的任务全部闭环完成，禁止列出多项却只做第一步就留下 pending/in_progress 结束。",
             {"steps": {"type": "array", "maxItems": 20, "items": schema({"title": {**string, "pattern": r"\S"},
-                "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}}, ["title", "status"])}},
+                "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}}, ["title", "status"])},
+             "followups": {"type": "array", "maxItems": 3, "items": {**string, "maxLength": 120},
+                 "description": "完成全部步骤时，可随最后一次更新附上基于本轮证据的追问。没有值得继续核对的内容时省略，勿为此单独调用。"}},
             ["steps"], registry._update_plan)
         add("mark_report", "将本次研究标记为报告产物，并设置标题。",
             {"title": {**string, "maxLength": 200}}, ["title"], registry._mark_report)

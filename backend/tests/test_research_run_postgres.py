@@ -148,6 +148,32 @@ def test_atomic_final_message_duplicate_done_and_stale_snapshot(stores):
         conversations.upsert("public:alice:thread", {"messages": [], "expected_version": 0}, "alice")
 
 
+def test_tracked_research_survives_stale_snapshots_and_respects_visibility(stores):
+    runs, conversations, engine = stores
+    sid = "public:alice:thread"
+    begin(runs)
+    finish(runs, answer="服务收入增速放缓一半")
+    old = conversations.get(sid, "alice")
+    other_device = PostgresConversationStore(engine=engine)
+    conversations.track("alice", sid, "a-1", {"action": "follow", "symbol": "AAPL", "focus": "服务收入"})
+    other_device.track("alice", sid, "a-1", {"action": "read", "event": "filing:123"})
+    conversations.upsert(sid, {"messages": old["messages"]}, "alice")
+
+    hits = other_device.search("alice", q="放缓一半", symbol="AAPL", tracked=True)["items"]
+    assert [hit["message_id"] for hit in hits] == ["a-1"]
+    assert hits[0]["tracking"]["read"] == ["filing:123"]
+    assert conversations.search("bob", q="放缓一半")["items"] == []
+    with pytest.raises(LookupError):
+        conversations.track("bob", sid, "a-1", {"action": "cancel"})
+
+    other_device.track("alice", sid, "a-1", {"action": "cancel"})
+    assert conversations.search("alice", tracked=True)["items"] == []
+    other_device.delete_message(sid, "a-1", "alice")
+    assert conversations.search("alice", q="放缓一半")["items"] == []
+    with pytest.raises(LookupError):
+        conversations.track("alice", sid, "a-1", {"action": "resume"})
+
+
 def test_message_id_conflict_rolls_back_run_and_does_not_mutate_history(stores):
     runs, conversations, _engine = stores
     begin(runs)

@@ -25,7 +25,8 @@ test.describe('移动导航', () => {
     await expect(sidebar).toBeVisible();
     await page.getByTestId('sidebar-nav-dashboard').click();
 
-    await expect(page).toHaveURL(/\/dashboard\/[A-Z0-9._-]+$/);
+    await expect(page).toHaveURL('/dashboard');
+    await expect(page.getByLabel('搜索行情')).toBeVisible();
     await expect(sidebar).toBeHidden();
     await expect(page.getByTestId('mobile-sidebar-toggle')).toBeVisible();
   });

@@ -4,7 +4,8 @@ import type { ECharts } from 'echarts';
 import EChart from '../charts/EChart';
 import type { ResearchArtifact } from '../../types/runtime';
 import { useStore } from '../../store/useStore';
-import type { EvidenceItem } from '../../types';
+import type { EvidenceItem, Message } from '../../types';
+import { applyChatHandoff } from '../../hooks/useChatHandoff';
 import { chartSources, formatChartTimestamp } from '../../utils/chartSources';
 import { buildApiUrl } from '../../config/runtime';
 import { buildAuthHeaders } from '../../api/http';
@@ -49,19 +50,22 @@ function triggerBlobDownload(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-export function ResearchArtifactView({ artifact, sources = [] }: { artifact: ResearchArtifact; sources?: EvidenceItem[] }) {
+interface ArtifactProps { artifact: ResearchArtifact; sources?: EvidenceItem[]; message?: Message }
+
+export function ResearchArtifactView({ artifact, sources = [], message }: ArtifactProps) {
   if (artifact.kind === 'svg') {
     return <SvgArtifactView artifact={artifact} sources={sources} />;
   }
 
-  return <ChartOrTableArtifactView artifact={artifact} sources={sources} />;
+  return <ChartOrTableArtifactView artifact={artifact} sources={sources} message={message} />;
 }
 
-function ChartOrTableArtifactView({ artifact, sources = [] }: { artifact: ResearchArtifact; sources?: EvidenceItem[] }) {
+function ChartOrTableArtifactView({ artifact, sources = [], message }: ArtifactProps) {
   const dark = useStore((state) => state.theme === 'dark');
   const convention = useStore((state) => state.colorConvention);
   const [showData, setShowData] = useState(artifact.kind === 'table');
   const [expanded, setExpanded] = useState(false);
+  const [interval, setIntervalSelection] = useState<[number, number]>();
 
   const coveredRanges = useMemo(() => resolveCoveredRanges(artifact), [artifact]);
   const extendableRanges = useMemo<ChartRangeKey[]>(() => {
@@ -293,6 +297,7 @@ function ChartOrTableArtifactView({ artifact, sources = [] }: { artifact: Resear
     <figure
       ref={figure}
       data-renderer={renderer}
+      data-artifact-id={artifact.artifact_id}
       role={expanded ? 'dialog' : undefined}
       aria-modal={expanded || undefined}
       className={`research-artifact ${styles.artifact} ${expanded ? `${styles.artifactExpanded} research-artifact-expanded` : ''}`}
@@ -326,6 +331,9 @@ function ChartOrTableArtifactView({ artifact, sources = [] }: { artifact: Resear
         <button type="button" onClick={() => setShowData(!showData)} className={`artifact-action ${styles.composerAction}`} aria-pressed={showData} title="查看数据">
           <Table2 size={15} /><span>数据</span>
         </button>
+        {message && !showData && visibleRows.length > 1 && visibleRows.every((row) => row[xKey] != null) &&
+          <button type="button" className={styles.composerAction} aria-expanded={!!interval}
+            onClick={() => setIntervalSelection(interval ? undefined : [0, visibleRows.length - 1])}>区间追问</button>}
         <button
           type="button"
           onClick={() => void handleDownloadPrimary()}
@@ -357,6 +365,26 @@ function ChartOrTableArtifactView({ artifact, sources = [] }: { artifact: Resear
       </div>
 
       {rangeNotice && <p className="px-4 pt-1 text-xs text-t-warning">{rangeNotice}</p>}
+      {interval && message && !showData && <div className="flex flex-wrap items-center gap-2 px-4 py-2 text-xs">
+        {interval.map((value, side) => <select key={side} className="max-w-full rounded border border-t-border bg-t-surface p-2"
+          aria-label={side ? '区间终点' : '区间起点'} value={value} onChange={(e) => {
+            const index = Number(e.target.value);
+            setIntervalSelection(side ? [Math.min(index, interval[0]), index] : [index, Math.max(index, interval[1])]);
+          }}>{visibleRows.map((row, i) => <option key={i} value={i}>{String(row[xKey])}</option>)}</select>)}
+        <button type="button" className="design-ghost text-t-accent" disabled={!visibleRows[interval[1]]} onClick={() => {
+          const [start, end] = interval.map((i) => String(visibleRows[i][xKey]));
+          const session = useStore.getState().sessionId;
+          const units = artifact.spec?.series?.map(({ field, unit }) => unit ? `${field}（${unit}）` : field).join('、');
+          const endpoints = interval.map((i) => visibleRows[i]);
+          applyChatHandoff({ draft: `请解释图中 ${start} 至 ${end} 的变化，核对关键拐点与证据。`, sourceView: 'research', targetSession: session,
+            activeSymbol: message.tickers?.length === 1 ? message.tickers[0] : undefined,
+            reference: { kind: 'message', session_id: session, message_id: message.id, run_id: message.runId, artifact_id: artifact.artifact_id },
+            timeRange: { start, end }, dataRefs: artifact.source_refs?.slice(0, 32),
+            selections: [{ type: 'doc', id: artifact.artifact_id, title: artifact.title, snippet: JSON.stringify({ units, endpoints }).slice(0, 1600) }] });
+          setIntervalSelection(undefined);
+          setExpanded(false);
+        }}>引用该区间</button>
+      </div>}
 
       {showData ? (
         <div className="max-h-[420px] overflow-auto p-3">
@@ -374,7 +402,7 @@ function ChartOrTableArtifactView({ artifact, sources = [] }: { artifact: Resear
               {visibleRows.slice(0, 200).map((row, i) => (
                 <tr key={i} className="transition-colors hover:bg-t-hover">
                   {columns.map((key) => (
-                    <td key={key} className="border-b border-t-divider px-3 py-2 num">
+                    <td key={key} tabIndex={message ? 0 : undefined} className="cursor-pointer border-b border-t-divider px-3 py-2 num">
                       {artifactValueLabel(key, row[key])}
                     </td>
                   ))}

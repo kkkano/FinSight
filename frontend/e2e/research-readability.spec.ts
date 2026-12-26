@@ -57,7 +57,10 @@ async function installFixtures(page: Page, theme: 'dark' | 'light', empty = fals
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (!path.startsWith('/api/')) return route.fallback();
-    if (path === '/api/predictions/history') return json(route, { items: empty ? [] : [{ prediction, outcome }, { prediction: { ...prediction, symbol: 'AAOI', prediction_id: '00000000-0000-4000-8000-000000000002' }, outcome }] });
+    const records = empty ? [] : [{ prediction, outcome }, { prediction: { ...prediction, symbol: 'AAOI', prediction_id: '00000000-0000-4000-8000-000000000002' }, outcome }];
+    if (path === '/api/predictions/history') return json(route, { items: records });
+    const detail = records.find((row) => path === `/api/predictions/${row.prediction.prediction_id}`);
+    if (detail) return json(route, detail);
     if (path === '/api/predictions/stats') return json(route, { stats: { predictions: empty ? 0 : 2, resolved: empty ? 0 : 2, hits: empty ? 0 : 1, misses: empty ? 0 : 1, invalidated: 0, hit_rate: empty ? null : 0.5 } });
     if (path === '/api/predictions/latest') return json(route, { prediction: empty ? null : prediction, outcome });
     if (path.startsWith('/api/predictions/runs/')) return json(route, { run });
@@ -97,6 +100,7 @@ for (const [width, height, theme] of [[1440, 1000, 'dark'], [768, 1024, 'light']
     await expect(detail.getByText('step-5-preview', { exact: false })).toBeVisible();
     await expectNoHorizontalOverflow(page);
     await page.getByTestId('prediction-history-item').nth(1).click();
+    await expect(page).toHaveURL(/prediction=00000000-0000-4000-8000-000000000002/);
     await expect(detail.getByRole('heading', { name: 'AAOI', exact: true })).toBeVisible();
     if (width >= 1024) await expect(detail.getByRole('heading', { name: 'AAOI', exact: true })).toBeInViewport();
     await page.screenshot({ path: testInfo.outputPath(`history-${width}-${theme}.png`) });

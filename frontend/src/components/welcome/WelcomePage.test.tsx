@@ -25,17 +25,20 @@ const renderWelcomeText = (path: string) => {
 };
 
 describe('WelcomePage', () => {
-  it('uses clean pure-monochrome styling and vector capability diagram', () => {
+  it('shows the market preview with a visible sample label', () => {
     const markup = renderWelcomeText('/welcome?from=/chat');
 
     expect(markup).not.toContain('--bb-');
     expect(markup).not.toContain('linear-gradient(135deg');
     expect(markup).toContain('welcome-page');
     expect(markup).toContain('welcome-title');
-    expect(markup).toContain('welcome-diagram-svg');
+    expect(markup).toContain('welcome-preview');
+    expect(markup).toContain('示例数据');
+    expect(markup).toContain('NVDA · NVIDIA');
+    expect(markup).toContain('welcome-plot');
   });
 
-  it('keeps concise original copy, login options, and SVG overview', () => {
+  it('keeps the introduction, login options and read-only market access', () => {
     const text = renderWelcomeText('/welcome?from=/chat');
 
     expect(text).toContain('用 AI 读懂一家公司');
@@ -43,9 +46,6 @@ describe('WelcomePage', () => {
     expect(text).toContain('直接看行情');
     expect(text).toContain('使用 GitHub 登录');
     expect(text).toContain('邮箱验证码登录');
-    expect(text).toContain('自主规划与取数');
-    expect(text).toContain('金融图表与原理图解混排');
-    expect(text).toContain('原文核查与实时看板');
     expect(text).not.toContain('选择股票');
     expect(text).not.toContain('GOOGL');
   });

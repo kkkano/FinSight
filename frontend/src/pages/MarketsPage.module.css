@@ -1,0 +1,52 @@
+.quotes { container-type: inline-size; }
+.row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) minmax(110px, .8fr) 84px minmax(90px, 1fr) minmax(180px, 1.2fr) 74px 36px;
+  grid-template-areas: 'check company price change trend source ask save';
+  align-items: center;
+  gap: 10px 18px;
+  padding-inline: 16px;
+}
+.row:not(:has(.save)):not(.columns) .ask { grid-column-end: -1; }
+.columns { padding-block: 11px; }
+.company { grid-area: company; }
+.price { display: contents; }
+.price > :first-child { grid-area: price; }
+.price > :last-child { grid-area: change; }
+.retry { grid-column: price / change-end; justify-self: end; }
+.trend { grid-area: trend; }
+.source { grid-area: source; overflow-wrap: anywhere; }
+.ask { grid-area: ask; }
+.save { grid-area: save; }
+
+@container (max-width: 899px) {
+  .columns { display: none; }
+  .row {
+    grid-template-columns: 32px minmax(0, 1fr) minmax(90px, .7fr) auto 36px;
+    grid-template-areas: 'check company trend quote save' '. source source ask ask';
+    padding-block: 14px;
+    column-gap: 12px;
+  }
+  .price { grid-area: quote; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .retry { grid-area: quote; }
+  .source span { display: inline; }
+  .source span + span::before { content: ' · '; }
+}
+@container (max-width: 560px) {
+  .row {
+    grid-template-columns: 24px minmax(0, 1fr) 18% auto 32px;
+    grid-template-areas: 'check company trend quote save' 'source source source ask ask';
+    padding: 12px 9px;
+    gap: 8px 5px;
+  }
+  .company > span { max-width: 28px; }
+  .company > span > span { transform: scale(.82); transform-origin: left center; }
+  .source span { display: block; }
+  .source span + span::before { content: none; }
+  .row:has(.retry) .trend { display: none; }
+  .retry { grid-column: trend / quote-end; }
+}
+@container (max-width: 335px) {
+  .row { grid-template-columns: 22px minmax(0, 1fr) 0 auto 28px; column-gap: 3px; }
+  .trend { display: none; }
+}

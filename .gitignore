@@ -185,6 +185,7 @@ data/agent_artifacts/
 !docs/plans/
 docs/plans/*
 !docs/plans/2026-11-10_agent_runtime_agentic_rebuild.md
+!docs/plans/2026-12-26_conversation_first_research_product_plan.md
 !docs/reports/2026-11-13_documentation_refresh/
 !docs/reports/2026-11-13_documentation_refresh/**
 
@@ -198,6 +199,7 @@ tests/agent_eval/results/acceptance_live/
 !docs/reports/2026-11-13_ci_e2e/**
 
 # Playwright 本地测试报告与截图产物
+/test-results/
 frontend/test-results/
 frontend/playwright-report/
 frontend/blob-report/

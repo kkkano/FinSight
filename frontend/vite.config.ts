@@ -75,11 +75,7 @@ export default defineConfig({
             urlPattern: ({ url }) => url.pathname === '/app-version.json',
             handler: 'NetworkOnly',
           },
-          {
-            // API（包括 SSE）始终直连网络，禁止进入 Service Worker 缓存。
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
-            handler: 'NetworkOnly',
-          },
+          // 让浏览器直接管理 API 请求。由 Worker 重新发起时，页面取消的慢行情仍会占用连接。
           {
             urlPattern: ({ request, url }) => request.mode === 'navigate' && !url.pathname.startsWith('/api/'),
             handler: 'NetworkFirst',

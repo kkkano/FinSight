@@ -73,6 +73,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/conversations/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Research Changes */
+        get: operations["research_changes_api_conversations_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/conversations/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Conversations */
+        get: operations["search_conversations_api_conversations_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/conversations/{session_id}": {
         parameters: {
             query?: never;
@@ -123,6 +157,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/conversations/{session_id}/messages/{message_id}/tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Tracking */
+        patch: operations["update_tracking_api_conversations__session_id__messages__message_id__tracking_patch"];
         trace?: never;
     };
     "/api/dashboard": {
@@ -1007,6 +1058,8 @@ export interface components {
             active_symbol?: string | null;
             /** Data Refs */
             data_refs?: string[] | null;
+            /** Research Ref */
+            research_ref?: components["schemas"]["MessageReference"] | components["schemas"]["ReportReference"] | components["schemas"]["PredictionReference"] | null;
             selected_metric?: components["schemas"]["MetricSelectionContext"] | null;
             selection?: components["schemas"]["SelectionContext"] | null;
             /** Selections */
@@ -1016,7 +1069,7 @@ export interface components {
             /** Source Tab */
             source_tab?: string | null;
             /** Source View */
-            source_view?: ("dashboard" | "command_palette") | null;
+            source_view?: ("dashboard" | "command_palette" | "research") | null;
             time_range?: components["schemas"]["TimeRangeContext"] | null;
             /** View */
             view?: string | null;
@@ -1287,6 +1340,7 @@ export interface components {
         };
         /** GeneratePredictionRequest */
         GeneratePredictionRequest: {
+            research_ref?: components["schemas"]["MessageReference"] | null;
             /** Symbol */
             symbol: string;
             /**
@@ -1423,6 +1477,22 @@ export interface components {
             /** Yield Spread */
             yield_spread?: number | null;
         };
+        /** MessageReference */
+        MessageReference: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "message";
+            /** Message Id */
+            message_id: string;
+            /** Run Id */
+            run_id?: string | null;
+            /** Session Id */
+            session_id: string;
+        };
         /**
          * MetricSelectionContext
          * @description 界面显式选中指标的原值与口径，不构成数据读取授权。
@@ -1553,10 +1623,21 @@ export interface components {
             /** Low */
             low: number;
         };
+        /** PredictionReference */
+        PredictionReference: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "prediction";
+            /** Prediction Id */
+            prediction_id: string;
+        };
         /** PredictionResponse */
         PredictionResponse: {
             outcome?: components["schemas"]["PredictionOutcomeView"] | null;
             prediction: components["schemas"]["PredictionView"] | null;
+            research_ref?: components["schemas"]["MessageReference"] | null;
         };
         /** PredictionRunResponse */
         PredictionRunResponse: {
@@ -1804,12 +1885,106 @@ export interface components {
             /** Prediction Id */
             prediction_id: string | null;
         };
+        /** ReportReference */
+        ReportReference: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "report";
+            /** Report Id */
+            report_id: string;
+        };
+        /** ResearchChange */
+        ResearchChange: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "news" | "filing" | "prediction";
+            /** Prediction Id */
+            prediction_id?: string | null;
+            /** Published At */
+            published_at: string;
+            /** Source */
+            source: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url?: string | null;
+        };
+        /** ResearchChanges */
+        ResearchChanges: {
+            /** Items */
+            items: components["schemas"]["ResearchChange"][];
+            /** Unavailable */
+            unavailable: string[];
+        };
+        /** ResearchHit */
+        ResearchHit: {
+            /** Message Id */
+            message_id: string | null;
+            /** Message Index */
+            message_index: number;
+            /** Prediction Ids */
+            prediction_ids: string[];
+            /** Question */
+            question: string;
+            /** Report Id */
+            report_id: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Run Id */
+            run_id: string | null;
+            /** Session Id */
+            session_id: string;
+            /** Snippet */
+            snippet: string;
+            /** Status */
+            status: string;
+            /** Symbols */
+            symbols: string[];
+            /** Timestamp */
+            timestamp: number;
+            /** Title */
+            title: string;
+            tracking: components["schemas"]["ResearchTracking"] | null;
+        };
         /** ResearchImage */
         ResearchImage: {
             /** Data Url */
             data_url: string;
             /** Name */
             name?: string | null;
+        };
+        /** ResearchPage */
+        ResearchPage: {
+            /** Items */
+            items: components["schemas"]["ResearchHit"][];
+            /** Next Cursor */
+            next_cursor: number | null;
+        };
+        /** ResearchTracking */
+        ResearchTracking: {
+            /** Focus */
+            focus: string;
+            /** Later */
+            later: string[];
+            /** Paused */
+            paused: boolean;
+            /** Read */
+            read: string[];
+            /** Saved */
+            saved?: components["schemas"]["ResearchChange"][];
+            /** Since */
+            since: number;
+            /** Symbol */
+            symbol: string;
         };
         /** ReviewFinding */
         ReviewFinding: {
@@ -1963,6 +2138,21 @@ export interface components {
             period?: string | null;
             /** Start */
             start?: string | null;
+        };
+        /** TrackingRequest */
+        TrackingRequest: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "follow" | "pause" | "resume" | "cancel" | "read" | "later";
+            /** Event */
+            event?: string | null;
+            /** Focus */
+            focus?: string | null;
+            snapshot?: components["schemas"]["ResearchChange"] | null;
+            /** Symbol */
+            symbol?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2185,6 +2375,73 @@ export interface operations {
             };
         };
     };
+    research_changes_api_conversations_changes_get: {
+        parameters: {
+            query: {
+                symbol: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchChanges"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_conversations_api_conversations_search_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                symbol?: string;
+                status?: string;
+                tracked?: boolean;
+                cursor?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_conversation_api_conversations__session_id__get: {
         parameters: {
             query?: never;
@@ -2295,6 +2552,42 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_tracking_api_conversations__session_id__messages__message_id__tracking_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2989,6 +3282,8 @@ export interface operations {
             query?: {
                 symbol?: string | null;
                 direction?: ("long" | "short" | "neutral") | null;
+                q?: string | null;
+                status?: string | null;
                 limit?: number;
                 offset?: number;
             };
@@ -3185,6 +3480,7 @@ export interface operations {
                 source_type?: string | null;
                 include_blocked?: boolean;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;

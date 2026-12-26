@@ -14,8 +14,10 @@ describe('account report queries', () => {
       { report_id: 'first', session_id: 'session-1' }, { report_id: 'second', session_id: 'session-2' },
     ] });
     const result = await client.fetchQuery(reportIndexQueryOptions('alice'));
-    expect(list.mock.calls[0][0]).toEqual({ limit: 100 });
+    expect(list.mock.calls[0][0]).toEqual({ limit: 101, offset: 0 });
     expect(result.items.map((item) => item.session_id)).toEqual(['session-1', 'session-2']);
+    await client.fetchQuery(reportIndexQueryOptions('alice', '现金流', true, 100, 'session-2'));
+    expect(list.mock.calls[1][0]).toEqual({ limit: 101, offset: 100, query: '现金流', sessionId: 'session-2' });
   });
 
   it('retries the same failed detail without refetching a successful directory', async () => {

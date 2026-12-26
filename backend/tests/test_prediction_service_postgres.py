@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 
 from backend.common.prediction_contract import AgentPrediction
+from backend.services.conversation_store import PostgresConversationStore
 from backend.services.database import normalize_sync_postgres_dsn
 from backend.services.prediction_service import PredictionRunStore
 
@@ -114,8 +115,12 @@ def test_prediction_success_and_failure_are_atomic_on_real_postgres() -> None:
     trigger_suffix = rollback_run.id.replace("-", "")
     trigger_name = f"fail_prediction_run_{trigger_suffix}"
     function_name = f"{trigger_name}_fn"
+    conversations = PostgresConversationStore(engine=engine)
+    sid = f"web:{success_user}:research"
+    reference = {"kind": "message", "session_id": sid, "message_id": "answer"}
 
     try:
+        conversations.upsert(sid, {"messages": [{"role": "assistant", "id": "answer", "content": "原判断"}]}, success_user)
         store.complete_success(
             success_run,
             _prediction(
@@ -125,7 +130,15 @@ def test_prediction_success_and_failure_are_atomic_on_real_postgres() -> None:
             ),
             attempts=[_attempt()],
             latency_ms=25,
+            research_ref=reference,
         )
+        origin = store.research_origin(success_prediction_id, user_id=success_user)
+        assert origin == {**reference, "run_id": None}
+        assert store.research_origin(success_prediction_id, user_id=rollback_user) is None
+        assert conversations.search(success_user, q="原判断")["items"][0]["prediction_ids"] == [success_prediction_id]
+        history = store.history(user_id=success_user, symbol="AAPL", direction=None, limit=5, offset=0,
+                                q="原子事务", status="waiting")
+        assert [row["prediction"].id for row in history] == [success_prediction_id]
         with engine.connect() as conn:
             assert _table_counts(conn, run_id=success_run.id) == {
                 "agent_predictions": 1,
@@ -181,6 +194,7 @@ def test_prediction_success_and_failure_are_atomic_on_real_postgres() -> None:
             conn.execute(text(f"DROP FUNCTION IF EXISTS {function_name}()"))
         _delete_run(engine, run_id=success_run.id, user_id=success_user)
         _delete_run(engine, run_id=rollback_run.id, user_id=rollback_user)
+        conversations.delete(sid, success_user)
         engine.dispose()
 
 

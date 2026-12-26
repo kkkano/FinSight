@@ -22,5 +22,7 @@ Thumbs.db
 npm-debug.log*
 
 # Test artifacts
+e2e/
+blob-report/
 playwright-report/
 test-results/

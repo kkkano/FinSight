@@ -170,7 +170,8 @@ _PRESERVED_MESSAGE_KEYS = (
     "reviews", "report_revision", "review_revision", "run_id", "reply_to",
     "run_sequence", "run_status", "answer_status", "quality", "publishable",
     "canRetry", "error", "report_index", "has_transient_images",
-    "context_usage", "compaction_checkpoint",
+    "context_usage", "compaction_checkpoint", "research_tracking", "prediction_ids",
+    "tickers", "research_ref", "followups",
 )
 
 
@@ -321,11 +322,59 @@ def _write_thread(
     return _conversation_row(row)
 
 
+def update_research_message(conn: Any, owner: str, sid: str, mid: str, update) -> dict:
+    """持有会话行锁，核对删除、重试和归属后同步权威消息与快照。"""
+    _configure_owner(conn, owner)
+    current = _locked_thread(conn, owner, sid, create=False)
+    if current is None or current.get("archived"):
+        raise LookupError("研究不可用")
+    canonical = _canonical_messages(conn, owner, sid)
+    messages = _merge_messages(current["messages"], [], canonical)
+    target = next((m for m in messages if m.get("id") == mid and m.get("role") == "assistant"), None)
+    if not target or target.get("error") or target.get("isLoading") or target.get("run_status") == "running":
+        raise LookupError("原回答已不可用")
+    update(target)
+    conn.execute(text(
+        "UPDATE conversation_messages SET payload=CAST(:payload AS jsonb) "
+        "WHERE user_id=:owner AND session_id=:sid AND message_id=:mid"
+    ), {"owner": owner, "sid": sid, "mid": mid, "payload": jsonb_text(target)})
+    # 仅修改个人标注，保持对话排序、正文版本和正在进行的流式保存语义。
+    stored = [target if item.get("id") == mid else item for item in current["messages"]]
+    conn.execute(text(
+        "UPDATE conversation_threads SET messages=CAST(:messages AS jsonb) "
+        "WHERE user_id=:owner AND session_id=:sid"
+    ), {"owner": owner, "sid": sid, "messages": jsonb_text(stored)})
+    return target
+
+
 class PostgresConversationStore:
     """按 ``user_id`` 隔离的 PostgreSQL 会话快照存储。"""
 
     def __init__(self, *, dsn: str | None = None, engine: Any | None = None) -> None:
         self._engine = engine if engine is not None else create_core_engine(dsn=dsn)
+
+    def search(self, user_id: str, **filters) -> dict:
+        from backend.services.research_library import search_research
+
+        owner = _authenticated_user_id(user_id)
+        where = "user_id=:owner AND archived=false"
+        if filters.get("tracked"):
+            where += " AND jsonb_path_exists(messages, '$[*].research_tracking')"
+        with self._engine.begin() as conn:
+            _configure_owner(conn, owner)
+            rows = conn.execution_options(yield_per=20).execute(text(
+                f"SELECT session_id,title,messages,updated_at FROM conversation_threads WHERE {where}"
+            ), {"owner": owner}).mappings()
+            return search_research((_conversation_row(row) for row in rows), owner, **filters)
+
+    def track(self, user_id: str, session_id: str, message_id: str, changes: dict) -> dict | None:
+        from backend.services.research_library import apply_tracking
+
+        owner = _authenticated_user_id(user_id)
+        with self._engine.begin() as conn:
+            target = update_research_message(conn, owner, session_id, message_id,
+                                             lambda message: apply_tracking(message, changes))
+            return target.get("research_tracking")
 
     def get(self, session_id: str, user_id: str = "public") -> dict[str, Any] | None:
         sid = str(session_id or "").strip()

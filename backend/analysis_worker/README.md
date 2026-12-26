@@ -1,14 +1,16 @@
 # 独立计算作业
 
-更新：2026-11-13。当前 dispatcher/job 源码、默认配置和实际发布分别记录；生产身份及本轮候选见[运行手册](../../docs/11_PRODUCTION_RUNBOOK.md)。
+更新：2026-12-26。当前 dispatcher/job 源码、默认配置和实际发布分别记录；生产身份及本轮候选见[运行手册](../../docs/11_PRODUCTION_RUNBOOK.md)。
 
-HTTP 调度器不运行用户 Python。它为每次请求创建独立 Docker 输入卷，通过可信初始化容器只写入 JSON，再让非 root 作业容器只读挂载输入。用户代码在 `datasets`、`pd` 和 `np` 可用的命名空间中赋值 `result`，结果必须可序列化为有限数值 JSON。DataFrame（包括嵌套值）按 `to_dict(orient="records")` 转换，数值不变且不包含索引；有意义的索引应先 `reset_index()`。Series 仍需显式转换，非有限数值与 1 MiB 输出限制保持不变。图表仍经过主服务的声明式 artifact 校验，不能提交可执行 HTML/JS 文件。
+HTTP 调度器不运行用户 Python。它为每次请求创建独立 Docker 输入卷，通过可信初始化容器只写入 JSON，再让非 root 作业容器只读挂载输入。用户代码在 `datasets`、`pd` 和 `np` 可用的命名空间中赋值 `result`，结果必须可序列化为有限数值 JSON。DataFrame（包括嵌套值）按 `to_dict(orient="records")` 转换，数值不变且不包含索引；有意义的索引应先 `reset_index()`。Series 仍需显式转换。嵌套表格与列表中的 NaN、NaT、pd.NA 输出为 JSON `null`，正负无穷会被拒绝，输出大小上限 1 MiB。图表仍经过主服务的声明式 artifact 校验，不能提交可执行 HTML/JS 文件。
 
 默认仅允许一个任务、15 秒总预算、512 MB 内存、1 CPU、64 PID。网络关闭、根目录只读、capabilities 全部删除、禁止提权，使用 Docker 内置 seccomp、私有 PID/IPC/cgroup namespace 和独立 64 MB `/tmp`。代码最多 16000 字符，请求最多 4 MiB，结果最多 1 MiB，日志保留最多 16 KiB。直接写文件描述符造成的输出淹没会触发取消。
 
 每次作业创建任何容器或卷之前都会读取计算宿主 `/proc/meminfo` 的 `MemAvailable`。默认需要至少 768 MiB 可用物理内存，即 512 MiB 作业上限加 256 MiB 保留余量；swap 不计入可用额度。内存不足返回 `analysis_capacity_insufficient`，无法读取有效指标返回 `analysis_capacity_unavailable`，均不启动作业。调度器与 Docker daemon 必须部署在同一计算宿主，不能让本机内存指标替代远端 daemon 的容量。
 
 输入初始化进程以 root 运行，但只把 stdin 写入新卷，不解析或执行 Python；实际用户代码始终使用 UID/GID 65532。卷在结束时删除，任务之间不复用可写数据。任务取消、超时、失败均强制删除两个容器和输入卷；清理失败会关闭接单能力，重启后仅回收相同 `FINSIGHT_ANALYSIS_WORKER_ID` 标签的遗留作业。一个 Docker daemon 上的独立调度实例必须使用不同 worker id，不能用相同 id 横向扩容。
+
+对话中的区间追问由主运行时核对原消息与图表、起止时间和单位，再按需提交本轮可见的数据集。计算作业只接收受限的代码与数据，结果缺口保留为 `null`，图表和回答不得补零。详见[图表与数据表合同](../../docs/REPORT_CHART_SPEC.md)。
 
 ## 配置与启用
 

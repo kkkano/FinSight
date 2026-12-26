@@ -186,13 +186,28 @@ async def review_delivery(runtime, result, sink):
     return continuation
 
 
+def _research_tickers(runtime) -> list[str]:
+    context = runtime.ui_context
+    symbols = []
+    if context.get("source_view") == "dashboard" and context.get("source_tab") == "compare":
+        selections = context.get("selections") or [context.get("selection")]
+        for item in selections[:2]:
+            if isinstance(item, dict) and item.get("type") == "doc":
+                symbols.append(item.get("id"))
+    symbols.extend(runtime.observed_tickers)
+    if not symbols:
+        symbols.append(context.get("active_symbol"))
+    return list(dict.fromkeys(symbol.upper() for symbol in symbols
+                              if isinstance(symbol, str) and re.fullmatch(r"[A-Za-z0-9^][A-Za-z0-9.^=-]{0,31}", symbol)))
+
+
 def build_report(runtime, response, quality):
     citations = [{"source_id": str(key), "title": source.get("title", ""), "url": source.get("url") or "",
                   "published_date": str(source.get("published_date") or source.get("as_of") or "")}
                  for key, source in runtime.data.sources.items()]
     generated_at = datetime.now(timezone.utc).isoformat()
     return {"report_id": _report_id(runtime.context.owner, runtime.context.run_id),
-            "ticker": ", ".join(runtime.observed_tickers) or "RESEARCH",
+            "ticker": ", ".join(_research_tickers(runtime)) or "RESEARCH",
             "company_name": "", "title": runtime.report_title or "研究报告",
             "summary": _extract_summary(response),
             "generated_at": generated_at,
@@ -538,6 +553,7 @@ async def completed_event(runtime, result, sink, deps):
         })
     if context_usage is not None:
         metrics["context_usage"] = context_usage
+    tickers = _research_tickers(runtime)
     event = {**sink.snapshot(), "type": "done", "schema_version": "2", "run_id": runtime.context.run_id,
              "response": response, "reviews": deepcopy(runtime.reviews), "report_revision": deepcopy(runtime.report_revision),
              "review_revision": deepcopy(runtime.ui_context.get("review_revision")),
@@ -545,10 +561,16 @@ async def completed_event(runtime, result, sink, deps):
              "run_status": "completed", "answer_status": "partial" if blocked or reasons else "answered",
              "quality": quality, "report_quality": quality, "publishable": not blocked,
              "report": report if not blocked else None, "blocked_report": report if blocked else None,
-             "quality_blocked": blocked, "tickers": list(runtime.observed_tickers), "price_levels": [],
-             "current_focus": next(iter(runtime.observed_tickers), None), "actions": list(runtime.actions.values()),
+             "quality_blocked": blocked, "tickers": tickers, "price_levels": [],
+             "current_focus": next(iter(tickers), None), "actions": list(runtime.actions.values()),
              "evidence_pool": [source for key, source in runtime.data.sources.items() if str(key) in selected],
              "metrics": metrics}
+    if runtime.ui_context.get("research_ref"):
+        event["research_ref"] = deepcopy(runtime.ui_context["research_ref"])
+    suggestions = (review or {}).get("followups") or getattr(runtime, "followups", [])
+    followups = list(dict.fromkeys(item.strip()[:120] for item in suggestions if item.strip()))
+    if followups:
+        event["followups"] = followups[:3]
     if getattr(runtime, "compaction_checkpoint", None):
         event["compaction_checkpoint"] = deepcopy(runtime.compaction_checkpoint)
     if getattr(runtime, "ui_context", None) and runtime.ui_context.get("images"):
@@ -567,7 +589,7 @@ async def update_session_after_commit(runtime, committed, deps) -> None:
             thread_id=runtime.session_id,
             original_query=runtime.query,
             response_markdown=str(committed.get("response") or ""),
-            subject={"tickers": list(runtime.observed_tickers)},
+            subject={"tickers": committed.get("tickers", list(runtime.observed_tickers))},
             skip_context=False,
         )
         if inspect.isawaitable(updated):

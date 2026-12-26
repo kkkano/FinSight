@@ -379,6 +379,23 @@
             ],
             "title": "Data Refs"
           },
+          "research_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageReference"
+              },
+              {
+                "$ref": "#/components/schemas/ReportReference"
+              },
+              {
+                "$ref": "#/components/schemas/PredictionReference"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Ref"
+          },
           "selected_metric": {
             "anyOf": [
               {
@@ -443,7 +460,8 @@
               {
                 "enum": [
                   "dashboard",
-                  "command_palette"
+                  "command_palette",
+                  "research"
                 ],
                 "type": "string"
               },
@@ -1404,6 +1422,16 @@
       "GeneratePredictionRequest": {
         "additionalProperties": false,
         "properties": {
+          "research_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "symbol": {
             "maxLength": 32,
             "minLength": 1,
@@ -1763,6 +1791,58 @@
           }
         },
         "title": "MacroSnapshotData",
+        "type": "object"
+      },
+      "MessageReference": {
+        "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "kind": {
+            "const": "message",
+            "title": "Kind",
+            "type": "string"
+          },
+          "message_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Message Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "session_id": {
+            "maxLength": 220,
+            "minLength": 1,
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "session_id",
+          "message_id"
+        ],
+        "title": "MessageReference",
         "type": "object"
       },
       "MetricSelectionContext": {
@@ -2215,6 +2295,27 @@
         "title": "PredictionPriceRange",
         "type": "object"
       },
+      "PredictionReference": {
+        "properties": {
+          "kind": {
+            "const": "prediction",
+            "title": "Kind",
+            "type": "string"
+          },
+          "prediction_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Prediction Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "prediction_id"
+        ],
+        "title": "PredictionReference",
+        "type": "object"
+      },
       "PredictionResponse": {
         "additionalProperties": false,
         "properties": {
@@ -2232,6 +2333,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PredictionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "research_ref": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageReference"
               },
               {
                 "type": "null"
@@ -2941,6 +3052,235 @@
         "title": "RecomputeOutcomesResponse",
         "type": "object"
       },
+      "ReportReference": {
+        "properties": {
+          "kind": {
+            "const": "report",
+            "title": "Kind",
+            "type": "string"
+          },
+          "report_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Report Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "report_id"
+        ],
+        "title": "ReportReference",
+        "type": "object"
+      },
+      "ResearchChange": {
+        "properties": {
+          "id": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "news",
+              "filing",
+              "prediction"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "prediction_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prediction Id"
+          },
+          "published_at": {
+            "maxLength": 64,
+            "title": "Published At",
+            "type": "string"
+          },
+          "source": {
+            "maxLength": 160,
+            "title": "Source",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "pattern": "^https?://",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "published_at",
+          "source"
+        ],
+        "title": "ResearchChange",
+        "type": "object"
+      },
+      "ResearchChanges": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchChange"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "unavailable": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "unavailable"
+        ],
+        "title": "ResearchChanges",
+        "type": "object"
+      },
+      "ResearchHit": {
+        "properties": {
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "message_index": {
+            "title": "Message Index",
+            "type": "integer"
+          },
+          "prediction_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Prediction Ids",
+            "type": "array"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Id"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "snippet": {
+            "title": "Snippet",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Symbols",
+            "type": "array"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "tracking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchTracking"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "session_id",
+          "message_id",
+          "message_index",
+          "run_id",
+          "role",
+          "title",
+          "question",
+          "snippet",
+          "timestamp",
+          "symbols",
+          "status",
+          "report_id",
+          "tracking",
+          "prediction_ids"
+        ],
+        "title": "ResearchHit",
+        "type": "object"
+      },
       "ResearchImage": {
         "properties": {
           "data_url": {
@@ -2965,6 +3305,85 @@
           "data_url"
         ],
         "title": "ResearchImage",
+        "type": "object"
+      },
+      "ResearchPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchHit"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ResearchPage",
+        "type": "object"
+      },
+      "ResearchTracking": {
+        "properties": {
+          "focus": {
+            "title": "Focus",
+            "type": "string"
+          },
+          "later": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Later",
+            "type": "array"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "read": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Read",
+            "type": "array"
+          },
+          "saved": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchChange"
+            },
+            "title": "Saved",
+            "type": "array"
+          },
+          "since": {
+            "title": "Since",
+            "type": "integer"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "symbol",
+          "focus",
+          "since",
+          "paused",
+          "read",
+          "later"
+        ],
+        "title": "ResearchTracking",
         "type": "object"
       },
       "ReviewFinding": {
@@ -3561,6 +3980,74 @@
         "title": "TimeRangeContext",
         "type": "object"
       },
+      "TrackingRequest": {
+        "properties": {
+          "action": {
+            "enum": [
+              "follow",
+              "pause",
+              "resume",
+              "cancel",
+              "read",
+              "later"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event"
+          },
+          "focus": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "symbol": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "pattern": "^[a-zA-Z0-9^][a-zA-Z0-9.^=-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbol"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "TrackingRequest",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -4042,6 +4529,150 @@
         ]
       }
     },
+    "/api/conversations/changes": {
+      "get": {
+        "operationId": "research_changes_api_conversations_changes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": true,
+            "schema": {
+              "maxLength": 32,
+              "minLength": 1,
+              "pattern": "^[a-zA-Z0-9^][a-zA-Z0-9.^=-]*$",
+              "title": "Symbol",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchChanges"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Research Changes",
+        "tags": [
+          "Conversations"
+        ]
+      }
+    },
+    "/api/conversations/search": {
+      "get": {
+        "operationId": "search_conversations_api_conversations_search_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 256,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "symbol",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 32,
+              "title": "Symbol",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 32,
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "tracked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Tracked",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Cursor",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Conversations",
+        "tags": [
+          "Conversations"
+        ]
+      }
+    },
     "/api/conversations/{session_id}": {
       "delete": {
         "operationId": "delete_conversation_api_conversations__session_id__delete",
@@ -4237,6 +4868,65 @@
           }
         },
         "summary": "Delete Conversation Message Endpoint",
+        "tags": [
+          "Conversations"
+        ]
+      }
+    },
+    "/api/conversations/{session_id}/messages/{message_id}/tracking": {
+      "patch": {
+        "operationId": "update_tracking_api_conversations__session_id__messages__message_id__tracking_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Tracking",
         "tags": [
           "Conversations"
         ]
@@ -5285,6 +5975,40 @@
           },
           {
             "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
@@ -5654,6 +6378,17 @@
               "maximum": 500,
               "minimum": 1,
               "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
               "type": "integer"
             }
           }

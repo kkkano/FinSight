@@ -12,7 +12,7 @@ import { SharedReportPage } from './pages/SharedReportPage';
 import { TrackRecordPage } from './pages/TrackRecordPage';
 import { buildAnonymousSessionId, useStore } from './store/useStore';
 import { safeSessionStorageGet, safeSessionStorageSet } from './store/storage';
-import { useDashboardStore } from './store/dashboardStore';
+import { applyChatHandoff, restoreGuestHandoff } from './hooks/useChatHandoff';
 import { resolveProtectedRouteAccess } from './auth/access';
 
 const WELCOME_GATE_KEY = 'finsight-welcome-gate-passed';
@@ -39,49 +39,31 @@ function ChatRoute() {
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const reportId = searchParams.get('report_id') || null;
-  const [initialHandoff] = useState(() => ({
-    draft: searchParams.get('prompt') || null,
-    symbol: searchParams.get('context_symbol') || null,
-  }));
-  const consumedRef = useRef(false);
-
+  const consumedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (consumedRef.current) return;
-    const { draft, symbol } = initialHandoff;
-    if (!draft && !symbol) return;
-    consumedRef.current = true;
-
-    const normalizedSymbol = String(symbol ?? '').trim().toUpperCase();
-    if (normalizedSymbol) {
-      const dashboard = useDashboardStore.getState();
-      if (dashboard.activeAsset?.symbol !== normalizedSymbol) {
-        dashboard.setActiveAsset({
-          symbol: normalizedSymbol,
-          display_name: normalizedSymbol,
-          type: dashboard.activeAsset?.type ?? 'equity',
-        });
-      }
+    const params = new URLSearchParams(location.search);
+    if (consumedRef.current === location.key) return;
+    const id = params.get('handoff');
+    const draft = params.get('prompt') || '';
+    const symbol = params.get('context_symbol') || undefined;
+    if (!id && !draft && !symbol) return;
+    consumedRef.current = location.key;
+    const handoff = id ? restoreGuestHandoff(id) : null;
+    if (handoff || draft || symbol) {
+      applyChatHandoff(handoff ?? { draft, activeSymbol: symbol, sourceView: 'dashboard' });
     }
-
-    const next = new URLSearchParams(location.search);
-    next.delete('prompt');
-    next.delete('context_symbol');
-    navigate(
-      { pathname: location.pathname, search: next.toString() ? `?${next.toString()}` : '', hash: location.hash },
-      { replace: true },
-    );
-  }, [initialHandoff, location.hash, location.pathname, location.search, navigate]);
+    for (const name of ['handoff', 'prompt', 'context_symbol']) params.delete(name);
+    navigate({ pathname: '/chat', search: params.toString() }, { replace: true });
+  }, [location.key, location.search, navigate]);
 
   return (
     <WorkspaceShell
       view="chat"
       dashboardSymbol={null}
       initialReportId={reportId}
-      initialChatDraft={initialHandoff.draft}
       navigateToChat={() => navigate('/chat')}
       navigateToDashboard={(symbol) => navigate(`/dashboard/${encodeURIComponent(symbol)}`)}
       navigateToHistory={() => navigate('/history')}
-      navigateToToday={() => navigate('/today')}
     />
   );
 }
@@ -96,7 +78,6 @@ function DashboardRoute() {
       navigateToChat={() => navigate('/chat')}
       navigateToDashboard={(nextSymbol) => navigate(`/dashboard/${encodeURIComponent(nextSymbol)}`)}
       navigateToHistory={() => navigate('/history')}
-      navigateToToday={() => navigate('/today')}
     />
   );
 }
@@ -110,43 +91,8 @@ function HistoryRoute() {
       navigateToChat={() => navigate('/chat')}
       navigateToDashboard={(nextSymbol) => navigate(`/dashboard/${encodeURIComponent(nextSymbol)}`)}
       navigateToHistory={() => navigate('/history')}
-      navigateToToday={() => navigate('/today')}
     />
   );
-}
-
-function TodayRoute() {
-  const navigate = useNavigate();
-  return (
-    <WorkspaceShell
-      view="today"
-      dashboardSymbol={null}
-      navigateToChat={() => navigate('/chat')}
-      navigateToDashboard={(nextSymbol) => navigate(`/dashboard/${encodeURIComponent(nextSymbol)}`)}
-      navigateToHistory={() => navigate('/history')}
-      navigateToToday={() => navigate('/today')}
-    />
-  );
-}
-
-function EntryGuard({ children }: { children: ReactElement }) {
-  const authIdentity = useStore((state) => state.authIdentity);
-  const location = useLocation();
-  const hash = String(location.hash || '').toLowerCase();
-  const searchParams = new URLSearchParams(location.search);
-
-  const isAuthCallback =
-    hash.includes('access_token=')
-    || hash.includes('type=magiclink')
-    || hash.includes('type=recovery')
-    || searchParams.has('code');
-
-  if (isAuthCallback || authIdentity?.userId) return children;
-
-  if (hasWelcomeGatePassed()) return children;
-
-  const from = `${location.pathname}${location.search}`;
-  return <Navigate to={`/welcome?from=${encodeURIComponent(from)}`} replace />;
 }
 
 function AuthenticatedGuard({ children }: { children: ReactElement }) {
@@ -164,18 +110,21 @@ function AuthenticatedGuard({ children }: { children: ReactElement }) {
 
 function RootRedirect() {
   const location = useLocation();
+  const owner = useStore((state) => state.authIdentity?.userId);
+  const mode = useStore((state) => state.entryMode);
+  if (mode === 'pending') return null;
   const symbol = new URLSearchParams(location.search).get('symbol')?.trim();
   if (symbol) {
     return <Navigate to={`/dashboard/${encodeURIComponent(symbol)}${location.search}`} replace />;
   }
-  return <Navigate to={{ pathname: '/today', search: '' }} replace />;
+  return <Navigate to={owner ? '/chat' : hasWelcomeGatePassed() ? '/dashboard/GOOGL' : '/welcome'} replace />;
 }
 
 function UnknownRouteRedirect() {
   const authIdentity = useStore((state) => state.authIdentity);
   const entryMode = useStore((state) => state.entryMode);
   if (entryMode === 'pending') return null;
-  return <Navigate to={authIdentity?.userId ? '/today' : '/welcome'} replace />;
+  return <Navigate to={authIdentity?.userId ? '/chat' : '/welcome'} replace />;
 }
 
 function WelcomeRoute() {
@@ -288,14 +237,14 @@ function App() {
         <Route path="/" element={<RootRedirect />} />
         <Route path="/welcome" element={<WelcomeRoute />} />
         <Route path="/share/r/:token" element={<SharedReportPage />} />
-        <Route path="/today" element={<EntryGuard><TodayRoute /></EntryGuard>} />
+        <Route path="/today" element={<Navigate to="/dashboard" replace />} />
         <Route path="/chat" element={<AuthenticatedGuard><ChatRoute /></AuthenticatedGuard>} />
         <Route path="/history" element={<AuthenticatedGuard><HistoryRoute /></AuthenticatedGuard>} />
-        <Route path="/dashboard/:symbol?" element={<EntryGuard><DashboardRoute /></EntryGuard>} />
+        <Route path="/dashboard/:symbol?" element={<DashboardRoute />} />
         <Route path="*" element={<UnknownRouteRedirect />} />
       </Routes>
 
-      <CommandPalette isOpen={isCommandPaletteOpen} onClose={handleCloseCommandPalette} />
+      <CommandPalette key={ownerId ?? 'guest'} isOpen={isCommandPaletteOpen} onClose={handleCloseCommandPalette} />
     </ToastProvider>
   );
 }

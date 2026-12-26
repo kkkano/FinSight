@@ -202,9 +202,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        # Production default uses the HTTPS API domain to avoid mixed-content blocks.
-        # Empty means same-origin through nginx; set an absolute URL only for
-        # an explicitly separate API host.
+        # 默认由 Nginx 同源代理，使用独立 API 域名时填写 HTTPS 地址。
         VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
         # Version the Service Worker URL with the immutable deployment image tag.
         FRONTEND_BUILD_ID: ${FRONTEND_IMAGE_TAG:-${IMAGE_TAG:-local}}

@@ -5,15 +5,12 @@ import { apiClient } from '../api/client';
 import { StreamRequestError } from '../api/http';
 import type { ChatContext, SSECallbacks, SendMessageBody } from '../api/client';
 import { useToast } from '../components/ui';
-import { useDashboardStore } from '../store/dashboardStore';
 import { useStore } from '../store/useStore';
 import { parseServerContextUsage, useContextUsageStore } from '../store/contextUsage';
 import { ModelSelectionRequiredError } from '../store/modelSelection';
 import { zh } from '../locales/zh';
 import type { AgentLogSource, ChatRequestSnapshot, Message, ReportIR, ThinkingStep } from '../types';
 import type { ChatImageInput, ReviewRevisionRequest } from '../types/runtime';
-import { injectChartMarkers, shouldGenerateChart } from '../utils/chartIntent';
-import { extractTicker, extractTickers } from '../utils/ticker';
 import { hasUnselectedSkillCommand, MAX_SELECTED_SKILLS } from '../utils/skillCommands';
 import { isValidHistoryMessage } from '../utils/chatHistory';
 import { answerForReview, applyResearchEvent, emptyResearchStream, hasMissingSources, publicResearchBlocks, researchFailureMessage, researchQualityMessage, researchText, useRuntimeMemory } from '../store/researchStream';
@@ -125,20 +122,21 @@ function requestHistory(messages: Message[], retryIndex: number, retryMessage?: 
 function dashboardContext(requestSessionId: string) {
   const pendingHandoff = useStore.getState().takePendingChatHandoffContext(requestSessionId);
   const context: ChatContext = {};
-  const dashboard = useDashboardStore.getState();
-  if (dashboard.activeAsset?.symbol) {
-    context.active_symbol = dashboard.activeAsset.symbol;
+  if (pendingHandoff?.activeSymbol) {
+    context.active_symbol = pendingHandoff.activeSymbol;
     context.view = 'chat';
   }
   if (pendingHandoff?.sessionId === requestSessionId) {
     context.source_view = pendingHandoff.sourceView;
+    if (pendingHandoff.reference) context.research_ref = pendingHandoff.reference;
     if (pendingHandoff.sourceTab) context.source_tab = pendingHandoff.sourceTab;
     if (pendingHandoff.selectedMetric) context.selected_metric = pendingHandoff.selectedMetric;
     if (pendingHandoff.timeRange) context.time_range = pendingHandoff.timeRange;
     if (pendingHandoff.dataRefs?.length) context.data_refs = pendingHandoff.dataRefs;
   }
-  if (dashboard.activeSelections.length === 1) context.selection = dashboard.activeSelections[0];
-  if (dashboard.activeSelections.length > 1) context.selections = dashboard.activeSelections;
+  const selections = pendingHandoff?.selections ?? [];
+  if (selections.length === 1) context.selection = selections[0];
+  if (selections.length > 1) context.selections = selections;
   return Object.keys(context).length ? structuredClone(context) : undefined;
 }
 
@@ -172,9 +170,10 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
     }
 
     const reviewRevision = previousRequest?.reviewRevision ?? opts.reviewRevision;
-    const guessedTicker = reviewRevision ? null : extractTicker(userMsgContent);
+    const pending = retryMessageId || reviewRevision ? undefined : initialState.pendingChatHandoffContextBySession[requestSessionId];
+    const selectedTicker = reviewRevision ? null : previousRequest?.context?.active_symbol || pending?.activeSymbol;
 
-    if (guessedTicker) initialState.setTicker(guessedTicker);
+    if (selectedTicker) initialState.setTicker(selectedTicker);
     if (!retryMessageId) initialState.setDraft('');
     const resumeFromRunId = reviewRevision?.source_run_id ?? opts.resumeFromRunId ?? (retryMessageId && retryMessage?.runId && !retryMessage.isLoading
       && (retryMessage.error || ['failed', 'interrupted', 'persistence_failed', 'cancelled'].includes(retryMessage.runStatus || ''))
@@ -277,10 +276,19 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
     const recoveryController = new AbortController();
     streamController.signal.addEventListener('abort', () => recoveryController.abort(), { once: true });
     const requestStartedAt = Date.now();
+    const started = performance.now();
+    const samples = new Set<string>();
+    const measure = (stage: 'progress' | 'answer' | 'complete' | 'saved') => {
+      if (samples.has(stage)) return;
+      samples.add(stage);
+      performance.measure?.(`finsight.${outputMode}.${stage}`, { start: started });
+    };
     const confirmAnswerSaved = async (persistenceStatus?: string) => {
-      if (persistenceStatus === 'saved' || persistenceStatus === 'ephemeral') return;
+      if (persistenceStatus === 'saved') return measure('saved');
+      if (persistenceStatus === 'ephemeral') return;
       if (isRequestSessionActive()) useStore.getState().setStatus(zh.chat.savingAnswer);
       const saved = persistenceStatus === 'failed' ? false : await useStore.getState().flushConversationSync(requestSessionId);
+      if (saved) measure('saved');
       if (!saved && isRequestSessionActive()) {
         toast({ type: 'warning', title: zh.chat.answerSaveFailedTitle, message: zh.chat.answerSaveFailedMessage });
       }
@@ -407,7 +415,12 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
             const next = applyResearchEvent(runtimeState, event);
             if (next === runtimeState) return;
             runtimeState = next;
+            if (event.type === 'activity.updated' || event.type === 'plan.updated') measure('progress');
+            if (!samples.has('answer') && next.blocks.some((block) =>
+              (block.kind === 'text' && block.content.trim() || block.kind === 'artifact')
+              && block.content_phase !== 'progress')) measure('answer');
             if (event.type === 'answer.completed') {
+              measure('complete');
               answerCompleted = true;
               if (contentFlushTimer) clearTimeout(contentFlushTimer);
               contentFlushTimer = null;
@@ -429,10 +442,12 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
             const safeToken = typeof token === 'string' ? token : JSON.stringify(token);
             if (safeToken) {
               fullContent += safeToken;
+              if (safeToken.trim()) measure('answer');
             }
             scheduleContentUpdate();
           },
           onToolStart: (name) => {
+            measure('progress');
             const current = useStore.getState();
             if (isRequestSessionActive()) current.setStatus(zh.chat.callingTool(name));
             current.addAgentLog({
@@ -532,12 +547,19 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
                   notifyCompactionFallback();
                 }
               }
-              const nextFocus = meta?.current_focus || report?.ticker || guessedTicker || null;
+              if (!cancelled && !deliveryFailed) {
+                measure('answer');
+                if (!partial) measure('complete');
+              }
+              const nextFocus = meta?.current_focus || meta?.assistant_message?.tickers?.[0] || report?.ticker?.split(',')[0]?.trim() || selectedTicker;
               if (nextFocus && isRequestSessionActive()) useStore.getState().setTicker(nextFocus);
               const compactionCheckpoint = (meta?.assistant_message?.compaction_checkpoint ?? meta?.compaction_checkpoint) as Message['compactionCheckpoint'] | undefined;
               updateScopedMessage(aiMsgId, {
                 id: canonicalId,
                 content: fullContent,
+                tickers: meta?.assistant_message?.tickers ?? meta?.tickers,
+                followups: meta?.assistant_message?.followups ?? meta?.followups,
+                researchRef: meta?.assistant_message?.research_ref ?? requestSnapshot.context?.research_ref,
                 isLoading: false,
                 runStatus: saveFailed ? 'persistence_failed' : meta?.run_status || (partial ? 'partial' : 'completed'),
                 error: deliveryFailed ? failureMessage : undefined,
@@ -567,29 +589,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
                   ? meta.degradation_message : zh.chat.degradedMessage });
               }
 
-              // 5. 文本先落定，图表异步补挂。
-              if (!runtimeTextStarted && !Array.isArray(meta?.assistant_message?.blocks ?? meta?.blocks)
-                  && !deliveryFailed && !cancelled) void (async () => {
-                let patched = fullContent;
-                try {
-                  const chartInfo = await shouldGenerateChart(userMsgContent, nextFocus || initialState.currentTicker || null);
-                  const tickers = chartInfo.tickers.length ? chartInfo.tickers : extractTickers(userMsgContent);
-                  const forceMulti = tickers.length > 1;
-                  if (chartInfo.chartType || forceMulti) {
-                    const withMarkers = injectChartMarkers(patched, tickers, chartInfo.chartType, {
-                      valueMode: chartInfo.valueMode,
-                      period: chartInfo.period,
-                    });
-                    if (withMarkers !== patched && tickers.length === 1 && isRequestSessionActive()) useStore.getState().setTicker(tickers[0]);
-                    patched = withMarkers;
-                  }
-                  if (patched !== fullContent) updateScopedMessage(aiMsgId, { content: patched });
-                } catch (error) {
-                  console.warn('chart enrichment skipped:', error);
-                }
-            })();
-
-            if (isRequestSessionActive()) useStore.getState().setStatus(null);
+              if (isRequestSessionActive()) useStore.getState().setStatus(null);
             })();
           },
           onError: (error, meta) => {
@@ -684,6 +684,11 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
         return;
       }
       const failure = error instanceof ModelSelectionRequiredError ? {error_code:'model_selection_required'} : error;
+      if (!retryMessageId && !reviewRevision && !fullContent && !samples.size && isRequestSessionActive()
+        && initialState.authIdentity?.userId === useStore.getState().authIdentity?.userId && !useStore.getState().draft) {
+        initialState.setDraft(userMsgContent);
+        if (pending) initialState.setPendingChatHandoffContext(requestSessionId, pending);
+      }
       const message = researchFailureMessage(failure, zh.chat.networkRequestFailed);
       thinkingSteps = [...thinkingSteps, { stage: 'error', eventType: 'error', message, timestamp: new Date().toISOString(),
         result: {error_code:error instanceof StreamRequestError ? error.code : error instanceof ModelSelectionRequiredError ? 'model_selection_required' : undefined,

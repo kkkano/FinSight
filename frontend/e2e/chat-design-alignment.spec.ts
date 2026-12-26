@@ -158,7 +158,7 @@ for (const dark of [false, true]) for (const narrow of [false, true]) {
       await page.getByTestId('mobile-sidebar-toggle').click();
       await expect(page.getByTestId('sidebar')).toBeVisible();
     }
-    await page.getByTestId('sidebar-nav-history').click();
+    await page.getByTestId('sidebar-all-research').click();
     await expect(page.getByLabel('搜索对话')).toBeVisible();
     await expect(page.getByTestId('history-conversation')).toHaveCount(1);
     await screenshot('history');

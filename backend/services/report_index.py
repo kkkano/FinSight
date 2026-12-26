@@ -307,6 +307,7 @@ class ReportIndexStore:
         source_type: str | None = None,
         include_blocked: bool = False,
         limit: int = 50,
+        offset: int = 0,
         user_id: str | None = None,
     ) -> list[dict[str, Any]]:
         owner = _report_owner(session_id, user_id) if session_id else str(user_id or "").strip()
@@ -317,22 +318,24 @@ class ReportIndexStore:
             where.append("session_id=:session_id")
         params: dict[str, Any] = {"user_id": owner, "session_id": session_id}
         if ticker:
-            where.append("ticker=:ticker")
-            params["ticker"] = ticker
+            where.append("(upper(ticker)=:ticker OR :ticker = ANY(string_to_array(replace(upper(ticker),' ',''),',')))")
+            params["ticker"] = ticker.strip().upper()
         if query:
-            where.append("(title ILIKE :query OR summary ILIKE :query OR ticker ILIKE :query)")
-            params["query"] = f"%{query.strip()}%"
+            where.append("(strpos(lower(title),lower(:query)) > 0 OR strpos(lower(summary),lower(:query)) > 0 "
+                         "OR strpos(lower(ticker),lower(:query)) > 0)")
+            params["query"] = query.strip()
         if source_type:
             where.append("source_type=:source_type")
             params["source_type"] = source_type.strip()
         if not include_blocked:
             where.append("publishable=true")
         params["limit"] = max(1, min(500, int(limit)))
+        params["offset"] = max(0, int(offset))
         with self._engine.connect() as conn:
             rows = conn.execute(
                 text(
                     "SELECT * FROM reports WHERE " + " AND ".join(where) +
-                    " ORDER BY generated_at DESC NULLS LAST,created_at DESC LIMIT :limit"
+                    " ORDER BY generated_at DESC NULLS LAST,created_at DESC,report_id DESC LIMIT :limit OFFSET :offset"
                 ),
                 params,
             ).mappings().all()

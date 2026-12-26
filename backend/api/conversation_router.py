@@ -4,9 +4,9 @@ import asyncio
 import inspect
 from dataclasses import dataclass
 import os
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from backend.api.schemas import ChatMessage
 from backend.services.conversation_store import ConversationVersionConflict
@@ -17,6 +17,61 @@ class CompactConversationRequest(BaseModel):
     history: list[ChatMessage] | None = None
     expected_version: int | None = None
     model_config = {"extra": "ignore"}
+
+
+class ResearchChange(BaseModel):
+    id: str = Field(min_length=1, max_length=512)
+    kind: Literal["news", "filing", "prediction"]
+    title: str = Field(min_length=1, max_length=500)
+    published_at: str = Field(max_length=64)
+    source: str = Field(max_length=160)
+    url: str | None = Field(None, pattern=r"^https?://", max_length=2048)
+    prediction_id: str | None = Field(None, max_length=64)
+
+
+class ResearchChanges(BaseModel):
+    items: list[ResearchChange]
+    unavailable: list[str]
+
+
+class TrackingRequest(BaseModel):
+    action: Literal["follow", "pause", "resume", "cancel", "read", "later"]
+    symbol: str | None = Field(None, max_length=32, pattern=r"^[a-zA-Z0-9^][a-zA-Z0-9.^=-]*$")
+    focus: str | None = Field(None, max_length=500)
+    event: str | None = Field(None, max_length=512)
+    snapshot: ResearchChange | None = None
+
+
+class ResearchTracking(BaseModel):
+    symbol: str
+    focus: str
+    since: int
+    paused: bool
+    read: list[str]
+    later: list[str]
+    saved: list[ResearchChange] = Field(default_factory=list)
+
+
+class ResearchHit(BaseModel):
+    session_id: str
+    message_id: str | None
+    message_index: int
+    run_id: str | None
+    role: Literal["user", "assistant"]
+    title: str
+    question: str
+    snippet: str
+    timestamp: int
+    symbols: list[str]
+    status: str
+    report_id: str | None
+    tracking: ResearchTracking | None
+    prediction_ids: list[str]
+
+
+class ResearchPage(BaseModel):
+    items: list[ResearchHit]
+    next_cursor: int | None
 
 
 def _accepts_kwarg(fn: Any, name: str) -> bool:
@@ -41,6 +96,8 @@ class ConversationRouterDeps:
     delete_conversation_message: Callable[[str, str, str], dict[str, Any] | None] | None = None
     save_compaction_checkpoint: Callable[[str, str, dict[str, Any], str], dict[str, Any] | None] | None = None
     check_user_quota: Callable[[str], None] | None = None
+    search_research: Callable[..., dict] | None = None
+    track_research: Callable[..., dict | None] | None = None
 
 
 def _context_summary(session_id: str, manager: Any) -> dict[str, Any]:
@@ -223,6 +280,42 @@ def create_conversation_router(deps: ConversationRouterDeps) -> APIRouter:
                 record=record,
             ),
         }
+
+    @router.get("/api/conversations/search", response_model=ResearchPage)
+    async def search_conversations(
+        request: Request, q: str = Query("", max_length=256), symbol: str = Query("", max_length=32),
+        status: str = Query("", max_length=32), tracked: bool = False,
+        cursor: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100),
+    ):
+        owner = _authenticated_user(request)
+        filters = dict(q=q, symbol=symbol, status=status, tracked=tracked, cursor=cursor, limit=limit)
+        if deps.search_research:
+            return await asyncio.to_thread(deps.search_research, owner, **filters)
+        from backend.services.research_library import search_research
+        records = await asyncio.to_thread(deps.list_conversation_records, owner) if deps.list_conversation_records else []
+        return search_research(records, owner, **filters)
+
+    @router.get("/api/conversations/changes", response_model=ResearchChanges)
+    async def research_changes(request: Request, symbol: str = Query(
+        min_length=1, max_length=32, pattern=r"^[a-zA-Z0-9^][a-zA-Z0-9.^=-]*$",
+    )):
+        from backend.services.research_library import load_research_changes
+
+        _authenticated_user(request)
+        return await load_research_changes(symbol.upper())
+
+    @router.patch("/api/conversations/{session_id}/messages/{message_id}/tracking")
+    async def update_tracking(session_id: str, message_id: str, payload: TrackingRequest, request: Request):
+        sid, owner = _owned_session(session_id, request)
+        if not deps.track_research:
+            raise HTTPException(503, detail="跟踪服务暂不可用")
+        try:
+            tracking = await asyncio.to_thread(deps.track_research, owner, sid, message_id, payload.model_dump())
+        except LookupError as exc:
+            raise HTTPException(404, detail="找不到所选研究") from exc
+        except ValueError as exc:
+            raise HTTPException(422, detail=str(exc)) from exc
+        return {"tracking": tracking}
 
     @router.get("/api/conversations/{session_id}")
     async def get_conversation(session_id: str, request: Request):

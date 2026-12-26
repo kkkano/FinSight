@@ -8,6 +8,7 @@ import {
 } from '../api/domains/predictions';
 import { apiClient } from '../api/client';
 import { useStore } from '../store/useStore';
+import type { MessageRef } from './useResearchLibrary';
 
 export const PREDICTION_POLL_INTERVAL_MS = 1_500;
 export const PREDICTION_POLL_BUDGET_MS = 185_000;
@@ -89,7 +90,9 @@ export function usePredictionGeneration(
   onSucceeded?: (predictionId: string) => void,
 ) {
   const [state, setState] = useState<PredictionGenerationState>(INITIAL_STATE);
+  const [reused, setReused] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
+  const pendingRunId = useRef<string | null>(null);
   const onSucceededRef = useRef(onSucceeded);
   const userId = useStore((store) => store.authIdentity?.userId);
   const normalizedSymbol = symbol.trim().toUpperCase();
@@ -102,24 +105,35 @@ export function usePredictionGeneration(
   const reset = useCallback(() => {
     controllerRef.current?.abort();
     controllerRef.current = null;
+    pendingRunId.current = null;
     setState(INITIAL_STATE);
+    setReused(false);
   }, []);
 
-  const rememberRun = useCallback((run: PredictionRunView) => {
+  const rememberRun = useCallback((runId: string | null) => {
+    const previous = pendingRunId.current;
+    pendingRunId.current = runId;
     try {
-      if (TERMINAL_STATUSES.has(run.status)) localStorage.removeItem(storageKey);
-      else localStorage.setItem(storageKey, run.id);
+      if (runId) localStorage.setItem(storageKey, runId);
+      else if (localStorage.getItem(storageKey) === previous) localStorage.removeItem(storageKey);
     } catch {
       // 存储不可用时仍可以在当前页面追踪该运行。
     }
   }, [storageKey]);
 
+  const handleFailure = useCallback((error: unknown) => {
+    const failure = toPredictionFailure(error);
+    if (failure.status === 404 || failure.code === 'prediction_run_not_found') rememberRun(null);
+    const phase = pendingRunId.current ? 'timed_out' : 'failed';
+    setState((previous) => ({ ...previous, phase, failure }));
+  }, [rememberRun]);
+
   const followRun = useCallback(async (initialRun: PredictionRunView, controller: AbortController) => {
-    rememberRun(initialRun);
+    rememberRun(TERMINAL_STATUSES.has(initialRun.status) ? null : initialRun.id);
     setState({ phase: 'polling', run: initialRun, failure: null });
     const run = await pollPredictionRun(initialRun, { signal: controller.signal });
     if (controller.signal.aborted) return null;
-    rememberRun(run);
+    if (TERMINAL_STATUSES.has(run.status)) rememberRun(null);
     if (!TERMINAL_STATUSES.has(run.status)) {
       setState({ phase: 'timed_out', run, failure: {
         code: 'prediction_status_timeout', message: '还没收到最终结果，可以刷新查看进度。', status: null,
@@ -134,21 +148,29 @@ export function usePredictionGeneration(
   }, [rememberRun]);
 
   const resume = useCallback(async () => {
-    let runId: string | null;
-    try { runId = localStorage.getItem(storageKey); } catch { return null; }
-    if (!runId || !userId) return null;
+    let runId = pendingRunId.current;
+    if (!runId) {
+      try { runId = localStorage.getItem(storageKey); } catch { return null; }
+    }
+    if (!runId || !userId || useStore.getState().authIdentity?.userId !== userId) return null;
+    pendingRunId.current = runId;
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
+    setState((previous) => ({ ...previous, phase: 'polling', failure: null }));
     try {
       const run = await apiClient.getPredictionRun(runId, controller.signal);
       if (controller.signal.aborted) return null;
+      if (run.id !== runId || run.symbol !== normalizedSymbol) {
+        rememberRun(null);
+        throw new Error('任务与当前标的不一致，请重新选择。');
+      }
       return await followRun(run, controller);
     } catch (error) {
-      if (!controller.signal.aborted) setState((previous) => ({ ...previous, phase: 'failed', failure: toPredictionFailure(error) }));
+      if (!controller.signal.aborted) handleFailure(error);
       return null;
     }
-  }, [followRun, storageKey, userId]);
+  }, [followRun, handleFailure, normalizedSymbol, rememberRun, storageKey, userId]);
 
   useEffect(() => {
     reset();
@@ -156,8 +178,8 @@ export function usePredictionGeneration(
     return reset;
   }, [reset, resume]);
 
-  const generate = useCallback(async () => {
-    if (!normalizedSymbol) return null;
+  const generate = useCallback(async (reference?: MessageRef) => {
+    if (!normalizedSymbol || !userId || useStore.getState().authIdentity?.userId !== userId) return null;
 
     controllerRef.current?.abort();
     const controller = new AbortController();
@@ -165,19 +187,20 @@ export function usePredictionGeneration(
     setState({ phase: 'submitting', run: null, failure: null });
 
     try {
-      const created = await apiClient.generatePrediction(normalizedSymbol, controller.signal);
+      const created = await apiClient.generatePrediction(normalizedSymbol, controller.signal, reference);
       if (controller.signal.aborted) return null;
-
+      setReused(created.idempotent_reuse);
       return await followRun(created.run, controller);
     } catch (error) {
       if (controller.signal.aborted) return null;
-      setState((previous) => ({ ...previous, phase: 'failed', failure: toPredictionFailure(error) }));
+      handleFailure(error);
       return null;
     }
-  }, [normalizedSymbol, followRun]);
+  }, [normalizedSymbol, followRun, handleFailure, userId]);
 
   return {
     ...state,
+    reused: reused || state.run?.provider_attempts === 0 && state.phase === 'succeeded',
     generate,
     resume,
     reset,

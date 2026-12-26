@@ -1,8 +1,14 @@
 # RAG 评估指南
 
-评估合同创建于 2026-10-03；当前接线与执行规范校准于 2026-11-14，历史实测保留原日期和范围。
+评估合同创建于 2026-10-03；当前接线与执行规范校准于 2026-12-26，历史实测保留原日期和范围。
 
-RAG 存储为 PostgreSQL + pgvector；代码默认词法检索，可显式选择托管 embedding/rerank 或独立私网 local-ml worker。评估必须分别记录语义检索、词法降级及显式 CI hash 配置，不能把三者的通过结果互相替代。`ready=true` 可能只代表持久词法检索可用，必须同时检查 `semantic_ready/lexical_ready`。新研究运行时尚未部署，旧 RAG 结果不替代 M3/M4 或 48 项最终验收。
+RAG 存储为 PostgreSQL + pgvector；代码默认词法检索，可显式选择托管 embedding/rerank 或独立私网 local-ml worker。评估必须分别记录语义检索、词法降级及显式 CI hash 配置，不能把三者的通过结果互相替代。`ready=true` 可能只代表持久词法检索可用，必须同时检查 `semantic_ready/lexical_ready`。每次评估记录实际 `embedding_model`、`vector_dim` 和 `fallback_reason`，研究质量与产品验收分别留证。
+
+## 对话检索与跟踪回归
+
+「全部研究」的正文、报告和预测使用业务库字段查询。验证中间轮次、精确记录 ID、归档删除、账号切换、跟踪状态与迟到快照时，执行 `test_conversation_router.py`、`test_research_run_postgres.py`、`test_report_directory_postgres.py` 和 `test_prediction_service_postgres.py`。这些用例与知识检索的召回率、排序、引用和延迟分别报告。
+
+CI 第四阶段按内存和真实 PostgreSQL 分别运行 `run_retrieval_eval.py --gate`。同时读取两个 `gate_summary.json`，核对实际后端、样本数、向量身份和漂移判定。请求 `bge-m3` 时若模型加载失败且实际记录为 `hash`，结论须标注降级。另用非超级用户验证研究消息的 FORCE RLS。命令以 [CI 工作流](../.github/workflows/ci.yml) 为准。
 
 ## 指标
 

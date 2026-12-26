@@ -1,3 +1,4 @@
+import { PredictionAction } from '../research/PredictionAction';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, LogIn, RefreshCw, Target } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
@@ -152,6 +153,7 @@ export function PersonalTrackRecordView({ symbol }: { symbol?: string }) {
     {failure ? <div role="alert" className="pb-4 text-sm leading-6 text-t-down">{researchFailureMessage({error_code:failure.code})}{page ? '保留上次加载的记录。' : ''}</div> : null}
     {selected ? <>
       <button type="button" onClick={() => selectRecord(null)} className="mb-4 inline-flex min-h-10 items-center gap-2 text-sm text-t-text2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-t-accent"><ArrowLeft size={16} />返回我的判断</button>
+      <Link className="mb-3 block text-sm text-t-accent" to={`/history?view=predictions&prediction=${encodeURIComponent(selected.prediction.prediction_id)}`}>查看依据与复盘</Link>
       <PersonalPredictionDetail key={selected.prediction.prediction_id} item={selected} />
     </> : <>
       <div className="grid grid-cols-2 gap-3">
@@ -199,6 +201,7 @@ export function RightPanelTrackRecordTab({ symbol, initialView }: { symbol?: str
     <div className="mb-5 grid grid-cols-2 gap-1 rounded-md bg-t-bg p-1" role="tablist" aria-label="战绩账本">
       {([['personal', '我的判断'], ['us20', 'US20 基准']] as const).map(([value, label]) => <button type="button" key={value} role="tab" aria-selected={view === value} onClick={() => { viewSelectedRef.current = true; setView(value); }} className={`min-h-10 rounded px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-t-accent ${view === value ? 'bg-t-hover font-medium text-t-text' : 'text-t-text2 hover:text-t-text'}`}>{label}</button>)}
     </div>
+    {userId && view === 'personal' && normalizedSymbol && <PredictionAction symbol={normalizedSymbol} />}
     {view === 'us20' ? <BenchmarkTrackRecordView shareLink /> : userId ? <PersonalTrackRecordView key={userId} symbol={normalizedSymbol} /> : <div className="py-7 text-sm text-t-text2" data-testid="personal-track-record-login">
       <LogIn size={24} className="mb-3 text-t-text3" />
       <p className="leading-6">登录后查看自己的 AI 判断与复盘结果。</p>

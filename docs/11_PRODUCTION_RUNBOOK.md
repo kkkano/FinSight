@@ -1,8 +1,22 @@
 # FinSight 生产发布 Runbook
 
-更新：2026-12-24。发布身份与本次验证范围以首表为准。
+更新于 2026-12-26。发布身份、本轮候选和验收范围以首表为准。历史发布按各自日期与版本追溯。
 
-## 当前发布状态（2026-12-24）
+## 当前发布状态（2026-12-26）
+
+| 范围 | 核对结果 |
+|---|---|
+| 生产与候选回退点 | `finsight-current` 与公网 `app-version.json` 均指向 `session-ux-budget-20261224-7df89118`。应用基线 `7df89118` 与核对时的 GitHub `main` 一致。保留该发布目录、安全配置与配套镜像，切换前重新确认实际目标。 |
+| 运行实例 | backend `b32229e8b102`、frontend `301621ab5ed4`、PostgreSQL `8ed3192326bb`、dispatcher `e955027f4a83` 均 healthy。dispatcher 引用 job `adc24d76a7ab`，watchdog `f507214809a5` 运行中。五个常驻容器重启次数均为 0，均无 OOM。数据库 revision `20261003_0006`。 |
+| 只读盘点 | 公网 `/readyz` 返回 200，`ready=true`、`failed_components=[]`。生产 Compose 配置校验通过。11:41 UTC 根分区使用率 77.9%，可用 6.97 GiB，物理可用 988 MiB。研究表 1 条 `running` 的租约已过期，有效运行租约 0，排队或运行中的个人预测 0。切换前重查容量与任务。 |
+| 线上参数 | 强制认证。研究、简报与报告预算分别为 600、600、900 秒，根运行全站及单用户并发上限均为 10，累计 token 上限为 0。个人预测生成与结果核对已启用，结果核对间隔 1440 分钟。 |
+| [对话优先候选](plans/2026-12-26_conversation_first_research_product_plan.md) | 本地工作树，基于 `7df89118`。对话首页、全局搜索、研究续接、持续跟踪、自选行情、个人预测与按 ID 复盘。历史数据使用已有 JSONB 和关联字段，迁移 head 为 `20261003_0006`。待提交、推送、核对云端 CI 和生成正式镜像。 |
+| 本地回归 | 后端与评测测试 2652 通过、51 跳过、覆盖率 81.97%。检索及部署合同等 67 通过。OpenAPI 快照、生成类型、合同清单与 27 个冻结文件摘要一致。前端 89 个文件共 670 项单测通过，Lint、生产依赖审计、类型检查与构建通过。Chrome 全量 143 通过、0 跳过。修复同源地址和慢请求取消后复测 19 项全部通过。 |
+| 本地生产构建 | Chrome 加载带版本号的静态构建，接入本机 API 同源代理。验证访客、旧 `/today`、登录回跳、公司图标、行情与手机宽度刷新。Service Worker 已接管页面时，慢行情请求随页面取消，刷新可完成。Compose 模板启用全部 profile 解析到 7 个服务。 |
+| 隔离数据验证 | PostgreSQL 16.16 / pgvector 0.8.7。五组集成测试 35 通过、1 项需普通角色。使用无 BYPASSRLS 的非超级用户运行研究持久化套件 13 通过，覆盖该项。补充预测和报告组 3 通过。范围有重叠。内存 hash/96 与 PostgreSQL bge-m3/1024 各 8 题，质量与漂移门禁均通过。 |
+| 正式发布待验 | 见第 3、6、7、8、11 节。当前本机缺强认证、业务库及受信行情联调配置，独立测试库仅用于验证数据合同。冻结语料与评分配置、候选 Linux 镜像和真实账号验收需在具备条件的环境完成。生产观察从实际切换起算。 |
+
+### 历史生产发布（2026-12-24，`41d3799a`）
 
 | 范围 | 当前事实 |
 |---|---|
@@ -19,7 +33,7 @@
 |---|---|
 | 历史版本 | `hotfix-compute-20261223-a1ec489b`（提交 `a1ec489b`，前端 `509e84926a96` + `compute-job` `b359ad2c299d`）、`quick-query-fix-20261223-d0cc3c66`（提交 `d0cc3c66`，后端 `1d3dcace4370`、前端 `c6b189cecea7`）、`visual-open-data-20261223-65a5ed38`（提交 `65a5ed38`，后端 `14d6b35e4742`、前端 `79e86593a083`）与 `welcome-dashboard-20261219-1e569b00`（提交 `1e569b00`，后端 `89c16ef72b45`、前端 `85ad88ebc2a3`），均保留为回滚点 |
 
-下列记录是其标注日期的历史事实。当前发布身份和验收状态以本表及最终回执为准。
+下列记录按原日期和当时的发布身份保存。当前状态见文首。
 
 ## 历史恢复与发布状态（2026-11-14）
 
@@ -120,7 +134,7 @@ flowchart TB
 | 核心数据库 | `FINSIGHT_POSTGRES_DSN` 与 PostgreSQL 用户/库配置；实际 migration head 匹配镜像，生产不使用内存存储 fallback |
 | 原生研究 | `FINSIGHT_AGENT_API_BASE/MODEL/API_KEY`；唯一研究实现，模型通过真实原生工具预检，用户显式选择不静默改用系统模型 |
 | 研究模型档位 | 已知模型按官方支持的推理强度显示。新模型可在 `FINSIGHT_AGENT_MODEL_EFFORTS='{"my-model":["low","high"]}'` 中登记其精确 ID 和官方支持的 `reasoning_effort` 值，重启后端生效；未选档位默认由供应商决定 |
-| 预算与并发 | `FINSIGHT_AGENT_TOKEN_BUDGET` 默认 160000，设为 0 并重启后端可关闭单轮研究累计 token 上限。模型窗口、最大输出、超时、轮数、并发、供应商 RPM/TPM 及独立预测预算继续生效 |
+| 预算与并发 | `FINSIGHT_AGENT_TOKEN_BUDGET` 默认值为 0，表示关闭单轮研究累计 token 上限。配置正值并重启后端可启用上限。模型窗口、最大输出、超时、轮数、并发、供应商 RPM/TPM 及独立预测预算继续生效 |
 | 持久辅助目录 | `FINSIGHT_ARTIFACT_DIR`、`FINSIGHT_ACTION_STORE`、`FINSIGHT_RUNTIME_QUOTA_DB` 位于 backend_data；owner/session/run 与过期边界不变 |
 | RAG 存储 | `RAG_V2_BACKEND=postgres`、`RAG_V2_ALLOW_MEMORY_FALLBACK=false`；生产文档、索引状态、向量 identity 一致 |
 | 研究快照 | 原生 checkpoint、review/revision 与终态保存于既有权威消息 JSON；本次不新建运行时表，旧图 checkpoint 仅保留历史数据用途 |
@@ -187,7 +201,7 @@ compute `/health` 分别报告 `ready/error/available_memory_mb/job_memory_mb/ca
 
 ### 原生预算与网络边界
 
-本轮研究/brief 300 秒、报告 600 秒，分别使用 FINSIGHT_RUN_TIMEOUT_SECONDS/FINSIGHT_RUN_TIMEOUT_BRIEF_SECONDS/FINSIGHT_RUN_TIMEOUT_REPORT_SECONDS；未配置新名时兼容原预算名称。主模型、专业角色、压缩和有界补交共享本轮 token/配额与累计截止时间，核查最多 90 秒且服务集成受剩余收尾时间限制。
+运行时按 `FINSIGHT_RUN_TIMEOUT_SECONDS`、`FINSIGHT_RUN_TIMEOUT_BRIEF_SECONDS`、`FINSIGHT_RUN_TIMEOUT_REPORT_SECONDS` 分别控制研究、简报和报告。服务器模板为 600、600、900 秒，实际配置见首表。缺少新名时兼容旧预算名称。主模型、专业角色、压缩和有界补交共享本轮配额与累计截止时间。核查最多 90 秒，受剩余收尾时间限制。
 
 `backend/analysis_worker/finsight.py` 随 compute job 镜像交付，提供 drawdown_episodes、consecutive_declines、moving_averages、series_statistics、compare_series、financial_ratios、valuation_scenarios；财务纯函数由同镜像的 financial_math.py 提供。新增库与 frames 注入需要匹配的新 job 镜像，旧 compute healthy 不证明已经包含这些函数。API 或 dispatcher 单独重启不更新旧 job 镜像。线上已于 `hotfix-compute-20261223-a1ec489b`（`b359ad2c299d`）更新至最新 `backend/analysis_worker/` 并完成 `backend -> dispatcher -> job` 实测验收。
 
@@ -209,6 +223,36 @@ Git 提交发布可用精确 commit SHA；用户明确授权发布未提交实�
 
 验证分类至少包括前后端回归、真实 PostgreSQL、隔离 Docker、浏览器和真实模型任务。测试数量有重叠时不相加，候选构建/export smoke 和服务器 prepared 状态不能代替正式启动或完整答案验收。
 
+### 从工作区提交候选
+
+先核对本次文件清单与 `git status --short -uall`。候选需包含新增的研究服务、前端组件、测试、七个公司图标、产品计划和 README 配图。根目录 `test-results/`、`tmp/`、本机配置和生成的 `dist/` 排除在提交之外。确认已授权提交及推送后，在本地候选分支使用已复核的逐行相对路径清单。以下示例的清单位于本地 `tmp/candidate-files.txt`。
+
+```bash
+git status --short --branch -uall
+git add --dry-run --pathspec-from-file=tmp/candidate-files.txt
+git add --pathspec-from-file=tmp/candidate-files.txt
+git diff --cached --check
+git diff --cached --stat
+git diff --cached --name-status
+```
+
+核对暂存内容与发布范围一致后提交。从当前分支推送到同名远端分支，向 `main` 发起 PR。每条命令成功后继续，若基线或清单发生变化，重新核对差异及受影响的门禁。
+
+```bash
+git commit -m "feat: 以对话组织持续研究、行情与个人预测"
+git push -u origin HEAD
+git rev-parse HEAD
+```
+
+### 云端工作流与准入
+
+[FinSight CI](../.github/workflows/ci.yml) 在分支 push 和 PR 上运行。核对目标 SHA 的八阶段结果和 `release-evidence-<sha>`，合并后以最终 `main` SHA 及其构建为准。CI 归档验证产物，生产切换由发布人按第 4 至 9 节执行。[夜间检索](../.github/workflows/retrieval-nightly.yml) 单独调度。
+
+1. 前端 Lint。后端与评测测试覆盖率下限 75%。运行检索、RAG 和部署合同测试。
+2. 使用 PostgreSQL 16/pgvector 执行持久化合同与非超级用户 RLS，核对两份 `gate_summary.json` 中的真实模型、维度、降级原因、质量与漂移。
+3. 前端单测、重新生成 API 类型与差异检查、生产依赖审计、构建、Playwright 和证据归档。CI 使用 Python 3.11 与 Node.js 26。本轮本地使用 Python 3.12 与 Node.js 24，另在归档副本以 Node.js 26.15.1 执行干净安装、类型生成与生产构建。
+4. 按[质量评测说明](../tests/agent_eval/README.md)与[产品计划第 6 节](plans/2026-12-26_conversation_first_research_product_plan.md#6-对话质量评测)绑定最终源码、真实模型、资料与预算。先验证 12 题和六个产品场景，再完成运行时变更对应的 60 题配对、独立评分及 M4。将失败和未测条件写入发布记录。
+
 ## 4. 服务器目录、预检与清理
 
 当前 Compose 项目固定为 `finsight`，防止 release 目录变化生成新项目和空数据库卷。
@@ -225,7 +269,7 @@ Git 提交发布可用精确 commit SHA；用户明确授权发布未提交实�
 
 每次操作先记录当前容器实际镜像、Compose labels、发布目录/软链接、持久卷、活跃研究、资源和回滚点。使用明确 `-p finsight`、release 的 `--env-file` 与 `-f docker-compose.yml`；不要输出完整 Compose 展开配置，它可能含密钥。
 
-以下是配置校验形式，`FINSIGHT_RELEASE_DIR` 须预先设为已经核对的精确 release 绝对路径。文档核对不访问生产配置、不重跑启动或回滚；compute 为可选 profile，只有实际部署它时另行启用。
+以下是配置校验形式，`FINSIGHT_RELEASE_DIR` 须预先设为已经核对的精确 release 绝对路径。只输出配置校验的退出状态。按现场启用的 profile 校验，部署了隔离计算时加入 `--profile compute`。
 
 ```bash
 docker compose -p finsight \
@@ -265,6 +309,51 @@ Alembic 迁移先在隔离库验证旧 revision 到镜像 head、事务失败回
 
 前端可独立设置 `FRONTEND_IMAGE_TAG`，并保持后端 `IMAGE_TAG` 与实际运行镜像一致。后端、前端、watchdog 和 compute 版本分别以本次发布记录核对；后续独立打补丁仍逐项核对源码、镜像与 build_id，不由一端推断另一端。
 
+### 对话优先候选的部署入口
+
+构建机用已通过验收的提交导出源码，验证归档和冻结文件摘要。`RELEASE_SHA` 取最终提交完整 SHA。解包到全新目录，使用独立的构建配置，只提供构建所需的公开前端参数和所选镜像标签。前端使用 `frontend/` 上下文，API 与可选推理镜像使用根目录上下文。根目录的 `.dockerignore` 排除前端源码和演示，前端最终镜像只复制 `dist/` 和 Nginx 配置。
+
+```bash
+git archive --format=tar.gz --output="source-${RELEASE_SHA}.tar.gz" "${RELEASE_SHA:?}"
+sha256sum "source-${RELEASE_SHA}.tar.gz"
+```
+
+为 `BACKEND_IMAGE_TAG` 和 `FRONTEND_IMAGE_TAG` 指定包含此次 SHA 的新标签。核对前端认证项目、回调和 API 来源。`FRONTEND_BUILD_ID` 由 Compose 从前端标签传入。分别固定 `IMAGE_TAG` 与 `COMPUTE_IMAGE_TAG` 到已核对的配套服务，防止 watchdog 或计算任务错误继承新标签。以下构建命令从解包后的根目录执行。
+
+```bash
+docker compose -p finsight --env-file .env.server -f docker-compose.yml config --quiet
+docker compose -p finsight --env-file .env.server -f docker-compose.yml build backend frontend
+docker compose -p finsight --env-file .env.server -f docker-compose.yml config --images
+```
+
+在隔离环境验证镜像启动、登录、真实研究和计算任务，记录镜像 ID、源码与镜像包摘要。将已核对的镜像导入服务器，为新 release 关联独立的安全配置。确认备份已实际恢复演练，数据库与镜像均为 `20261003_0006` 时跳过迁移。在切换窗口复核有效研究租约 `status='running' AND lease_expires_at>now()` 与个人预测队列，等待在途任务完成。过期研究由既有恢复流程处理。
+
+以下命令在服务器上逐步执行。`FINSIGHT_RELEASE_DIR` 指向新的已核验目录，`--wait` 等待容器健康。任一步失败即停止后续切换，按第 9 节恢复。后端更换容器导致旧 Nginx 的上游地址失效时，检查服务名解析并在核对配置后重载代理，再复测同源就绪。
+
+```bash
+release_compose() {
+  docker compose -p finsight --env-file "${FINSIGHT_RELEASE_DIR:?}/.env.server" \
+    -f "$FINSIGHT_RELEASE_DIR/docker-compose.yml" --profile compute --profile predictions "$@"
+}
+release_compose config --quiet
+release_compose config --images
+release_compose up -d --no-build --no-deps --wait backend
+curl -fsS http://127.0.0.1:8000/readyz
+curl -fsS http://127.0.0.1:5173/readyz
+```
+
+两处均返回 `ready=true` 且 `failed_components=[]` 后切换前端。
+
+```bash
+release_compose up -d --no-build --no-deps --wait frontend
+release_compose ps
+curl -fsS https://finsight-ai.chat/readyz
+curl -fsS https://api.finsight-ai.chat/readyz
+curl -fsS https://finsight-ai.chat/app-version.json
+```
+
+确认构建号与镜像 ID 命中候选，完成第 7、8 节的首轮检查，再原子切换 `finsight-current`，记录实际解析路径、回退目标、时间和发布回执。涉及后台任务或存储的额外操作单独核准。
+
 ## 7. 真实 canary 与交付验收
 
 必须区分公开只读、服务器内部、开发 fixtures 与真实登录用户检查。真实 canary 使用隔离用户和有效 Supabase 身份；JWT/API key 通过安全配置读取，不写日志或命令历史。没有既有内部 API key或认证不可用时，不临时绕过鉴权、伪造 owner 或把内部函数烟测当作 HTTP 研究通过。
@@ -287,9 +376,14 @@ Alembic 迁移先在隔离库验证旧 revision 到镜像 head、事务失败回
 
 ## 8. 前端与观察期
 
-真实账号验证 Today 的个人数据隔离、Dashboard 真实来源/时间、Prediction 覆盖与空态、Ask AI handoff、Chat/History 恢复、只读分享与个人/US20 战绩分离；桌面/移动、明暗主题、未完成 Markdown、图表、停止/追加/确认/续研分别验收。GitHub 入口按 provider 配置显示，入口/回调实现不代表 OAuth 服务可用。
+按[产品计划 T01–T18](plans/2026-12-26_conversation_first_research_product_plan.md#71-关键任务)保留真实用户证据。桌面和手机分别检查键盘、明暗主题、草稿、运行中更新保护与旧版缓存切换。
 
-核对前端镜像与 `app-version.json`，HTML/版本/Service Worker 缓存策略；生成中不自动重载。旧客户端可由用户使用 `/api/client-recovery` 修复，只清本站 SW/页面缓存，不清用户 localStorage、Cookie、模型设置或会话。
+- 访客从 `/welcome` 进入 `/dashboard/GOOGL`，登录后恢复行情草稿。已登录从 `/` 进入 `/chat`，旧 `/today` 到 `/dashboard`。检查旧 `?symbol=`、报告与分享链接。用浏览器核对认证、行情和研究流的请求域名。`VITE_API_BASE_URL` 留空时应走当前站点，独立域名须与构建配置一致。
+- 提问、追加、停止、确认、选区追问、换股后查找前一条回答。用全局搜索定位原消息并重开，核对图表、引用、版本、保存终态和账号隔离。
+- 在两个设备验证跟踪、已读、稍后与取消。前台会话摘要和跟踪清单约 60 秒查一次，披露、报道与关联预测约 5 分钟查一次。按披露时间和真实来源核对新证据，主动发起对照。
+- 个人日线预测须确认后生成，检查同日复用、任务恢复、原回答关联、跨交易日结果和指定 ID 复盘。核对 `/history?view=predictions`、`/track-record?scope=personal&ticker=AAPL` 登录回跳与公开 `/track-record` 数据归属。
+
+核对前端镜像与 `app-version.json`，并检查 HTML、版本文件与 Service Worker 缓存策略。让已接管页面的 Service Worker 保持启用，在多条行情请求尚未返回时刷新，核对已取消请求释放连接，导航和字体可加载。生成中保护当前回答与草稿。旧客户端可由用户使用 `/api/client-recovery` 修复，只清本站 SW 和页面缓存，保留 localStorage、Cookie、模型设置和会话。
 
 健康发布后持续在 T+0、30m、2h、6h、12h、24h记录脱敏状态、错误、provider、LLM usage、Monitor I/O、物理内存/swap、磁盘和迁移 revision。目标延续既有 SLO：warm Dashboard p95 ≤2.5s、cold ≤8s，Prediction p95 ≤45s；Chat 首段 p95 ≤15s；原完成 p95 ≤90s 仅保留为历史性能参考，当前按用户要求以回答质量为主、耗时如实观测；参考 Prediction 成功率 ≥95%，无 lease 时 Monitor I/O 为0。报告/复杂任务与降级单列，不能以增加超时宣称达到目标。
 
@@ -324,7 +418,7 @@ Alembic 迁移先在隔离库验证旧 revision 到镜像 head、事务失败回
 
 当前仍为一个 API 进程/副本。额度租约、操作收据和 US20 公开账本的 SQLite 路径必须可写且持久化；增加副本前须提供 limits/actions/prediction_store 共享存储、全站额度与执行任务路由。多副本迁移作为条件性工作项，不直接打开 workers 或新增 PostgreSQL 表。
 
-本地协议测试与浏览器夹具不构成真实模型质量或线上验收。固定题集的同资料回放对比、M4 注错/误报评测、唯一计划第 12 节的 48 条产品验收及稳定观察分别留证。代码中 M4 已默认接入；历史 45 秒预算的 Terra 24 条合成配对核查与独立 Sol 语义评审已完成，不能据此推定所有真实金融问题均已验收。
+协议回放、浏览器样例和真实模型验收各自保留结果。核对同资料回放、M4 注错与误报、[既有 48 项验收定义](../tests/agent_eval/acceptance_cases.json)、[本次产品验收](plans/2026-12-26_conversation_first_research_product_plan.md#7-验收矩阵与命令)以及稳定观察。历史 Terra 24 条合成配对和独立 Sol 语义评审使用 45 秒预算，本轮按实际源码和配置重测。
 
 正式发布使用已经核对源码的前端和后端镜像；后端须重启以加载新配置域。模型额度、来源配置、冻结回归及现有持久数据需按发布前检查逐项确认。
 
@@ -335,6 +429,7 @@ Alembic 迁移先在隔离库验证旧 revision 到镜像 head、事务失败回
 | M3 | 双方完整 60 题、输入/源码/模型/预算绑定、独立 120 份评分、分组质量差值和耗时观察；旧失败与 partial 独立保留 |
 | M4 | 当前源码、90 秒核查预算、新 24 条正确/注错配对与独立 Sol 裁定；检出、误报、不可用和非盲评限制 |
 | 发布 | 新配套清单及远端 receipt、fresh inventory、实际服务 image ID、前端 build ID、配置匹配与兼容回滚点 |
+| 产品 T01–T18 | 对话、行情、跟踪、旧入口和个人预测逐场景记录账号、设备、时间与结果。核对旧数据和跨交易日结果 |
 | 48 项产品验收 | 原始输入、真实请求/运行与页面证据、逐项独立结论；明确受控、线上、未测和条件分支 |
 | 持久交付 | 同源 SSE、正文/核查/修订保存、刷新/重开、同 run 幂等及跨 owner 拒绝 |
 | 持续观察 | 已发生的时间点、健康/错误/用量/资源与回滚条件；未满 24 小时不得写满期通过 |
