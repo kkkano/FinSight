@@ -69,6 +69,47 @@ test('行情与个股页共用自选，切换后读取最新记录', async ({ pa
   expect(items).toEqual([]);
 });
 
+test('侧栏移除自选失败可重试，成功后保留当前个股并同步手机和行情页', async ({ page }) => {
+  await setup(page);
+  const tickers = new Set(['AAPL', 'MSFT', 'NVDA', 'GOOGL', 'TSLA']);
+  let attempts = 0;
+  await page.route('**/api/watchlist**', (route) => {
+    const req = route.request();
+    if (req.method() === 'DELETE') {
+      if (++attempts === 1) return json(route, { detail: '保存失败' }, 503);
+      tickers.delete(new URL(req.url()).pathname.split('/').at(-1)!);
+    }
+    if (req.method() === 'POST') tickers.add(req.postDataJSON().ticker);
+    return json(route, { items: [...tickers].map((ticker) => ({ ticker })) });
+  });
+  await page.goto('/dashboard/MSFT');
+  const sidebar = page.getByTestId('sidebar');
+  const remove = (ticker: string) => sidebar.getByRole('button', { name: `将 ${ticker} 移出自选` });
+  await expect(remove('TSLA')).toHaveCount(0);
+  await remove('MSFT').click();
+  await expect(sidebar.getByRole('alert')).toContainText('移除 MSFT 失败');
+  await remove('MSFT').press('Enter');
+  await expect(remove('MSFT')).toHaveCount(0);
+  await expect(sidebar.getByRole('alert')).toHaveCount(0);
+  await expect(remove('TSLA')).toBeVisible();
+  await expect(page).toHaveURL('/dashboard/MSFT');
+  await expect(page.getByRole('button', { name: '加入自选', exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.reload();
+  await page.getByTestId('mobile-sidebar-toggle').click();
+  await expect(remove('TSLA')).toBeVisible();
+  await expect(remove('MSFT')).toHaveCount(0);
+  await expect(remove('AAPL')).toHaveCSS('width', '44px');
+  await remove('AAPL').click();
+  await expect(remove('AAPL')).toHaveCount(0);
+  await expect(sidebar).toBeVisible();
+  await expect(page).toHaveURL('/dashboard/MSFT');
+  await page.getByTestId('sidebar-nav-dashboard').click();
+  await expect(page.getByRole('heading', { name: '我的自选' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'AAPL' })).toHaveCount(0);
+  expect([...tickers]).toEqual(['NVDA', 'GOOGL', 'TSLA']);
+});
+
 test('account report directory includes both sessions and retries the failed selected detail', async ({ page }, testInfo) => {
   await setup(page);
   const indexRequests: URL[] = [];

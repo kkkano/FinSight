@@ -53,7 +53,7 @@ const Sidebar: React.FC<SidebarProps> = ({
   const location = useLocation();
   const navigate = useNavigate();
   const { sessionId, conversationSummaries, chatLoadingBySession, unreadBySession, selectConversation, deleteConversation, startNewChat, authIdentity } = useStore();
-  const { watchlist } = useWatchlist();
+  const { watchlist, mutation: watchlistChange } = useWatchlist();
   const [deleting, setDeleting] = useState<{ sessionId: string; title: string } | null>(null);
   const [recentCollapsed, setRecentCollapsed] = useState(readRecentCollapsed);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({ '7天内': false, '更早': true });
@@ -198,15 +198,27 @@ const Sidebar: React.FC<SidebarProps> = ({
                 const price = quotes[index].data?.data?.data;
                 const pct = price?.change_percent;
                 const selected = location.pathname === `/dashboard/${encodeURIComponent(symbol)}`;
-                return <button key={symbol} type="button" onClick={() => openDashboard(symbol)} title={price?.source_timestamp || quotes[index].data?.data?.as_of || symbol}
-                  aria-current={selected ? 'page' : undefined}
-                  className="flex min-h-10 w-full items-center gap-1.5 rounded-lg px-2 text-[13px] transition-colors hover:bg-t-hover aria-[current=page]:bg-t-accent/10 max-lg:min-h-11">
-                  <span className="flex shrink-0" aria-hidden="true"><TickerLogo symbol={symbol} name={name} size={20} /></span>
-                  <span className="truncate font-medium text-t-text">{symbol}</span>
-                  <span className="num ml-auto text-xs text-t-text2">{typeof price?.price === 'number' && Number.isFinite(price.price) ? price.price.toFixed(2) : '—'}</span>
-                  {typeof pct === 'number' && <span className={`num min-w-[58px] rounded-md px-1 py-1 text-right text-[11.5px] ${pct > 0 ? 'bg-t-up/10 text-t-up' : pct < 0 ? 'bg-t-down/10 text-t-down' : 'text-t-text3'}`}>{pct > 0 ? '+' : ''}{pct.toFixed(2)}%</span>}
-                </button>;
+                const removing = watchlistChange.isPending && watchlistChange.variables.ticker === symbol;
+                const removeLabel = `将 ${symbol} 移出自选`;
+                return <div key={symbol} className={`flex items-center rounded-lg transition-colors ${selected ? 'bg-t-accent/10' : 'hover:bg-t-hover'}`}>
+                  <button type="button" onClick={() => openDashboard(symbol)} title={price?.source_timestamp || quotes[index].data?.data?.as_of || symbol}
+                    aria-current={selected ? 'page' : undefined}
+                    className="flex min-h-10 min-w-0 flex-1 items-center gap-1 rounded-lg py-1 pl-1.5 text-[13px] max-lg:min-h-11 [@media(pointer:coarse)]:min-h-11">
+                    <span className="flex shrink-0" aria-hidden="true"><TickerLogo symbol={symbol} name={name} size={20} /></span>
+                    <span className="max-w-[46%] shrink-0 truncate font-medium text-t-text" title={symbol}>{symbol}</span>
+                    <span className="num ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-1 text-xs text-t-text2">
+                      <span>{typeof price?.price === 'number' && Number.isFinite(price.price) ? price.price.toFixed(2) : '—'}</span>
+                      {typeof pct === 'number' && <span className={`min-w-[52px] rounded-md px-1 py-0.5 text-right text-[11.5px] ${pct > 0 ? 'bg-t-up/10 text-t-up' : pct < 0 ? 'bg-t-down/10 text-t-down' : 'text-t-text3'}`}>{pct > 0 ? '+' : ''}{pct.toFixed(2)}%</span>}
+                    </span>
+                  </button>
+                  <button type="button" aria-label={removeLabel} title={removeLabel} disabled={watchlistChange.isPending}
+                    className="grid size-7 shrink-0 place-items-center rounded-md text-t-text3 hover:bg-fin-danger/10 hover:text-fin-danger focus-visible:text-fin-danger disabled:opacity-50 max-lg:size-11 [@media(pointer:coarse)]:size-11"
+                    onClick={() => watchlistChange.mutate({ ticker: symbol, remove: true })}>
+                    {removing ? <Loader2 size={14} className="animate-spin" /> : <X size={14} />}
+                  </button>
+                </div>;
               })}
+              {stocksOpen && watchlistChange.isError && <p role="alert" className="px-2 py-1 text-xs text-fin-danger">移除 {watchlistChange.variables.ticker} 失败，请重试。</p>}
               {stocksOpen && watchlist.length > stocks.length && <button className="px-3 py-2 text-xs text-t-text3 hover:text-t-accent" onClick={() => openDashboard()}>查看全部自选</button>}
             </section>}
           {authIdentity && Object.entries(drafts).filter(([id, draft]) => draft.trim() && !conversationSummaries.some((item) => item.sessionId === id && item.messageCount)).map(([id, draft]) => (
