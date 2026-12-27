@@ -20,7 +20,6 @@ SELECTION_TOOLS = frozenset({
 # 主 Agent 默认收敛常驻高频核心工具；以下专项/低频工具通过 enable_tools 按需启用，
 # 专业子代理仍按 AGENT_PROFILES 直接拥有各自所需工具。
 DEFERRED_ROOT_TOOLS = frozenset({
-    "data_api_search", "data_api_describe", "data_api_call",
     "get_local_market_filings",
     "get_sec_capital_allocation", "get_sec_risk_factors",
     "get_financial_statements", "get_eps_revisions", "get_earnings_call_transcripts",
