@@ -173,7 +173,7 @@ npm run dev --prefix frontend
 | Agent Loop, Specialists & Tools | [docs/AGENTS_GUIDE.md](docs/AGENTS_GUIDE.md) |
 | SSE Event & Visual Artifact Specs | [docs/execution-event-contract.md](docs/execution-event-contract.md) · [docs/REPORT_CHART_SPEC.md](docs/REPORT_CHART_SPEC.md) |
 | Fact Verification & RAG | [docs/HALLUCINATION_MITIGATION.md](docs/HALLUCINATION_MITIGATION.md) · [docs/05_RAG_ARCHITECTURE.md](docs/05_RAG_ARCHITECTURE.md) |
-| Track Record & Production Runbook | [docs/PREDICTION_TRACK_RECORD.md](docs/PREDICTION_TRACK_RECORD.md) · [docs/11_PRODUCTION_RUNBOOK.md](docs/11_PRODUCTION_RUNBOOK.md) |
+| Production Runbook | [docs/11_PRODUCTION_RUNBOOK.md](docs/11_PRODUCTION_RUNBOOK.md) |
 | Complete Docs Index | [docs/DOCS_INDEX.md](docs/DOCS_INDEX.md) |
 
 ---

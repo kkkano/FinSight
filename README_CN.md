@@ -173,7 +173,7 @@ npm run dev --prefix frontend
 | Agent 循环、专业角色与工具 | [docs/AGENTS_GUIDE.md](docs/AGENTS_GUIDE.md) |
 | SSE 事件与图表/图解规范 | [docs/execution-event-contract.md](docs/execution-event-contract.md) · [docs/REPORT_CHART_SPEC.md](docs/REPORT_CHART_SPEC.md) |
 | 事实核查与 RAG 架构 | [docs/HALLUCINATION_MITIGATION.md](docs/HALLUCINATION_MITIGATION.md) · [docs/05_RAG_ARCHITECTURE.md](docs/05_RAG_ARCHITECTURE.md) |
-| 预测战绩与生产运维手册 | [docs/PREDICTION_TRACK_RECORD.md](docs/PREDICTION_TRACK_RECORD.md) · [docs/11_PRODUCTION_RUNBOOK.md](docs/11_PRODUCTION_RUNBOOK.md) |
+| 生产运维手册 | [docs/11_PRODUCTION_RUNBOOK.md](docs/11_PRODUCTION_RUNBOOK.md) |
 | 完整文档索引 | [docs/DOCS_INDEX.md](docs/DOCS_INDEX.md) |
 
 ---
