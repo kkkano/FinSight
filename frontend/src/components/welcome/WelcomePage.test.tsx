@@ -36,6 +36,8 @@ describe('WelcomePage', () => {
     expect(markup).toContain('示例数据');
     expect(markup).toContain('NVDA · NVIDIA');
     expect(markup).toContain('welcome-plot');
+    expect(markup).toContain('真实财报复核 · AAPL');
+    expect(markup).toContain('role="tablist"');
   });
 
   it('keeps the introduction, login options and read-only market access', () => {

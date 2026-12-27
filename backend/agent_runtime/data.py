@@ -60,6 +60,27 @@ def fact_metadata_preview(metadata: dict) -> dict:
     return result
 
 
+_EXHIBITS_CHUNK_CHARS = 16000
+
+
+def _split_exhibit_chunks(text: str, max_chars: int = _EXHIBITS_CHUNK_CHARS) -> list[str]:
+    """不超过 16,000 字符保持单行；超长公告按换行符自然分片，避免劈断财务表格行。"""
+    if len(text) <= max_chars:
+        return [text]
+    chunks: list[str] = []
+    start = 0
+    total = len(text)
+    while start < total:
+        end = min(total, start + max_chars)
+        if end < total:
+            split_at = text.rfind("\n", start + max_chars // 2, end)
+            if split_at > start:
+                end = split_at + 1
+        chunks.append(text[start:end])
+        start = end
+    return chunks
+
+
 def _rows_with_context(rows: list[dict], payload: dict, table: str | None = None) -> list[dict]:
     context = {key: payload[key] for key in _ROW_CONTEXT if key in payload}
     if table:
@@ -513,7 +534,35 @@ class RunData:
             raise ValueError("dataset_not_found_in_this_run")
         if table is not None and not isinstance(table, str):
             raise DatasetRowsError("dataset_table_invalid", "数据表名称必须是字符串。")
-        if self.records[ref]["tool"] == "run_analysis_code":
+        record = self.records[ref]
+        if table == "exhibits" and record["tool"] in {"get_sec_filings", "get_sec_material_events"}:
+            # 两份长附件合在申报行里可能超出整页预算；超长附件（>16000 字符）按自然换行分片展开，确保后半段分部表可逐片回读。
+            payload = record["output"]
+            filings = payload.get("filings") if isinstance(payload, dict) else None
+            exhibits = []
+            for filing in filings or []:
+                if filing.get("content_read") is not True:
+                    continue
+                for exhibit in filing.get("exhibits") or []:
+                    if exhibit.get("content_read") is not True or not exhibit.get("body"):
+                        continue
+                    chunks = _split_exhibit_chunks(str(exhibit["body"]))
+                    total_chunks = len(chunks)
+                    for idx, chunk in enumerate(chunks):
+                        exhibits.append({
+                            "filing_date": filing.get("filing_date"),
+                            "accession_number": filing.get("accession_number"),
+                            "source_url": exhibit.get("source_url") or exhibit.get("url"),
+                            "chunk_index": idx,
+                            "chunk_count": total_chunks,
+                            "body": chunk,
+                            "body_truncated": bool(exhibit.get("body_truncated")) if idx == total_chunks - 1 else False,
+                            "parent_filing_url": filing.get("filing_url"),
+                        })
+            if not exhibits:
+                raise DatasetRowsError("dataset_table_unavailable", "当前申报中没有已读附件。")
+            return _rows_with_context(exhibits, payload, table)
+        if record["tool"] == "run_analysis_code":
             # 用户代码允许命名结果表，但多张表不能靠字典顺序猜测或混合。
             tables = {}
 
@@ -525,7 +574,7 @@ class RunData:
                         if key not in {"method", "sources", "source_refs", "fact_metadata"}:
                             collect(child, f"{path}.{key}" if path else key, depth + 1)
 
-            collect(self.records[ref]["output"])
+            collect(record["output"])
             if table is not None:
                 if table not in tables:
                     raise DatasetRowsError("dataset_table_unavailable", "找不到指定的数据表，请从 available_tables 选择。", available_tables=list(tables))
@@ -567,7 +616,7 @@ class RunData:
                         if rows:
                             return _rows_with_context(rows, value)
             return []
-        return find(self.records[ref]["output"])
+        return find(record["output"])
 
     def source_refs(self, data_ref: str) -> list[str]:
         """按首次访问顺序收集来源，共享祖先只展开一次。"""

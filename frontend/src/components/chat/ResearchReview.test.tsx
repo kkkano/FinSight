@@ -27,6 +27,7 @@ const review: ResearchReview = { status: 'completed', review_id: 'review-1', ver
   findings: [{ quote: '**10.25 美元**[1]', issue: '价格与报价不符', evidence: '报价记录为 10.5 美元', suggestion: '更正价格' }],
   coverage: [{ requirement: '走势图', met: false }] };
 const original: Message = { id: 'original-answer', runId: 'original-run', role: 'assistant', content: answer, timestamp: 2,
+  tickers: ['AAPL'],
   blocks: [{ id: 'answer', kind: 'text', content: answer, revision: 0 }, { id: review.review_id, kind: 'review', review, revision: 1 }],
   evidence_pool: [{ source_id: '1', title: '报价', url: 'https://fixture.invalid/quote' }] };
 
@@ -143,6 +144,28 @@ describe('只读核查显示与修订请求', () => {
       { id: 'interrupted', kind: 'review', review: interrupted, revision: 1 }] });
     expect(html).toContain('继续核查');
     expect(html).not.toContain('review_timeout');
+  });
+
+  it('does not render a redundant supplement button below partial answers', () => {
+    const markup = renderMessage({ ...original, missingSources: true, answerStatus: 'partial' });
+    expect(markup).not.toContain('补取缺失资料');
+  });
+
+  it('links only confirmed structured tickers and explicit symbols instead of uppercase abbreviations like GPU or PC', () => {
+    const techAnswer = '英伟达（NVDA）最初以 PC 和 GPU 起家，GAAP 口径下的 FCF 强劲，参考 $MSFT 与 0700.HK。';
+    const markup = renderMessage({
+      ...original,
+      tickers: ['NVDA'],
+      content: techAnswer,
+      blocks: [{ id: 'answer', kind: 'text', content: techAnswer, revision: 0 }],
+    });
+    expect(markup).toContain('/dashboard/NVDA');
+    expect(markup).toContain('/dashboard/MSFT');
+    expect(markup).toContain('/dashboard/0700.HK');
+    expect(markup).not.toContain('/dashboard/GPU');
+    expect(markup).not.toContain('/dashboard/PC');
+    expect(markup).not.toContain('/dashboard/GAAP');
+    expect(markup).not.toContain('/dashboard/FCF');
   });
 
   it('sends a follow-up using the saved run and preserves the previous response', async () => {

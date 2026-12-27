@@ -1,4 +1,4 @@
-import { ArrowRight, Mail, Moon, Sun } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Mail, Moon, Sun } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { buildApiUrl } from '../../config/runtime';
@@ -22,30 +22,132 @@ const sampleCurve = `
   1268 9 S1293 3 1306 4
 `;
 
+const AAPL_Q2_SEC_URL = 'https://www.sec.gov/Archives/edgar/data/320193/000032019324000067/a8-kex991q2202403302024.htm';
+const AAPL_Q3_SEC_URL = 'https://www.sec.gov/Archives/edgar/data/320193/000032019324000080/a8-kex991q3202406292024.htm';
+
 function MarketPreview() {
+  const [tab, setTab] = useState<'market' | 'review'>('market');
+  const [stage, setStage] = useState<'q2' | 'q3'>('q3');
+
   return (
-    <figure className="welcome-preview" aria-label="英伟达行情和财报核验示例">
+    <figure
+      className="welcome-preview"
+      aria-label={tab === 'market' ? '英伟达行情和财报核验示例' : '苹果真实历史财报跨季复核案例'}
+    >
       <figcaption className="welcome-window-bar">
         <i /><i /><i />
-        <span>示例数据</span>
-      </figcaption>
-      <div className="welcome-chart">
-        <div className="welcome-preview-head">
-          <h2>NVDA · NVIDIA</h2>
-          <span>[Q3 10-Q 已核验]</span>
+        <div className="welcome-preview-tabs" role="tablist" aria-label="示例视图切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'market'}
+            className={tab === 'market' ? 'is-active' : undefined}
+            onClick={() => setTab('market')}
+          >
+            行情示例
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'review'}
+            className={tab === 'review' ? 'is-active' : undefined}
+            onClick={() => setTab('review')}
+          >
+            真实财报复核 · AAPL
+          </button>
         </div>
-        <p className="welcome-quote">$142.80 <span>+3.45%</span></p>
-        <svg className="welcome-plot" viewBox="0 0 1306 192" preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="welcome-shade" x1="0" y1="0" x2="0" y2="1">
-              <stop stopColor="currentColor" stopOpacity=".23" />
-              <stop offset="1" stopColor="currentColor" stopOpacity=".018" />
-            </linearGradient>
-          </defs>
-          <path d={`${sampleCurve} V192 H0 Z`} fill="url(#welcome-shade)" />
-          <path d={sampleCurve} fill="none" stroke="currentColor" strokeWidth="4" />
-        </svg>
-      </div>
+        <span>{tab === 'market' ? '示例数据' : 'SEC 真实披露'}</span>
+      </figcaption>
+      {tab === 'market' ? (
+        <div className="welcome-chart">
+          <div className="welcome-preview-head">
+            <h2>NVDA · NVIDIA</h2>
+            <span>[Q3 10-Q 已核验]</span>
+          </div>
+          <p className="welcome-quote">$142.80 <span>+3.45%</span></p>
+          <svg className="welcome-plot" viewBox="0 0 1306 192" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="welcome-shade" x1="0" y1="0" x2="0" y2="1">
+                <stop stopColor="currentColor" stopOpacity=".23" />
+                <stop offset="1" stopColor="currentColor" stopOpacity=".018" />
+              </linearGradient>
+            </defs>
+            <path d={`${sampleCurve} V192 H0 Z`} fill="url(#welcome-shade)" />
+            <path d={sampleCurve} fill="none" stroke="currentColor" strokeWidth="4" />
+          </svg>
+        </div>
+      ) : (
+        <div className="welcome-review-case" role="tabpanel" aria-label="苹果真实历史财报复核">
+          <div className="welcome-review-top">
+            <div>
+              <h2>AAPL · 服务收入能否抵消硬件下滑？</h2>
+              <p className="welcome-review-meta">免登录只读复核案例 · 单位：亿美元（单季度同比，取自苹果官方 SEC Exhibit 99.1）</p>
+            </div>
+            <div className="welcome-review-steps" role="group" aria-label="复核时间点">
+              <button
+                type="button"
+                className={stage === 'q2' ? 'is-active' : undefined}
+                aria-pressed={stage === 'q2'}
+                onClick={() => setStage('q2')}
+              >
+                2024-05 · Q2 原判断
+              </button>
+              <button
+                type="button"
+                className={stage === 'q3' ? 'is-active' : undefined}
+                aria-pressed={stage === 'q3'}
+                onClick={() => setStage('q3')}
+              >
+                2024-08 · Q3 新财报复核
+              </button>
+            </div>
+          </div>
+
+          {stage === 'q2' ? (
+            <div className="welcome-review-body">
+              <p className="welcome-review-verdict">
+                <strong>上次判断（FY2024 Q2）：不能完全抵消。</strong>
+                产品收入同比 <strong>−70.43 亿</strong>，服务收入同比 <strong>+29.60 亿</strong>，仅填补缺口的 <strong>42.0%</strong>，总营收仍同比 <strong>−40.83 亿（−4.3%）</strong>。
+              </p>
+              <div className="welcome-review-metrics">
+                <div><span>产品同比</span><strong>−70.43 亿</strong></div>
+                <div><span>服务同比</span><strong className="is-up">+29.60 亿</strong></div>
+                <div><span>服务填补比例</span><strong>42.0%</strong></div>
+                <div><span>总营收同比</span><strong>−40.83 亿</strong></div>
+              </div>
+              <p className="welcome-review-next">
+                <strong>待验证条件：</strong>下季核对产品收入能否转正，以及增长是否来自单一品类反弹。
+              </p>
+            </div>
+          ) : (
+            <div className="welcome-review-body">
+              <p className="welcome-review-verdict">
+                <strong>新财报修正（FY2024 Q3）：产品表面转正，但高度依赖 iPad。</strong>
+                总营收同比转增 <strong>+39.80 亿</strong>（服务占 <strong>75.4%</strong>），产品合计 <strong>+9.80 亿</strong>；但拆到子品类，iPad 单项贡献 <strong>+13.71 亿</strong>，<strong>剔除 iPad 后其余产品合计仍同比 −3.91 亿</strong>。
+              </p>
+              <div className="welcome-review-metrics">
+                <div><span>Q3 产品同比</span><strong className="is-up">+9.80 亿</strong></div>
+                <div><span>iPad 单项增量</span><strong className="is-up">+13.71 亿</strong></div>
+                <div><span>剔除 iPad 其余产品</span><strong>−3.91 亿</strong></div>
+                <div><span>Q2→Q3 改善最大</span><strong>iPhone (+49.98 亿)</strong></div>
+              </div>
+              <p className="welcome-review-next">
+                <strong>下次验证：</strong>iPad 增长能否延续，以及 iPhone（当季 −3.73 亿）能否真正转正。
+              </p>
+            </div>
+          )}
+
+          <div className="welcome-review-sources">
+            <span>原始披露核对：</span>
+            <a href={AAPL_Q2_SEC_URL} target="_blank" rel="noreferrer">
+              FY2024 Q2 8-K 附件 99.1 <ArrowUpRight size={13} />
+            </a>
+            <a href={AAPL_Q3_SEC_URL} target="_blank" rel="noreferrer">
+              FY2024 Q3 8-K 附件 99.1 <ArrowUpRight size={13} />
+            </a>
+          </div>
+        </div>
+      )}
     </figure>
   );
 }

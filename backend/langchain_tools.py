@@ -221,6 +221,9 @@ class LocalFilingsInput(BaseModel):
     time_scope: Optional[dict[str, Any]] = None
 
 
+_SEC_FILED_THROUGH_DESCRIPTION = "历史查询的资料截止日，按 SEC 申报日筛选（YYYY-MM-DD，含当日），范围限于 filings.recent。"
+
+
 class SecFilingsInput(BaseModel):
     """SEC filing lookup inputs."""
 
@@ -231,6 +234,7 @@ class SecFilingsInput(BaseModel):
     )
     limit: int = Field(default=12, ge=1, le=50, description="Maximum filing rows to return")
     include_content: bool = Field(default=False, description="读取最新年报/季报业务正文或最多6份8-K及每份2份官方附件")
+    filed_through: str | None = Field(default=None, description=_SEC_FILED_THROUGH_DESCRIPTION)
 
 
 class SecMaterialEventsInput(BaseModel):
@@ -239,6 +243,7 @@ class SecMaterialEventsInput(BaseModel):
     ticker: str = Field(description="US ticker symbol, e.g. 'AAPL'")
     limit: int = Field(default=10, ge=1, le=50, description="Maximum event rows to return")
     include_content: bool = Field(default=False, description="实读最多6份8-K及各2份官方附件，核对已宣布派息等事件")
+    filed_through: str | None = Field(default=None, description=_SEC_FILED_THROUGH_DESCRIPTION)
 
 
 class SecCompanyFactsInput(BaseModel):
@@ -736,26 +741,30 @@ def get_local_market_filings(ticker: str, limit: int = 8, include_financial_fact
 
 
 @tool("get_sec_filings", args_schema=SecFilingsInput, return_direct=False)
-def get_sec_filings(ticker: str, forms: str = "10-K,10-Q,8-K", limit: int = 12, include_content: bool = False) -> str:
-    """Get recent SEC filings for a US ticker from EDGAR submissions."""
+def get_sec_filings(ticker: str, forms: str = "10-K,10-Q,8-K", limit: int = 12,
+                    include_content: bool = False, filed_through: str | None = None) -> str:
+    """查询美股 SEC 申报。历史问题用 filed_through 限定申报日，用 include_content 读取正文及业绩附件。"""
 
     if not callable(_get_sec_filings):
         return "get_sec_filings unavailable: backend.tools function not found"
     try:
-        payload = _get_sec_filings(ticker=ticker, forms=forms, limit=limit, include_content=include_content)
+        cutoff = {"filed_through": filed_through} if filed_through is not None else {}
+        payload = _get_sec_filings(ticker=ticker, forms=forms, limit=limit, include_content=include_content, **cutoff)
         return json.dumps(payload, ensure_ascii=False) if isinstance(payload, (dict, list)) else str(payload)
     except Exception as exc:  # pragma: no cover - runtime data issues
         return f"get_sec_filings failed: {exc}"
 
 
 @tool("get_sec_material_events", args_schema=SecMaterialEventsInput, return_direct=False)
-def get_sec_material_events(ticker: str, limit: int = 10, include_content: bool = False) -> str:
-    """Get SEC 8-K material event filings for a US ticker."""
+def get_sec_material_events(ticker: str, limit: int = 10, include_content: bool = False,
+                            filed_through: str | None = None) -> str:
+    """查询美股 SEC 8-K 重大事项。历史问题用 filed_through 限定申报日，用 include_content 读取正文及附件。"""
 
     if not callable(_get_sec_material_events):
         return "get_sec_material_events unavailable: backend.tools function not found"
     try:
-        payload = _get_sec_material_events(ticker=ticker, limit=limit, include_content=include_content)
+        cutoff = {"filed_through": filed_through} if filed_through is not None else {}
+        payload = _get_sec_material_events(ticker=ticker, limit=limit, include_content=include_content, **cutoff)
         return json.dumps(payload, ensure_ascii=False) if isinstance(payload, (dict, list)) else str(payload)
     except Exception as exc:  # pragma: no cover - runtime data issues
         return f"get_sec_material_events failed: {exc}"

@@ -16,6 +16,45 @@
 .answer :global(.prose p) { margin-top: 0; margin-bottom: 14px; }
 .answer :global(.prose p:last-child) { margin-bottom: 0; }
 
+/* 最新一轮常显，历史回答在悬停、键盘聚焦或触屏时显示。 */
+.answerActions { display: flex; align-items: center; gap: 2px; margin-left: -7px; color: var(--t-text-3); transition: opacity .15s; }
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .answerActions { opacity: 0; }
+  .message:last-child .answerActions, .message:hover .answerActions,
+  .answerActions:focus-within, .answerActions:has(:popover-open) { opacity: 1; }
+}
+.answerActions :is(button, a) { display: inline-flex; align-items: center; border-radius: 8px; transition: background-color .15s, color .15s; }
+.answerActions > button { justify-content: center; width: 32px; height: 32px; }
+.answerActions :is(button, a):is(:hover, :focus-visible) { background: var(--t-hover); }
+.answerActions > button:hover, .answerActions:has(:popover-open) > button[popovertarget] { color: var(--t-text); background: var(--t-hover); }
+.answerMenu {
+  width: 174px;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 5px;
+  border: 1px solid var(--t-border);
+  border-radius: 13px;
+  background: var(--t-surface);
+  color: var(--t-text);
+  box-shadow: 0 6px 24px #0002;
+  font-size: 13px;
+}
+@supports (position-area: top span-right) {
+  .answerMenu {
+    inset: auto;
+    margin: 5px 0;
+    position-area: top span-right;
+    position-try-fallbacks: flip-block;
+    justify-self: start;
+  }
+}
+.answerMenu :is(button, a) { display: flex; width: 100%; gap: 10px; padding: 0 11px; min-height: 36px; }
+.answerMenu hr { margin: 4px 6px; border-color: var(--t-line); }
+@media (pointer: coarse) {
+  .answerActions > button { width: 44px; height: 44px; }
+  .answerMenu :is(button, a) { min-height: 44px; }
+}
+
 /* 过程区：一条连续左轨，思考/工具/过程说明共用 */
 .process { display: flex; flex-direction: column; gap: 2px; width: calc(100% - 13px); min-width: 0; max-width: var(--t-chat-max, 780px); align-self: center; margin-left: 13px; padding-left: 14px; border-left: 1px solid var(--t-line-2); }
 .answer > :global(.turn-activity) { margin: 0; }
@@ -234,7 +273,7 @@
 .sourceIcons .sourceIcon + .sourceIcon { margin-left: -6px; }
 
 
-.researchBar, .researchTools, .researchTools button, .sourceFilters, .supplement {
+.researchBar, .researchTools, .researchTools button, .sourceFilters {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -249,7 +288,7 @@
 }
 @keyframes researchPulse { 50% { opacity: .65; } }
 .researchTools { margin-left: auto; }
-.researchTools button, .supplement, .sourceFilters button {
+.researchTools button, .sourceFilters button {
   background: var(--t-surface);
   border: 1px solid var(--t-line);
   border-radius: 8px;
@@ -262,9 +301,8 @@
 .researchTools button, .sourceFilters button { border: none; border-radius: 24px; font-weight: 460; }
 .researchTools button { min-height: 36px; background: transparent; font-size: 13px; }
 .sourceFilters button { background: var(--t-bg-2); }
-.researchTools button:hover, .sourceFilters button:hover, .supplement:hover { background: var(--t-hover); }
+.researchTools button:hover, .sourceFilters button:hover { background: var(--t-hover); }
 .pendingReview { color: var(--t-amber); }
-.supplement { color: rgb(var(--t-accent)); margin-top: 16px; }
 .sourceFilters { margin-bottom: 16px; }
 .sourceFilters button[aria-pressed=true] { color: var(--t-bg); background: var(--t-text); }
 .drawer {
@@ -311,7 +349,6 @@
 }
 
 .answer > .drawer { max-width: min(460px, 100vw); }
-.answer > .supplement { width: fit-content; align-self: flex-start; }
 
 /* 跨轮上下文压缩分隔条 */
 .compactionDivider { width: 100%; max-width: var(--t-chat-max, 780px); margin: 14px auto 18px; }

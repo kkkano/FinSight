@@ -23,13 +23,13 @@
 
 ## Start with a question
 
-After signing in, ask a question in Chat, such as “Can growth in Apple’s services offset a decline in hardware?” Select a table cell or chart interval to follow up. Track the question against a ticker, then open a new filing, news lead or linked prediction update from the home screen. Review the draft before sending it. The new answer links back to the original research.
+After signing in, ask a question in Chat, such as “Can growth in Apple’s services offset a decline in hardware?” Select a table cell or chart interval to follow up. Open **⋯** under the answer, choose **跟踪这个问题** (Track this question), select a ticker and save. When a new filing, news lead or linked prediction appears on the home screen, open the update and review the draft before sending it. The new answer links back to the original research.
 
 | Task | Where to start |
 |---|---|
 | Find an earlier conclusion | Press `Ctrl / ⌘ K` to search the text and reopen a specific turn. All Research also lists reports, tracked questions and personal predictions. |
 | Check the market | Guests can open a public quote from Welcome. Signed-in users can compare two watchlist entries or ask about a specific company metric with its value and date attached. |
-| Review a prediction | Confirm a daily prediction from an answer or a company page. Review its conditions and outcome by ID. The [public US20 benchmark](https://finsight-ai.chat/track-record) has a separate ledger. |
+| Review a prediction | Choose **日线预测** (Daily prediction) from **⋯** under an answer linked to a ticker or start from a company page. Confirm the prediction and review its conditions and outcome by ID. The [public US20 benchmark](https://finsight-ai.chat/track-record) has a separate ledger. |
 
 While visible, the chat home refreshes conversation summaries every minute. Home and Tracking check the tracking list every minute and look for filings, news and linked prediction updates every five minutes. Markets checks quotes every minute and daily prices every five minutes. Source timestamps, close prices, cached values and unavailable feeds are shown where applicable. Stale data is rechecked on return.
 
@@ -173,7 +173,7 @@ npm run dev --prefix frontend
 | Agent Loop, Specialists & Tools | [docs/AGENTS_GUIDE.md](docs/AGENTS_GUIDE.md) |
 | SSE Event & Visual Artifact Specs | [docs/execution-event-contract.md](docs/execution-event-contract.md) · [docs/REPORT_CHART_SPEC.md](docs/REPORT_CHART_SPEC.md) |
 | Fact Verification & RAG | [docs/HALLUCINATION_MITIGATION.md](docs/HALLUCINATION_MITIGATION.md) · [docs/05_RAG_ARCHITECTURE.md](docs/05_RAG_ARCHITECTURE.md) |
-| Track Record & Production Runbook | [docs/PREDICTION_TRACK_RECORD.md](docs/PREDICTION_TRACK_RECORD.md) · [docs/11_PRODUCTION_RUNBOOK.md](docs/11_PRODUCTION_RUNBOOK.md) |
+| Production Runbook | [docs/11_PRODUCTION_RUNBOOK.md](docs/11_PRODUCTION_RUNBOOK.md) |
 | Complete Docs Index | [docs/DOCS_INDEX.md](docs/DOCS_INDEX.md) |
 
 ---

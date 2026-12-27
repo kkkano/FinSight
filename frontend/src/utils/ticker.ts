@@ -49,6 +49,33 @@ export function mergeTickerCandidates(...sources: Array<string[] | undefined>): 
   return merged;
 }
 
+/**
+ * 从正文中仅提取带明确市场格式标记的 ticker（不扫描裸全大写英文词，避免 GPU/PC/FCF/GAAP 等误判）。
+ * 支持：指数（^GSPC）、带交易所后缀代码（0700.HK / 600519.SS）、期货（CL=F）、
+ * 显式美元符（$NVDA / $BRK.B）、常见加密交易对（BTC-USD）及双字母以上股份类别（BRK.B / BRK-B）。
+ */
+export function extractExplicitTickers(text: string): string[] {
+  if (!text || !text.trim()) return [];
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const addTicker = (raw: string) => {
+    const token = String(raw || '').trim().toUpperCase();
+    if (!token || seen.has(token) || !TICKER_PATTERN.test(token)) return;
+    seen.add(token);
+    result.push(token);
+  };
+
+  for (const match of text.matchAll(/\^([A-Za-z]{1,8})\b/g)) addTicker(`^${match[1]}`);
+  for (const match of text.matchAll(/\b(\d{4,6}\.(?:SS|SZ|BJ|HK))\b/gi)) addTicker(match[1]);
+  for (const match of text.matchAll(/\b([A-Za-z]{2,8}-(?:USD|USDT|USDC|EUR|HKD|JPY|GBP|BTC|ETH))\b/g)) addTicker(match[1]);
+  for (const match of text.matchAll(/\b([A-Za-z]{1,4}=F)\b/g)) addTicker(match[1]);
+  for (const match of text.matchAll(/\$([A-Za-z]{1,6}(?:[.-][A-Za-z]{1,2})?)\b/g)) addTicker(match[1]);
+  for (const match of text.matchAll(/\b([A-Z]{2,5}[.-][A-Z])\b/g)) addTicker(match[1]);
+
+  return result;
+}
+
 /** 从自然语言中提取指数、市场后缀、加密货币、期货和显式大写 ticker。 */
 export function extractTickers(text: string): string[] {
   if (!text || !text.trim()) return [];

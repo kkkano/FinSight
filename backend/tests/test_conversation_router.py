@@ -85,6 +85,44 @@ async def test_changes_filter_future_reprints_and_independent_source_failure(mon
     assert [item["id"] for item in result["items"]] == ["quarter", "restated"]
 
 
+def test_us_filing_changes_include_material_8k_items_and_skip_routine_8k(monkeypatch):
+    from backend.services import research_library
+
+    routine_8ks = [
+        {"form": "8-K", "items": ["5.07"], "accession_number": f"acc-507-{i}",
+         "filing_date": "2025-05-01", "acceptance_datetime": "2025-05-01T18:00:00Z",
+         "filing_url": f"https://www.sec.gov/Archives/edgar/data/1/acc507{i}/vote.htm"}
+        for i in range(15)
+    ]
+    material_8ks = [
+        {"form": "8-K", "items": ["2.02", "9.01"], "accession_number": "acc-202",
+         "filing_date": "2025-05-28", "acceptance_datetime": "2025-05-28T20:20:00Z",
+         "filing_url": "https://www.sec.gov/Archives/edgar/data/1/acc202/q1.htm"},
+        {"form": "8-K", "items": ["8.01"], "accession_number": "acc-801",
+         "filing_date": "2025-04-15", "acceptance_datetime": "2025-04-15T21:22:00Z",
+         "filing_url": "https://www.sec.gov/Archives/edgar/data/1/acc801/h20.htm"},
+    ]
+    periodic = [
+        {"form": "10-Q", "items": [], "accession_number": "acc-10q", "report_date": "2025-04-27",
+         "filing_date": "2025-05-28", "acceptance_datetime": "2025-05-28T21:00:00Z",
+         "filing_url": "https://www.sec.gov/Archives/edgar/data/1/acc10q/10q.htm"},
+    ]
+
+    def fake_sec(symbol, forms=None, limit=12):
+        form_set = set(forms or [])
+        if form_set == {"8-K", "8-K/A"}:
+            # 模拟 15 份例行 8-K 排在前面，实质 8-K 排在后面
+            return {"ticker": symbol, "error": None, "filings": [*routine_8ks, *material_8ks][:limit]}
+        assert "10-Q" in form_set and "8-K" not in form_set
+        return {"ticker": symbol, "error": None, "filings": periodic[:limit]}
+
+    monkeypatch.setattr("backend.tools.sec.get_sec_filings", fake_sec)
+    items = research_library._filing_changes("NVDA")
+    assert [row["id"] for row in items] == ["filing:acc-202", "filing:acc-801", "filing:acc-10q"]
+    assert "业绩快报 Item 2.02" in items[0]["title"]
+    assert "重大事项 Item 8.01" in items[1]["title"]
+
+
 class _FakeContext:
     def __init__(self) -> None:
         self._state = {

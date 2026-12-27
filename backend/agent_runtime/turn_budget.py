@@ -1,4 +1,5 @@
 """每轮研究的上下文、输出额度和收尾工具范围。"""
+from .compactor import ContextBudgetExceeded
 from .context import tokens
 
 AUTO_COMPACT_RATIO = 0.75
@@ -171,8 +172,12 @@ async def prepare_turn(rt, spec, model, compactor, messages, tools, turn):
         schemas = [tool.openai() for tool in tools.values()]
         # 提示只作用于本轮，后续重画或替换时不会把过期定位符带入历史。
         current = [*messages, {"role": "user", "content": instruction}] if instruction else messages
-        fitted = await compactor.fit(current, schemas, window, max_output)
-        if _can_afford_tool_turn(rt, model, fitted, schemas):
+        try:
+            fitted = await compactor.fit(current, schemas, window, max_output)
+        except ContextBudgetExceeded:
+            # 携带全量工具定义放不下时，自动降级到无普通工具的收尾轮，避免丢弃已取得的数据。
+            fitted = None
+        if fitted is not None and _can_afford_tool_turn(rt, model, fitted, schemas):
             return fitted, schemas, max_output, tools
         last = True
 
@@ -180,7 +185,11 @@ async def prepare_turn(rt, spec, model, compactor, messages, tools, turn):
     if last and not spec.terminal_tools:
         messages = [*messages, {"role": "user", "content": FINAL_INSTRUCTION + instruction}]
     schemas = [tool.openai() for tool in permitted.values()]
-    fitted = await compactor.fit(messages, schemas, window, max_output)
+    try:
+        fitted = await compactor.fit(messages, schemas, window, max_output)
+    except ContextBudgetExceeded:
+        # 即使完整视图仍超窗口，也交由 fit_final 缩小工具展示视图尽量完成收尾回答。
+        fitted = compactor._project(messages)
     fitted, max_output = compactor.fit_final(
         fitted, schemas, window, max_output, rt.budget.remaining, rt.registry.model_text,
     )

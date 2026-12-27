@@ -407,3 +407,71 @@ def test_manual_compaction_prompt_overhead_matches_root_initial_messages(make_ru
     expected_sys_toks = tokens(actual_init[0])
     _schema_toks, manual_sys_toks = history_compaction.estimate_root_prompt_overhead()
     assert manual_sys_toks == expected_sys_toks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "search_args,expect_warning",
+    [
+        ({"query": "AAPL FY2026 consensus EPS", "target": "AAPL", "retry_of": "est1"}, False),
+        ({"query": "AAPL analyst revenue estimate", "retry_of": "est1"}, False),
+        ({"query": "NVDA FY2026 consensus EPS", "target": "NVDA", "retry_of": "est1"}, True),
+        ({"query": "global macro inflation outlook", "retry_of": "est1"}, True),
+    ],
+)
+async def test_specialized_data_tool_failure_recovers_via_search_fallback_with_retry_of(
+    make_pipeline, search_args, expect_warning
+):
+    from backend.agent_runtime.financial_tools import financial_tools as production_financial_tools
+
+    def fail_estimates(_args):
+        return ToolResult(
+            status="error",
+            kind="table",
+            error={"code": "tool_provider_error", "retryable": True, "user_message": "数据源没有返回结果。"},
+        )
+
+    def ok_search(args):
+        return ToolResult(
+            status="ok",
+            kind="document",
+            data={"items": [{"title": "AAPL consensus", "snippet": "EPS 8.10"}]},
+            sources=[{"title": args["query"], "url": "https://example.test/aapl-eps"}],
+        )
+
+    tools = {
+        "get_earnings_estimates": ToolSpec(
+            "get_earnings_estimates",
+            "盈利预期",
+            {"type": "object", "properties": {"ticker": {"type": "string"}}, "required": ["ticker"]},
+            fail_estimates,
+            financial=True,
+            enveloped=True,
+        ),
+        "search": ToolSpec(
+            "search",
+            "搜索",
+            production_financial_tools()["search"].parameters,
+            ok_search,
+            financial=True,
+            enveloped=True,
+        ),
+    }
+    run = make_pipeline(
+        [
+            tool_turn(("est1", "get_earnings_estimates", {"ticker": "AAPL"})),
+            tool_turn(("s1", "search", search_args)),
+            text_turn("已通过公开来源核对盈利预期。[1]"),
+        ],
+        tools=tools,
+    )
+    done = [e async for e in run.stream][-1]
+    reasons = {item["code"] for item in (done.get("quality") or {}).get("reasons", [])}
+    assert ("partial_tool_failure" in reasons) is expect_warning
+    # 首次失败返回给模型的 tool message 应包含 tool_call_id 与当轮 search 兜底指引
+    tool_msgs = [
+        m["content"]
+        for m in run.model.inputs[1]["messages"]
+        if m.get("role") == "tool" and m.get("tool_call_id") == "est1"
+    ]
+    assert tool_msgs and "tool_call_id=est1" in tool_msgs[0] and 'retry_of="est1"' in tool_msgs[0] and 'target="AAPL"' in tool_msgs[0]

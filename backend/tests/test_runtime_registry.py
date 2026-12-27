@@ -94,6 +94,152 @@ async def test_financial_calls_share_work_and_return_original_data_with_citation
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name,table", [("get_sec_filings", "filings"), ("get_sec_material_events", "events")])
+async def test_sec_filed_through_concurrent_reads_and_exhibit_citations(runtime, monkeypatch, name, table):
+    from backend.agent_runtime.financial_tools import financial_tools
+    from backend.tools import sec
+
+    days = ["2025-04-15", "2025-05-28"]
+    accessions = ["0001045810-25-000082", "0001045810-25-000115"]
+    recent = {"form": ["8-K", "8-K"], "filingDate": days[::-1], "accessionNumber": accessions[::-1],
+              "primaryDocument": ["results.htm", "warning.htm"]}
+    requests = []
+
+    def request(url, **kwargs):
+        requests.append(url)
+        if url.endswith("results.htm"):
+            text = 'Quarterly report. ' * 10 + '<a href="release.htm">99.1</a>' * 2 + '<a href="missing.htm">99.2</a>'
+        elif url.endswith("release.htm"):
+            text = "Quarterly results for the reporting period. " * 5
+        elif url.endswith("warning.htm"):
+            text = "Estimated charge subject to review. " * 5
+        else:
+            return SimpleNamespace(status_code=404)
+        return SimpleNamespace(status_code=200, text=text)
+
+    monkeypatch.setenv("SEC_USER_AGENT", "FinSight test@example.com")
+    monkeypatch.setattr(sec, "_load_ticker_map", lambda _: {"NVDA": {"cik": "0001045810"}})
+    monkeypatch.setattr(sec, "_fetch_submissions", lambda *_: {"filings": {"recent": recent}})
+    monkeypatch.setattr(sec, "_http_get_no_retry", request)
+    runtime.base_tools[name] = financial_tools()[name]
+    registry = ToolRegistry(runtime)
+
+    async def query(day, identity):
+        args = {"ticker": "NVDA", "filed_through": day, "limit": 1, "include_content": True}
+        return await registry.execute(call(name, args, identity), "root", "root")
+
+    early, late, duplicate = await asyncio.gather(query(days[0], "a"), query(days[1], "b"), query(days[1], "c"))
+    assert early.status == late.status == duplicate.status == "ok"
+    assert registry.metadata(late) == registry.metadata(duplicate) == registry.metadata(await query(days[1], "d"))
+    assert len(runtime.slots) == len(runtime.data.records) == 2
+    assert len(requests) == len(set(requests)) == 4
+    for result, day, accession in zip([early, late], days, accessions):
+        assert result.data["filed_through"] == day
+        handle, = registry.metadata(result)["handles"]
+        page = await registry.execute(call("read_data", {"handle": handle, "table": table}), "root", "root")
+        row, = page.data["rows"]
+        assert row["accession_number"] == accession and row["filing_date"] == day
+        assert registry.metadata(page)["source_refs"] == registry.metadata(result)["source_refs"]
+    exhibit, failed = late.data[table][0]["exhibits"]
+    assert "Quarterly results" in exhibit["body"] and failed["content_read"] is False
+    url = "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000115/release.htm"
+    assert exhibit["source_url"] == url and url in requests
+    source, = [item for item in late.sources if item.url == url]
+    assert source.publisher and "release.htm" in source.title
+    assert all(item.url != failed["source_url"] for item in late.sources)
+    sid, = [key for key, item in runtime.data.sources.items() if item.get("url") == url]
+    assert sid in registry.metadata(late)["source_refs"] and sid not in registry.metadata(early)["source_refs"]
+    assert any(f"[{sid}]" in line and url in line for line in registry.model_text(late, 2000).splitlines())
+    late_handle, = registry.metadata(late)["handles"]
+    attachment, = runtime.data.rows(late_handle, table="exhibits")
+    assert attachment["source_url"] == url and attachment["body"] == exhibit["body"]
+    early_handle, = registry.metadata(early)["handles"]
+    unavailable = await registry.execute(call("read_data", {"handle": early_handle, "table": "exhibits"}), "root", "root")
+    assert unavailable.status == "error" and unavailable.error.code == "dataset_table_unavailable"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["get_sec_filings", "get_sec_material_events"])
+async def test_sec_filed_through_reads_long_exhibits_individually(runtime, monkeypatch, name):
+    from backend.agent_runtime.financial_tools import financial_tools
+    from backend.tools import sec
+
+    recent = {"form": ["8-K"], "filingDate": ["2025-05-28"],
+              "accessionNumber": ["0001045810-25-000115"], "primaryDocument": ["results.htm"]}
+    bodies = {"release.htm": "income, revenue. " * 920 + "End of earnings release.",
+              "comment.htm": "assets, capital. " * 920 + "End of CFO commentary."}
+
+    def request(url, **kwargs):
+        primary = 'Quarterly report. ' * 10 + '<a href="release.htm">99.1</a><a href="comment.htm">99.2</a>'
+        return SimpleNamespace(status_code=200, text=bodies.get(url.rsplit("/", 1)[-1], primary))
+
+    monkeypatch.setenv("SEC_USER_AGENT", "FinSight test@example.com")
+    monkeypatch.setattr(sec, "_load_ticker_map", lambda _: {"NVDA": {"cik": "0001045810"}})
+    monkeypatch.setattr(sec, "_fetch_submissions", lambda *_: {"filings": {"recent": recent}})
+    monkeypatch.setattr(sec, "_http_get_no_retry", request)
+    runtime.base_tools[name] = financial_tools()[name]
+    registry = ToolRegistry(runtime)
+    args = {"ticker": "NVDA", "filed_through": "2025-05-29", "include_content": True}
+    result = await registry.execute(call(name, args), "root", "root")
+    handle, = registry.metadata(result)["handles"]
+    budget = min(8000, int(131072 * .06))
+    assert tokens(result.data["filings"][0]["exhibits"]) > budget
+    for offset, (filename, body) in enumerate(bodies.items()):
+        read = {"handle": handle, "table": "exhibits", "offset": offset, "limit": 1}
+        page = await registry.execute(call("read_data", read), "root", "root")
+        assert page.status == "ok" and page.data["row_count"] == 2
+        row, = page.data["rows"]
+        assert row["filing_date"] == "2025-05-28" and row["accession_number"] == recent["accessionNumber"][0]
+        assert row["source_url"].endswith("/" + filename) and row["body"] == body
+        projected = registry.model_text(page, budget)
+        assert body in projected and tokens(projected) <= budget
+    assert 'table="exhibits"' in registry.model_text(result, budget)
+
+
+@pytest.mark.asyncio
+async def test_sec_filed_through_chunks_oversized_exhibit_past_16k(runtime, monkeypatch):
+    from backend.agent_runtime.financial_tools import financial_tools
+    from backend.tools import sec
+
+    recent = {"form": ["8-K"], "filingDate": ["2024-10-31"],
+              "accessionNumber": ["0001018724-24-000158"], "primaryDocument": ["amzn.htm"]}
+    tail_marker = "SEGMENT_TABLE_NORTH_AMERICA_95_5B_OPERATING_INCOME_5_7B"
+    oversized = ("Quarterly summary line with figures.\n" * 600) + tail_marker
+
+    def request(url, **kwargs):
+        primary = 'Quarterly report. ' * 10 + '<a href="ex991.htm">99.1</a>'
+        return SimpleNamespace(status_code=200, text=oversized if url.endswith("ex991.htm") else primary)
+
+    monkeypatch.setenv("SEC_USER_AGENT", "FinSight test@example.com")
+    monkeypatch.setattr(sec, "_load_ticker_map", lambda _: {"AMZN": {"cik": "0001018724"}})
+    monkeypatch.setattr(sec, "_fetch_submissions", lambda *_: {"filings": {"recent": recent}})
+    monkeypatch.setattr(sec, "_http_get_no_retry", request)
+    runtime.base_tools["get_sec_filings"] = financial_tools()["get_sec_filings"]
+    registry = ToolRegistry(runtime)
+    result = await registry.execute(call("get_sec_filings", {
+        "ticker": "AMZN", "forms": "8-K", "filed_through": "2025-03-31", "include_content": True,
+    }), "root", "root")
+    handle, = registry.metadata(result)["handles"]
+    budget = min(8000, int(131072 * .06))
+    index_page = await registry.execute(call("read_data", {
+        "handle": handle, "table": "exhibits",
+        "columns": ["filing_date", "source_url", "chunk_index", "chunk_count"], "limit": 10,
+    }), "root", "root")
+    assert index_page.status == "ok" and index_page.data["row_count"] == 2
+    assert [row["chunk_index"] for row in index_page.data["rows"]] == [0, 1]
+    assert all(row["chunk_count"] == 2 for row in index_page.data["rows"])
+
+    tail_page = await registry.execute(call("read_data", {
+        "handle": handle, "table": "exhibits", "offset": 1, "limit": 1,
+    }), "root", "root")
+    assert tail_page.status == "ok"
+    tail_row, = tail_page.data["rows"]
+    assert tail_marker in tail_row["body"] and tail_row["body_truncated"] is False
+    projected = registry.model_text(tail_page, budget)
+    assert tail_marker in projected and tokens(projected) <= budget
+
+
+@pytest.mark.asyncio
 async def test_read_data_pages_and_artifacts_preserve_stored_numbers(runtime):
     handle = seed(runtime)
     registry = ToolRegistry(runtime)
@@ -505,3 +651,26 @@ def test_deep_selection_lineage_handles_shared_parents_and_cycles(runtime):
     assert data.source_refs(parent) == ["last", "base"]
     data.records["derived_0"]["inputs"]["handles"] = ["origin", "missing"]
     assert registry.context_index([parent]) == []
+
+
+@pytest.mark.asyncio
+async def test_deferred_root_tools_are_lazy_loaded_via_enable_tools(runtime):
+    runtime.base_tools["get_stock_price"] = ToolSpec("get_stock_price", "报价", schema({}, []), lambda _: {"price": 100}, True)
+    runtime.base_tools["get_option_chain_metrics"] = ToolSpec(
+        "get_option_chain_metrics", "期权指标", schema({}, []), lambda _: {"iv": 0.25}, True,
+    )
+    registry = ToolRegistry(runtime)
+    initial = registry.available("root", "research_lead", 0)
+    assert "get_stock_price" in initial
+    assert "get_option_chain_metrics" not in initial
+    assert "enable_tools" in initial
+    assert "get_option_chain_metrics" in initial["enable_tools"].parameters["properties"]["names"]["items"]["enum"]
+
+    # 专业子代理仍直接按角色配置持有，不受主代理延迟收敛影响。
+    assert "get_option_chain_metrics" in registry.available("child", "price_agent", 1)
+
+    res = await registry.execute(call("enable_tools", {"names": ["get_option_chain_metrics"]}), "root", "research_lead", 0)
+    assert res.status == "ok" and res.data["enabled"] == ["get_option_chain_metrics"]
+    refreshed = registry.available("root", "research_lead", 0)
+    assert "get_option_chain_metrics" in refreshed
+    assert "enable_tools" not in refreshed

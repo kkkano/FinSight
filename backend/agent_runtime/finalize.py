@@ -414,7 +414,16 @@ async def completed_event(runtime, result, sink, deps):
                 return raw.strip()
         return None
 
-    def _compatible_retry_tool(earlier_name: str, later_name: str) -> bool:
+    fallback_data_tools = search_tools | {"fetch_url_content", "fetch_url", "data_api_call"}
+
+    def _is_cross_tool_data_fallback(earlier_name: str, later_name: str, category: str) -> bool:
+        return (
+            category == "data"
+            and earlier_name not in fallback_data_tools
+            and later_name in fallback_data_tools
+        )
+
+    def _compatible_retry_tool(earlier_name: str, later_name: str, category: str = "data") -> bool:
         if earlier_name == later_name:
             return True
         if earlier_name in search_tools and later_name in search_tools:
@@ -423,6 +432,8 @@ async def completed_event(runtime, result, sink, deps):
             return True
         url_tools = {"fetch_url_content", "fetch_url"}
         if earlier_name in url_tools and later_name in url_tools:
+            return True
+        if _is_cross_tool_data_fallback(earlier_name, later_name, category):
             return True
         return False
 
@@ -433,8 +444,22 @@ async def completed_event(runtime, result, sink, deps):
             return False
         earlier_name = str(earlier.get("name") or "")
         later_name = str(later.get("name") or "")
-        if not _compatible_retry_tool(earlier_name, later_name):
+        if not _compatible_retry_tool(earlier_name, later_name, category):
             return False
+        if _is_cross_tool_data_fallback(earlier_name, later_name, category):
+            from backend.config.ticker_mapping import normalize_ticker
+            earlier_inputs = earlier.get("inputs") if isinstance(earlier.get("inputs"), dict) else {}
+            later_inputs = later.get("inputs") if isinstance(later.get("inputs"), dict) else {}
+            e_target = _first_str(earlier_inputs, ("ticker", "symbol", "benchmark", "index", "cik", "holder", "indicator", "series_id"))
+            l_target = _first_str(later_inputs, ("target", "ticker", "symbol", "entity"))
+            if e_target and l_target:
+                return normalize_ticker(e_target) == normalize_ticker(l_target)
+            if e_target and later_name in search_tools:
+                query_text = (_first_str(later_inputs, ("query",)) or "").upper()
+                norm_e = normalize_ticker(e_target).upper()
+                base_e = norm_e.split(".")[0]
+                return norm_e in query_text or (len(base_e) >= 2 and base_e in query_text)
+            return True
         if category == "compute":
             # 计算任务必须使用相同输入 handles，避免无关数据集计算掩盖原失败。
             earlier_inputs = earlier.get("inputs") if isinstance(earlier.get("inputs"), dict) else {}

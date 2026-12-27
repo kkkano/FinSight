@@ -53,3 +53,22 @@ def test_html_path_is_unchanged(fetch):
     html = b"<html><head><title>Q2</title></head><body><article>Net income rose</article></body></html>"
     doc = fetch(_response(html, "text/html; charset=utf-8", url="https://www.example.com/q2"))
     assert doc["title"] == "Q2" and "Net income rose" in doc["content"]
+
+
+def test_sec_gov_urls_use_configured_sec_user_agent(monkeypatch):
+    seen_headers = []
+    html = b"<html><head><title>8-K</title></head><body><main>H20 charge 4.5 billion</main></body></html>"
+    monkeypatch.setenv("SEC_USER_AGENT", "FinSight research@finsight.example")
+    monkeypatch.setattr(web, "is_safe_url", lambda url: True)
+
+    def fake_get(url, headers=None, **kwargs):
+        seen_headers.append((url, dict(headers or {})))
+        return _response(html, "text/html; charset=utf-8", url=url)
+
+    monkeypatch.setattr(web.requests, "get", fake_get)
+    sec_doc = web.fetch_url_document("https://www.sec.gov/Archives/edgar/data/1045810/q1.htm", max_length=2000)
+    other_doc = web.fetch_url_document("https://www.example.com/q1.htm", max_length=2000)
+    assert sec_doc is not None and "H20 charge" in sec_doc["content"]
+    assert other_doc is not None
+    assert seen_headers[0][1]["User-Agent"] == "FinSight research@finsight.example"
+    assert "Mozilla/5.0" in seen_headers[1][1]["User-Agent"]

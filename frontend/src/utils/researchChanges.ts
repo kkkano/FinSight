@@ -4,6 +4,18 @@ import type { ResearchHit } from '../hooks/useResearchLibrary';
 
 export type Change = components['schemas']['ResearchChange'];
 export type ChangeEntry = { hit: ResearchHit; event: Change; later: boolean };
+export type GroupedChange = {
+  key: string;
+  symbol: string;
+  event: Change;
+  items: ChangeEntry[];
+};
+
+const KIND_PRIORITY: Record<Change['kind'], number> = {
+  filing: 0,
+  prediction: 1,
+  news: 2,
+};
 
 export function predictionChange(record: PredictionResponse): Change | null {
   const { prediction, outcome } = record;
@@ -36,4 +48,32 @@ export function researchChanges(hits: ResearchHit[], sources: Map<string, Change
     }
   }
   return entries.sort((a, b) => Date.parse(b.event.published_at) - Date.parse(a.event.published_at));
+}
+
+export function groupResearchChanges(entries: ChangeEntry[], prioritizePrimary = false): GroupedChange[] {
+  const groups = new Map<string, GroupedChange>();
+  for (const entry of entries) {
+    const symbol = entry.hit.tracking?.symbol ?? '';
+    const key = `${symbol}:${entry.event.id}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.items.push(entry);
+    } else {
+      groups.set(key, { key, symbol, event: entry.event, items: [entry] });
+    }
+  }
+  const list = [...groups.values()];
+  if (prioritizePrimary) {
+    return list.sort((a, b) => {
+      const kindDiff = (KIND_PRIORITY[a.event.kind] ?? 2) - (KIND_PRIORITY[b.event.kind] ?? 2);
+      if (kindDiff !== 0) return kindDiff;
+      return Date.parse(b.event.published_at) - Date.parse(a.event.published_at);
+    });
+  }
+  return list.sort((a, b) => Date.parse(b.event.published_at) - Date.parse(a.event.published_at));
+}
+
+export function homeResearchChanges(entries: ChangeEntry[], limit = 3): GroupedChange[] {
+  const active = entries.filter((item) => !item.later);
+  return groupResearchChanges(active, true).slice(0, limit);
 }

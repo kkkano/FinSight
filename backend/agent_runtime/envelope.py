@@ -183,9 +183,19 @@ def _document_page(data: dict, lead: str, budget: int) -> str:
     return payload if tokens(payload) <= budget else ""
 
 
-def to_model(result: ToolResult | dict, budget: int, handle=None, source_ids=None) -> str:
+def to_model(
+    result: ToolResult | dict,
+    budget: int,
+    handle=None,
+    source_ids=None,
+    *,
+    tool_call_id: str | None = None,
+    tool_name: str | None = None,
+    tool_target: str | None = None,
+) -> str:
     """模型只取得有界投影；分页不会修改信封和完整原始值。"""
     from .context import tokens
+    from .adapters.catalog import classify_tool_attempt
     result = ToolResult.model_validate(result)
     if type(budget) is not int or budget < 1:
         raise ValueError("invalid_tool_result_budget")
@@ -201,6 +211,16 @@ def to_model(result: ToolResult | dict, budget: int, handle=None, source_ids=Non
         header.append("来源编号：" + "、".join(f"[{number}]" for number in ids[len(result.sources):]))
     if result.status == "error":
         header.extend(["错误码：" + result.error.code, result.error.user_message, result.error.suggestion or ""])
+        if tool_call_id and classify_tool_attempt(tool_name or "", kind=result.kind) == "data":
+            target_hint = f'、target="{tool_target}"' if tool_target else ""
+            if tool_name in {"search", "web_search", "search_news"}:
+                header.append(
+                    f'兜底指引：本次检索失败（tool_call_id={tool_call_id}）。请换用更具体的中英文关键词重试 search（传入 retry_of="{tool_call_id}"{target_hint}），不要直接放弃。'
+                )
+            else:
+                header.append(
+                    f'兜底指引：本次调用失败（tool_call_id={tool_call_id}）。请在本轮立即改用 search + fetch_url_content 或 data_api_call 检索权威公开来源补齐该项数据，并在兜底调用中传入 retry_of="{tool_call_id}"{target_hint}；若为临时网络错误也可重试一次。不要未经兜底就直接放弃该维度。'
+                )
         if isinstance(result.data, dict):
             details = {key: result.data[key] for key in ("argument_schema", "available_tables", "available_columns", "required_parameters")
                        if isinstance(result.data.get(key), (dict, list))}

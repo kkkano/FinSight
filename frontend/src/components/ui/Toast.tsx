@@ -28,6 +28,14 @@ import {
 /** Toast 通知类型 */
 type ToastType = 'success' | 'error' | 'warning' | 'info';
 
+/** Toast 操作按钮 */
+interface ToastAction {
+  /** 按钮文案 */
+  label: string;
+  /** 点击回调 */
+  onClick: () => void | Promise<void>;
+}
+
 /** 创建 Toast 的参数 */
 interface ToastOptions {
   /** 通知类型 */
@@ -38,6 +46,8 @@ interface ToastOptions {
   message?: string;
   /** 自动关闭时长（毫秒），默认 5000。设为 0 则不自动关闭 */
   duration?: number;
+  /** 可选的操作按钮（如“撤销”） */
+  action?: ToastAction;
 }
 
 /** 内部 Toast 数据结构（带唯一 ID 与消失状态） */
@@ -242,6 +252,11 @@ function useToast(): UseToastReturn {
   return ctx;
 }
 
+/** 可选 Toast Hook：在无 ToastProvider 的隔离单测中安全返回 null */
+function useOptionalToast(): UseToastReturn | null {
+  return useContext(ToastContext);
+}
+
 /* ------------------------------------------------------------------ */
 /*  ToastContainer                                                     */
 /* ------------------------------------------------------------------ */
@@ -265,7 +280,7 @@ function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
     <div
       aria-live="polite"
       aria-label="通知列表"
-      className="fixed bottom-4 right-4 z-50 flex flex-col-reverse gap-2 w-80 pointer-events-none"
+      className="fixed bottom-16 right-4 z-50 flex flex-col-reverse gap-2 w-80 pointer-events-none"
     >
       {toasts.map((item) => (
         <ToastCard key={item.id} item={item} onDismiss={onDismiss} />
@@ -334,6 +349,25 @@ function ToastCard({ item, onDismiss }: ToastCardProps) {
         )}
       </div>
 
+      {/* 可选操作按钮（如撤销） */}
+      {item.action && (
+        <button
+          type="button"
+          onClick={() => {
+            onDismiss(item.id);
+            void item.action?.onClick();
+          }}
+          className="
+            shrink-0 self-center rounded-md border border-t-accent/30 bg-t-accent/10
+            px-2.5 py-1 text-xs font-medium text-t-accent
+            transition-colors hover:bg-t-accent/20
+            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-t-accent/50
+          "
+        >
+          {item.action.label}
+        </button>
+      )}
+
       {/* 关闭按钮 */}
       <button
         type="button"
@@ -371,5 +405,5 @@ function ToastCard({ item, onDismiss }: ToastCardProps) {
 /* ------------------------------------------------------------------ */
 
 // eslint-disable-next-line react-refresh/only-export-components -- useToast 与 ToastProvider 共享 Context，合并导出是合理设计
-export { ToastProvider, ToastContainer, useToast };
-export type { ToastType, ToastOptions, ToastItem, UseToastReturn };
+export { ToastProvider, ToastContainer, useToast, useOptionalToast };
+export type { ToastType, ToastAction, ToastOptions, ToastItem, UseToastReturn };

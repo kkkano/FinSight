@@ -225,3 +225,53 @@ async def test_new_threshold_crossing_summarizes_new_complete_turns_with_prior_n
     assert before == messages and latest[-3:] == before[-3:]
     assert all(message in latest for message in before if message["role"] == "user")
     assert_pairs(latest)
+
+
+def test_context_budget_exceeded_maps_to_explicit_user_error():
+    from backend.agent_runtime.diagnostics import error_info, exception_code
+
+    code = exception_code(ContextBudgetExceeded(40000, 12000))
+    assert code == "context_budget_exceeded"
+    assert error_info(code)["reason"] == "资料太多，模型暂时处理不下。"
+
+
+@pytest.mark.asyncio
+async def test_prepare_turn_downgrades_to_final_when_tool_schemas_exceed_window(data, context):
+    from types import SimpleNamespace
+    from backend.agent_runtime.envelope import ToolResult
+    from backend.agent_runtime.loop import AgentSpec
+    from backend.agent_runtime.turn_budget import prepare_turn
+
+    class HeavyTool:
+        def openai(self):
+            return {"type": "function", "function": {"name": "heavy_tool", "description": "x" * 6000, "parameters": {"type": "object", "properties": {}}}}
+
+    compactor = Compactor(data, SummaryModel(), context)
+    big_result = ToolResult(kind="table", status="ok", data={"rows": [{"t": i, "v": i * 2} for i in range(400)]})
+    compactor.bind("c1", ["h1"], big_result)
+    messages = [
+        {"role": "system", "content": "系统指令"},
+        {"role": "user", "content": "综合分析 AAPL"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "heavy_tool", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "数据明细 " * 1800},
+    ]
+    model = SimpleNamespace(
+        config=SimpleNamespace(context_window=6000, max_output=2048),
+        reservation_tokens=lambda fitted, schemas: tokens(fitted) + tokens(schemas) + 2048,
+    )
+    context.remaining_seconds = 60
+    rt = SimpleNamespace(
+        context=context,
+        model_duration_seconds={},
+        budget=SimpleNamespace(remaining=None),
+        registry=SimpleNamespace(model_text=lambda _res, budget: "精简工具视图"[: max(10, budget)]),
+        stream_for=lambda _aid: None,
+    )
+    fitted, schemas, max_output, permitted = await prepare_turn(
+        rt, AgentSpec(), model, compactor, messages, {"heavy_tool": HeavyTool()}, turn=1,
+    )
+    assert schemas == []
+    assert permitted == {}
+    assert max_output >= 1024
+    assert fitted[-1]["role"] == "user"
+    assert "最后一轮" in fitted[-1]["content"]

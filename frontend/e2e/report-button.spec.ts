@@ -167,7 +167,7 @@ test('指标转入保留独立草稿，发送后新会话没有旧股票或历�
   await chat.fill('原稿仍要保留');
   await page.getByTestId('sidebar-nav-dashboard').click();
   await page.getByLabel('搜索行情').waitFor();
-  await page.locator('main article').filter({ hasText: 'AAPL' }).getByRole('link').click();
+  await page.locator('main').getByRole('link', { name: /AAPL/ }).first().click();
   await page.getByRole('button', { name: '问 AI · 市盈率' }).click();
   await expect(page.locator('[title*="32.1倍"]')).toContainText('2026-12-23');
   await page.getByTestId('chat-send-btn').click();
@@ -183,8 +183,8 @@ test('指标转入保留独立草稿，发送后新会话没有旧股票或历�
   expect(requests[1].history).toEqual([]);
   expect(requests[1].context?.active_symbol).toBeUndefined();
   expect(requests[1].context?.selected_metric).toBeUndefined();
-  await page.getByTestId('sidebar').getByText(/原稿仍要保留/).click();
-  await expect(chat).toHaveValue('原稿仍要保留');
+  // 未发送草稿不再滞留在侧边栏（避免产生多余“草稿”条目）
+  await expect(page.getByTestId('sidebar').getByText(/原稿仍要保留/)).toHaveCount(0);
 });
 
 test('Dashboard 新闻 handoff 进入同一 Chat 会话并保留选择上下文', async ({ page }) => {

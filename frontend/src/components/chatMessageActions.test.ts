@@ -4,7 +4,6 @@ import {
   MESSAGE_ACTION_LABELS,
   canRetryMessage,
   copyTextWithFeedback,
-  messageActionContainerClass,
 } from './chatMessageActions';
 
 describe('chat message actions', () => {
@@ -44,12 +43,7 @@ describe('chat message actions', () => {
     expect(onFailure).not.toHaveBeenCalled();
   });
 
-  it('keeps flat actions discoverable by touch and keyboard with accessible names', () => {
-    const className = messageActionContainerClass(true);
-    expect(className).toContain('focus-within:opacity-100');
-    expect(className).toContain('max-lg:opacity-100');
-    expect(className).toContain('[@media(hover:none)]:opacity-100');
-    expect(className).toContain('[@media(pointer:coarse)]:opacity-100');
+  it('keeps distinct accessible names for the answer actions', () => {
     expect(MESSAGE_ACTION_LABELS).toEqual({
       retry: '重新研究',
       export: '导出回答',

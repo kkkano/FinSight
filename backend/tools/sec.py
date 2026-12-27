@@ -362,55 +362,68 @@ def _build_filing_url(cik: str, accession_number: str, primary_doc: str) -> str:
     return f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession_no_dash}/{document}"
 
 
+def _is_filing_day(value: Any) -> bool:
+    return isinstance(value, str) and fact_date(value) == value
+
+
+def _normalize_filing_items(raw: Any) -> list[str]:
+    if isinstance(raw, str):
+        parts = re.split(r"[,\s]+", raw)
+    elif isinstance(raw, (list, tuple)):
+        parts = [str(item) for item in raw]
+    else:
+        return []
+    return list(dict.fromkeys(part.strip() for part in parts if part and part.strip()))
+
+
 def _recent_filings(
     submissions: dict[str, Any],
     *,
     forms_filter: list[str],
     limit: int,
     cik: str,
+    filed_through: str | None = None,
 ) -> list[dict[str, Any]]:
     filings = submissions.get("filings")
     recent = filings.get("recent") if isinstance(filings, dict) else None
-    if not isinstance(recent, dict):
+    if not isinstance(recent, dict) or not isinstance(recent.get("form"), list):
+        if filed_through is not None:
+            raise ValueError("submissions_recent_unavailable")
         return []
 
-    forms = recent.get("form") if isinstance(recent.get("form"), list) else []
+    forms = recent["form"]
     filing_dates = recent.get("filingDate") if isinstance(recent.get("filingDate"), list) else []
     report_dates = recent.get("reportDate") if isinstance(recent.get("reportDate"), list) else []
     accession_numbers = recent.get("accessionNumber") if isinstance(recent.get("accessionNumber"), list) else []
     primary_docs = recent.get("primaryDocument") if isinstance(recent.get("primaryDocument"), list) else []
     acceptance = recent.get("acceptanceDateTime") if isinstance(recent.get("acceptanceDateTime"), list) else []
+    filing_items = recent.get("items") if isinstance(recent.get("items"), list) else []
     primary_descriptions = (
         recent.get("primaryDocDescription")
         if isinstance(recent.get("primaryDocDescription"), list)
         else []
     )
 
-    max_len = max(
-        len(forms),
-        len(filing_dates),
-        len(report_dates),
-        len(accession_numbers),
-        len(primary_docs),
-        len(acceptance),
-        len(primary_descriptions),
-    )
     rows: list[dict[str, Any]] = []
-    for idx in range(max_len):
-        form = str(forms[idx] if idx < len(forms) else "").strip().upper()
+    for idx, raw_form in enumerate(forms):
+        form = str(raw_form).strip().upper()
         if not form:
             continue
         if forms_filter and form not in forms_filter:
+            continue
+        filing_date = filing_dates[idx] if idx < len(filing_dates) else None
+        if filed_through is not None and (not _is_filing_day(filing_date) or filing_date > filed_through):
             continue
         accession_number = str(accession_numbers[idx] if idx < len(accession_numbers) else "").strip()
         primary_doc = str(primary_docs[idx] if idx < len(primary_docs) else "").strip()
         rows.append(
             {
                 "form": form,
-                "filing_date": filing_dates[idx] if idx < len(filing_dates) else None,
+                "filing_date": filing_date,
                 "report_date": report_dates[idx] if idx < len(report_dates) else None,
                 "acceptance_datetime": acceptance[idx] if idx < len(acceptance) else None,
                 "accession_number": accession_number,
+                "items": _normalize_filing_items(filing_items[idx]) if idx < len(filing_items) else [],
                 "primary_document": primary_doc,
                 "primary_doc_description": (
                     primary_descriptions[idx] if idx < len(primary_descriptions) else None
@@ -559,20 +572,25 @@ def _dividend_announcement(body: str, *, subject: str, url: str, filing: dict[st
         "missing_metrics": missing}
 
 
+_MATERIAL_BODY_MAX_CHARS = 64000
+_MATERIAL_EXCERPT_CHARS = 16000
+
+
 def _read_material_filing(filing: dict[str, Any], *, ticker: str, cik: str, headers: dict[str, str]) -> None:
     filing.update(subject=ticker, cik=cik, source="sec_edgar", source_url=filing["filing_url"], content_read=False,
         announced_at=None, exhibits=[], dividend_announcements=[])
     raw, body = _material_document(filing["filing_url"], headers)
-    filing.update(content_read=True, body=body[:16000], content_excerpt=body[:16000],
-        content_sections={"material_event": body[:16000]}, verification="official_filing_body", body_truncated=len(body) > 16000)
+    filing.update(content_read=True, body=body[:_MATERIAL_BODY_MAX_CHARS], content_excerpt=body[:_MATERIAL_EXCERPT_CHARS],
+        content_sections={"material_event": body[:_MATERIAL_EXCERPT_CHARS]}, verification="official_filing_body",
+        body_truncated=len(body) > _MATERIAL_BODY_MAX_CHARS)
     documents = [(filing["filing_url"], body)]
     for url in _material_exhibit_urls(raw, filing, cik):
         exhibit = {"subject": ticker, "url": url, "source_url": url, "source": "sec_edgar", "content_read": False,
             "parent_filing_url": filing["filing_url"], "accession_number": filing["accession_number"]}
         try:
             _, exhibit_body = _material_document(url, headers)
-            exhibit.update(content_read=True, body=exhibit_body[:16000], verification="official_filing_exhibit",
-                body_truncated=len(exhibit_body) > 16000)
+            exhibit.update(content_read=True, body=exhibit_body[:_MATERIAL_BODY_MAX_CHARS], verification="official_filing_exhibit",
+                body_truncated=len(exhibit_body) > _MATERIAL_BODY_MAX_CHARS)
             documents.append((url, exhibit_body))
         except Exception as exc:
             exhibit["content_error"] = str(exc) if isinstance(exc, ValueError) else "exhibit_fetch_failed"
@@ -585,13 +603,36 @@ def _read_material_filing(filing: dict[str, Any], *, ticker: str, cik: str, head
         filing["missing_metrics"] = ["announced_dividend"]
 
 
+def _declare_filing_sources(rows: list[dict[str, Any]], ticker: str) -> list[dict[str, str]]:
+    """主文由适配器从 filings 读取，嵌套附件单独声明，索引链接保留在 filing_url。"""
+    exhibits = {}
+    for row in rows:
+        if row.get("content_read") is not True:
+            row.pop("source_url", None)
+            continue
+        title = f"{ticker} {row['form']} {row['filing_date']}"
+        row.update(title=title, publisher="SEC EDGAR", source_url=row["filing_url"])
+        for exhibit in row.get("exhibits", []):
+            if exhibit["content_read"]:
+                url = exhibit["source_url"]
+                exhibits[url] = {"title": f"{title} 附件 {url.rsplit('/', 1)[-1]}", "publisher": "SEC EDGAR", "url": url}
+    return list(exhibits.values())
+
+
 def get_sec_filings(
     ticker: str,
     forms: str | list[str] | tuple[str, ...] | None = None,
     limit: int = 12,
     include_content: bool = False,
+    filed_through: str | None = None,
 ) -> Dict[str, Any]:
     normalized_ticker = str(ticker or "").strip().upper()
+    if filed_through is not None and not _is_filing_day(filed_through):
+        return _error_payload(
+            normalized_ticker,
+            error="invalid_tool_arguments",
+            message="filed_through 必须是有效的 YYYY-MM-DD 格式的 SEC 申报截止日（含当日）。",
+        )
     if not normalized_ticker:
         return _error_payload(
             normalized_ticker,
@@ -638,6 +679,7 @@ def get_sec_filings(
             forms_filter=filings_filter,
             limit=limit,
             cik=cik,
+            filed_through=filed_through,
         )
         if include_content:
             read_forms: set[str] = set()
@@ -680,7 +722,7 @@ def get_sec_filings(
                             filing["content_error"] = "research_section_not_found"
                 except Exception as exc:
                     filing["content_error"] = f"filing_fetch_failed:{type(exc).__name__}"
-        return {
+        result = {
             "ticker": normalized_ticker,
             "market": market,
             "source": "sec_edgar",
@@ -690,6 +732,34 @@ def get_sec_filings(
             "filings": rows,
             "error": None,
         }
+        if filed_through is not None:
+            result.update(
+                filed_through=filed_through,
+                coverage={"scope": "filings.recent", "exhaustive": False},
+                notes=[f"仅检索 SEC 当前索引 filings.recent，按申报日截至 {filed_through}（含当日）。"],
+                sources=_declare_filing_sources(rows, normalized_ticker),
+            )
+            standalone_8k = [
+                f"{row.get('filing_date')} (Item {','.join(row.get('items') or ['8-K'])})"
+                for row in rows
+                if row.get("form") in {"8-K", "8-K/A"}
+                and row.get("content_read") is True
+                and not any(ex.get("content_read") is True for ex in (row.get("exhibits") or []))
+            ]
+            if standalone_8k:
+                result["notes"].append(
+                    "已实读的无附件 8-K 重大事项主文：" + "、".join(standalone_8k[:6])
+                    + "；请用 read_data 读取默认主表的 filing_date、items、source_url、body 列核对。"
+                )
+            if result["sources"]:
+                result["notes"].append(
+                    '已读附件按申报顺序单独列在 table="exhibits"（可用列：filing_date、accession_number、source_url、chunk_index、chunk_count、body、body_truncated、parent_filing_url）。'
+                    '先用 read_data 选 filing_date、source_url、chunk_index、chunk_count 定位，再按从 0 开始的 offset 和 limit=1 逐片读取 body；'
+                    '若 chunk_count > 1，请继续读取后续分片以获取后半段分部或财务表格。'
+                )
+            if not rows:
+                result["status"] = "empty"
+        return result
     except Exception as exc:
         logger.info("[SEC] get_sec_filings failed for %s: %s", normalized_ticker, exc)
         return _error_payload(
@@ -700,8 +770,12 @@ def get_sec_filings(
         )
 
 
-def get_sec_material_events(ticker: str, limit: int = 10, include_content: bool = False) -> Dict[str, Any]:
-    payload = get_sec_filings(ticker=ticker, forms=["8-K"], limit=min(limit, 6) if include_content else limit, include_content=include_content)
+def get_sec_material_events(
+    ticker: str, limit: int = 10, include_content: bool = False, filed_through: str | None = None,
+) -> Dict[str, Any]:
+    cutoff = {"filed_through": filed_through} if filed_through is not None else {}
+    payload = get_sec_filings(ticker=ticker, forms=["8-K"], limit=min(limit, 6) if include_content else limit,
+                              include_content=include_content, **cutoff)
     events = payload.get("filings") if isinstance(payload.get("filings"), list) else []
     announcements = [announcement for event in events for announcement in event.get("dividend_announcements", [])]
     filings_read = sum(event.get("content_read") is True for event in events)
@@ -712,6 +786,7 @@ def get_sec_material_events(ticker: str, limit: int = 10, include_content: bool 
         "dividend_announcements": announcements,
         "announcement_search_state": "parsed_declarations_found" if announcements else "no_verified_declaration_in_read_documents" if filings_read else "content_unavailable",
         "coverage": {"scope": "recent_sec_8k_and_attached_exhibits", "exhaustive": False,
+            **payload.get("coverage", {}),
             "filings_returned": len(events), "filings_read": filings_read,
             "exhibits_read": sum(exhibit.get("content_read") is True for event in events for exhibit in event.get("exhibits", []))},
     }

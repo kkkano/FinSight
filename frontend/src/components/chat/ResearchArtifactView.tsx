@@ -10,7 +10,7 @@ import { chartSources, formatChartTimestamp } from '../../utils/chartSources';
 import { buildApiUrl } from '../../config/runtime';
 import { buildAuthHeaders } from '../../api/http';
 import styles from './ChatDesign.module.css';
-import { artifactColumnLabel, artifactValueLabel, artifactMethodRows, buildArtifactPanels } from './ResearchArtifactView.utils';
+import { artifactColumnLabel, artifactValueLabel, artifactMethodRows, buildArtifactPanels, expandNestedTableRows } from './ResearchArtifactView.utils';
 import { SvgArtifactView } from './SvgArtifactView';
 import {
   buildRegisteredChart,
@@ -25,14 +25,17 @@ import {
 
 function exportRows(artifact: ResearchArtifact, rowsToExport?: Array<Record<string, unknown>>) {
   const sourceRows = rowsToExport ?? artifact.data?.rows;
-  const rows = Array.isArray(sourceRows) ? sourceRows.filter((row) => row && typeof row === 'object') : [];
-  const columns = Array.from(new Set(rows.flatMap((row) => Object.keys(row))));
-  const cell = (value: unknown) => {
-    let text = value === null || value === undefined ? '' : String(value);
+  const rawRows = Array.isArray(sourceRows) ? sourceRows.filter((row) => row && typeof row === 'object') : [];
+  const rawColumns = Array.from(new Set(rawRows.flatMap((row) => Object.keys(row))));
+  const { rows, columns } = artifact.kind === 'table'
+    ? expandNestedTableRows(rawRows, rawColumns)
+    : { rows: rawRows, columns: rawColumns };
+  const cell = (key: string, value: unknown) => {
+    let text = value === null || value === undefined ? '' : artifactValueLabel(key, value);
     if (typeof value === 'string' && /^[=+@-]/.test(text)) text = "'" + text;
     return '"' + text.replace(/"/g, '""') + '"';
   };
-  const data = [columns.map(cell).join(','), ...rows.map((row) => columns.map((key) => cell(row[key])).join(','))].join('\r\n');
+  const data = [columns.map((col) => cell('', col)).join(','), ...rows.map((row) => columns.map((key) => cell(key, row[key])).join(','))].join('\r\n');
   const url = URL.createObjectURL(new Blob(['\ufeff' + data], { type: 'text/csv;charset=utf-8' }));
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -153,7 +156,12 @@ function ChartOrTableArtifactView({ artifact, sources = [], message }: ArtifactP
     [artifact, dark, convention, visibleRows],
   );
   const panels = useMemo(() => buildArtifactPanels(artifact, dark, convention), [artifact, dark, convention]);
-  const columns = Array.from(new Set(visibleRows.flatMap((row) => Object.keys(row)))).slice(0, 12);
+  const { rows: tableRows, columns } = useMemo(() => {
+    const rawColumns = Array.from(new Set(visibleRows.flatMap((row) => Object.keys(row)))).slice(0, 12);
+    return artifact.kind === 'table'
+      ? expandNestedTableRows(visibleRows, rawColumns)
+      : { rows: visibleRows, columns: rawColumns };
+  }, [artifact.kind, visibleRows]);
   const usedSources = chartSources(artifact.source_refs, sources);
   const sourceNames = [...new Set(usedSources.map((source) => source.name))].join('、');
   const timestamps = [...new Set(usedSources.flatMap((source) => source.timestamps))];
@@ -399,7 +407,7 @@ function ChartOrTableArtifactView({ artifact, sources = [], message }: ArtifactP
               </tr>
             </thead>
             <tbody>
-              {visibleRows.slice(0, 200).map((row, i) => (
+              {tableRows.slice(0, 200).map((row, i) => (
                 <tr key={i} className="transition-colors hover:bg-t-hover">
                   {columns.map((key) => (
                     <td key={key} tabIndex={message ? 0 : undefined} className="cursor-pointer border-b border-t-divider px-3 py-2 num">
@@ -410,7 +418,7 @@ function ChartOrTableArtifactView({ artifact, sources = [], message }: ArtifactP
               ))}
             </tbody>
           </table>
-          {visibleRows.length > 200 && <p className="pt-3 text-t-text3">显示前200行；下载包含完整数据。</p>}
+          {tableRows.length > 200 && <p className="pt-3 text-t-text3">显示前200行；下载包含完整数据。</p>}
         </div>
       ) : option ? (
         <>

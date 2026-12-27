@@ -69,6 +69,47 @@ test('行情与个股页共用自选，切换后读取最新记录', async ({ pa
   expect(items).toEqual([]);
 });
 
+test('侧栏移除自选失败可重试，成功后保留当前个股并同步手机和行情页', async ({ page }) => {
+  await setup(page);
+  const tickers = new Set(['AAPL', 'MSFT', 'NVDA', 'GOOGL', 'TSLA']);
+  let attempts = 0;
+  await page.route('**/api/watchlist**', (route) => {
+    const req = route.request();
+    if (req.method() === 'DELETE') {
+      if (++attempts === 1) return json(route, { detail: '保存失败' }, 503);
+      tickers.delete(new URL(req.url()).pathname.split('/').at(-1)!);
+    }
+    if (req.method() === 'POST') tickers.add(req.postDataJSON().ticker);
+    return json(route, { items: [...tickers].map((ticker) => ({ ticker })) });
+  });
+  await page.goto('/dashboard/MSFT');
+  const sidebar = page.getByTestId('sidebar');
+  const remove = (ticker: string) => sidebar.getByRole('button', { name: `将 ${ticker} 移出自选` });
+  await expect(remove('TSLA')).toHaveCount(0);
+  await remove('MSFT').click();
+  await expect(sidebar.getByRole('alert')).toContainText('移除 MSFT 失败');
+  await remove('MSFT').press('Enter');
+  await expect(remove('MSFT')).toHaveCount(0);
+  await expect(sidebar.getByRole('alert')).toHaveCount(0);
+  await expect(remove('TSLA')).toBeVisible();
+  await expect(page).toHaveURL('/dashboard/MSFT');
+  await expect(page.getByRole('button', { name: '加入自选', exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.reload();
+  await page.getByTestId('mobile-sidebar-toggle').click();
+  await expect(remove('TSLA')).toBeVisible();
+  await expect(remove('MSFT')).toHaveCount(0);
+  await expect(remove('AAPL')).toHaveCSS('width', '44px');
+  await remove('AAPL').click();
+  await expect(remove('AAPL')).toHaveCount(0);
+  await expect(sidebar).toBeVisible();
+  await expect(page).toHaveURL('/dashboard/MSFT');
+  await page.getByTestId('sidebar-nav-dashboard').click();
+  await expect(page.getByRole('heading', { name: '我的自选' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'AAPL' })).toHaveCount(0);
+  expect([...tickers]).toEqual(['NVDA', 'GOOGL', 'TSLA']);
+});
+
 test('account report directory includes both sessions and retries the failed selected detail', async ({ page }, testInfo) => {
   await setup(page);
   const indexRequests: URL[] = [];
@@ -119,9 +160,11 @@ test('搜索正文与归档报告定位到同一会话，返回时保留检索�
   const sid = `public:${E2E_USER_ID}:services`;
   const timestamp = Date.now();
   const question = '服务收入增速放缓一半会怎样？';
+  const followup = '不同财期的增速如何比较？';
+  const report = { report_id: 'services', title: '服务收入分析', ticker: 'AAPL', summary: '分项增速需要按相同财期比较。', sections: [], citations: [] };
   const messages = [
     { id: 'q2', role: 'user', content: question, timestamp },
-    { id: 'a2', role: 'assistant', run_id: 'services-run', content: '分项增速需要按相同财期比较。', timestamp: timestamp + 1 },
+    { id: 'a2', role: 'assistant', reply_to: 'q2', run_id: 'services-run', content: report.summary, report, followups: [followup], timestamp: timestamp + 1 },
   ];
   await page.route('**/api/conversations/**', (route) => {
     const url = new URL(route.request().url());
@@ -136,7 +179,7 @@ test('搜索正文与归档报告定位到同一会话，返回时保留检索�
   await page.route('**/api/reports/replay/*', (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.has('session_id') || !url.pathname.endsWith('/services')) return json(route, {}, 404);
-    return json(route, { session_id: sid, trace_digest: { run_id: 'services-run' }, report: { report_id: 'services' } });
+    return json(route, { session_id: sid, trace_digest: { run_id: 'services-run' }, report });
   });
   await page.goto('/history?q=放缓一半');
   const last = page.getByRole('link', { name: /分项分析 20/ });
@@ -148,7 +191,17 @@ test('搜索正文与归档报告定位到同一会话，返回时保留检索�
   await page.goto('/chat?report_id=services');
   await expect(page.locator('#message-a2')).toBeInViewport();
   await page.reload();
-  await expect(page.locator('#message-a2')).toHaveCount(1);
+  const answer = page.locator('#message-a2');
+  await expect(answer).toHaveCount(1);
+  await expect(answer.getByTestId('chat-report-history-services')).toBeHidden();
+  await answer.getByRole('button', { name: followup }).click();
+  await expect(page.locator('#chat-input')).toHaveValue(followup);
+  await expect(page.getByText(`原回答 · ${question}`)).toBeVisible();
+  await answer.getByRole('button', { name: '更多操作' }).click();
+  const menu = answer.getByRole('group', { name: '更多回答操作' });
+  await menu.getByRole('link', { name: '查看已保存的报告' }).click();
+  await expect(page).toHaveURL('/history?report=services');
+  await expect(page.getByRole('button', { name: '引用报告继续研究' })).toBeVisible();
   await page.goto('/chat?report_id=missing');
   await expect(page.getByText(/原文已移除/)).toBeVisible();
 });
@@ -168,6 +221,74 @@ test('new route owns the subject while dashboard data is pending or unavailable'
   await expect(page.getByRole('main')).not.toContainText('Apple');
   await page.locator('header').getByRole('button', { name: '问 AI', exact: true }).click();
   await expect(page.getByRole('textbox', { name: '输入聊天消息' })).toHaveValue(/NVDA/);
+});
+
+test('自选移出支持撤销找回，删空后停留在自选空态不乱跳且可切热门股票连续加回', async ({ page }) => {
+  await setup(page);
+  const tickers = new Set(['AAPL']);
+  await page.route('**/api/watchlist**', (route) => {
+    const req = route.request();
+    if (req.method() === 'DELETE') tickers.delete(decodeURIComponent(new URL(req.url()).pathname.split('/').at(-1) || ''));
+    if (req.method() === 'POST') tickers.add(req.postDataJSON().ticker);
+    return json(route, { items: [...tickers].map((ticker) => ({ ticker })) });
+  });
+  await page.route('**/api/market/trending**', (route) => json(route, {
+    items: [
+      { symbol: 'AAPL', name: 'Apple Inc.', name_zh: '苹果', exchange: 'NASDAQ', market: 'US', asset_type: 'EQUITY', logo_url: '/api/market/logo/AAPL', hot_rank: 1 },
+      { symbol: 'NVDA', name: 'NVIDIA Corporation', name_zh: '英伟达', exchange: 'NASDAQ', market: 'US', asset_type: 'EQUITY', logo_url: '/api/market/logo/NVDA', hot_rank: 2 },
+    ],
+  }));
+  await page.route('**/api/market/search**', (route) => json(route, {
+    total: 10339,
+    query: '',
+    source: 'fixture',
+    items: [
+      { symbol: 'AMZN', name: 'Amazon.com, Inc.', name_zh: '亚马逊', exchange: 'NASDAQ', market: 'US', asset_type: 'EQUITY', logo_url: '/api/market/logo/AMZN' },
+      { symbol: 'META', name: 'Meta Platforms, Inc.', name_zh: 'Meta', exchange: 'NASDAQ', market: 'US', asset_type: 'EQUITY', logo_url: '/api/market/logo/META' },
+    ],
+  }));
+  await page.route('**/api/stock/price/**', (route) => json(route, {}, 503));
+  await page.route('**/api/stock/kline/**', (route) => json(route, {}, 503));
+
+  await page.goto('/dashboard');
+  const sidebar = page.getByTestId('sidebar');
+  // 报价失败行仍保留问 AI 按钮，移出自选后同步清理对比勾选
+  const appleRow = page.getByRole('article').filter({ hasText: 'AAPL' });
+  await expect(appleRow.getByRole('button', { name: '问 AI' })).toBeVisible();
+  await appleRow.getByLabel('选择 AAPL 对比').click({ force: true });
+  await expect(page.getByRole('button', { name: '取消对比 AAPL' })).toBeVisible();
+
+  // 点击侧栏移出最后一只后：不突然变脸跳成热门股，稳稳停在自选空态，且右下角弹出“撤销”
+  await sidebar.getByRole('button', { name: '将 AAPL 移出自选' }).click();
+  await expect(page.getByText('已将 AAPL 移出自选')).toBeVisible();
+  await expect(page.getByText('还没有自选标的')).toBeVisible();
+  await page.getByRole('button', { name: '撤销', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '我的自选' })).toBeVisible();
+  await expect(sidebar.getByRole('button', { name: '将 AAPL 移出自选' })).toBeVisible();
+
+  // 切到“热门股票”标签页，点击加自选后仍停留在热门列表，方便连续挑选，且上方自选计数实时更新
+  await page.getByRole('tab', { name: '热门股票' }).click();
+  await page.getByRole('button', { name: '加入自选 NVDA' }).click();
+  await expect(page.getByRole('tab', { name: '热门股票' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: /我的自选.*2/ })).toBeVisible();
+
+  // 点击搜索框弹出“最近热门 / 全部标的”下拉，可切全部标的并直接加自选不关闭面板
+  await page.getByLabel('搜索行情').click();
+  const picker = page.getByRole('region', { name: '标的快速选择' });
+  await expect(picker.getByRole('tab', { name: '最近热门' })).toBeVisible();
+  await expect(picker.getByRole('tab', { name: /全部标的.*10,339/ })).toBeVisible();
+  await picker.getByRole('tab', { name: /全部标的/ }).click();
+  await picker.getByRole('button', { name: '加入自选 AMZN' }).click();
+  await expect(picker.getByRole('button', { name: '移出自选 AMZN' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // 切回“我的自选”，移出 AAPL 同步清理对比勾选，进个股页后可返回总表
+  await page.getByRole('tab', { name: /我的自选.*3/ }).click();
+  await page.getByRole('button', { name: '移出自选 AAPL' }).click();
+  await expect(page.getByRole('button', { name: '取消对比 AAPL' })).toHaveCount(0);
+  await page.goto('/dashboard/NVDA');
+  await page.getByRole('link', { name: '返回自选与行情' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
 });
 
 test('command palette starts a new session instead of retaining the previous context', async ({ page }) => {

@@ -25,6 +25,7 @@ vi.mock('./SmartChart', async (importOriginal) => {
 
 const content = 'AAPL 资料见 [S1]。\n\n[CHART:NVDA:line:close:1y]\n\n<chart type="candlestick" symbol="AAPL" title="价格">{"labels":["D1"],"values":[999999]}</chart>';
 const message: Message = { id: 'answer', role: 'assistant', content, timestamp: 2, runId: 'ui-protocol-run',
+  tickers: ['AAPL'],
   evidence_pool: [{source_id:'S1',title:'界面来源',url:'https://example.test/source'}] };
 const artifact = { id: 'artifact', kind: 'artifact' as const, revision: 0,
   artifact: { artifact_id: 'ui-artifact', kind: 'chart' as const, title: '协议夹具图表', source_refs: ['S1'],

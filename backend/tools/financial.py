@@ -1,5 +1,6 @@
 import logging
 import re
+import time
 from datetime import datetime
 from typing import List, Dict, Any
 from urllib.parse import quote
@@ -556,27 +557,40 @@ def get_earnings_estimates(ticker: str) -> Dict[str, Any]:
         result["error"] = "ticker_required"
         return result
 
-    try:
-        stock = create_ticker(ticker)
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            stock = create_ticker(ticker)
+            result["earnings_estimate"] = _serialize_table_records(getattr(stock, "earnings_estimate", None), max_rows=8)
+            result["eps_trend"] = _serialize_table_records(getattr(stock, "eps_trend", None), max_rows=8)
+            result["eps_revisions"] = _serialize_table_records(getattr(stock, "eps_revisions", None), max_rows=8)
+            result["calendar"] = _serialize_calendar_payload(getattr(stock, "calendar", None))
+            result["revision_signal"] = _infer_revision_signal(result["eps_revisions"])
 
-        result["earnings_estimate"] = _serialize_table_records(getattr(stock, "earnings_estimate", None), max_rows=8)
-        result["eps_trend"] = _serialize_table_records(getattr(stock, "eps_trend", None), max_rows=8)
-        result["eps_revisions"] = _serialize_table_records(getattr(stock, "eps_revisions", None), max_rows=8)
-        result["calendar"] = _serialize_calendar_payload(getattr(stock, "calendar", None))
-        result["revision_signal"] = _infer_revision_signal(result["eps_revisions"])
+            if (
+                not result["earnings_estimate"]
+                and not result["eps_trend"]
+                and not result["eps_revisions"]
+                and not result["calendar"]
+            ):
+                result["error"] = "no_earnings_estimate_data"
+            else:
+                result["error"] = None
+            return result
+        except Exception as e:
+            last_exc = e
+            err_name = e.__class__.__name__.lower()
+            transient = isinstance(e, (TimeoutError, ConnectionError)) or any(
+                tok in err_name for tok in ("sslerror", "timeout", "connection", "curlerror")
+            )
+            if attempt == 0 and transient:
+                time.sleep(0.35)
+                continue
+            break
 
-        if (
-            not result["earnings_estimate"]
-            and not result["eps_trend"]
-            and not result["eps_revisions"]
-            and not result["calendar"]
-        ):
-            result["error"] = "no_earnings_estimate_data"
-        return result
-    except Exception as e:
-        logger.info(f"[EarningsEstimates] fetch failed for {ticker}: {e}")
-        result["error"] = f"fetch_failed: {e.__class__.__name__}"
-        return result
+    logger.info(f"[EarningsEstimates] fetch failed for {ticker}: {last_exc}")
+    result["error"] = f"fetch_failed: {last_exc.__class__.__name__ if last_exc else 'unknown'}"
+    return result
 
 
 def get_eps_revisions(ticker: str) -> Dict[str, Any]:

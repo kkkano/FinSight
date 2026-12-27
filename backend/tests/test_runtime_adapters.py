@@ -336,6 +336,63 @@ def test_read_data_opens_sec_filings_and_material_event_tables():
     assert data.rows(ref, "events")[0] == {**event, "ticker": "INTC", "source_table": "events"}
 
 
+@pytest.mark.parametrize("name", ["get_sec_filings", "get_sec_material_events"])
+def test_sec_filed_through_optional_schema_and_envelopes(monkeypatch, name):
+    from backend.agent_runtime.financial_tools import financial_tools
+    from backend.tools import sec
+
+    monkeypatch.setenv("SEC_USER_AGENT", "FinSight test@example.com")
+    monkeypatch.setattr(sec, "_load_ticker_map", lambda _: {"MSFT": {"cik": "0000789019"}})
+    recent = {"form": ["8-K"], "filingDate": ["2025-04-15"]}
+    monkeypatch.setattr(sec, "_fetch_submissions", lambda *_: {"filings": {"recent": recent}})
+    tool = financial_tools()[name]
+    schema = tool.openai()["function"]["parameters"]
+    assert "filed_through" not in schema["required"]
+    description = schema["properties"]["filed_through"]["description"]
+    assert all(part in description for part in ("YYYY-MM-DD", "申报日", "含当日"))
+
+    def invoke(**kwargs):
+        return tool.invoke(tool.validate({"ticker": "MSFT", **kwargs}))
+
+    assert invoke() == invoke(filed_through=None)
+    empty = invoke(filed_through="2025-04-14")
+    assert empty["status"] == "empty" and empty["error"] is None
+    assert empty["data"]["filings"] == [] and empty["data"]["filed_through"] == "2025-04-14"
+    assert empty["data"]["coverage"]["scope"] == "filings.recent"
+    assert empty["data"]["coverage"]["exhaustive"] is False
+    assert any("filings.recent" in note for note in empty["notes"])
+    invalid = invoke(filed_through="2025-02-29")
+    assert invalid["status"] == "error" and invalid["error"]["code"] == "invalid_tool_arguments"
+
+    monkeypatch.setattr(sec, "_fetch_submissions", lambda *_: {})
+    assert invoke(filed_through="2025-04-15")["status"] == "error"
+
+    def unavailable(*args):
+        raise RuntimeError("submissions_http_503")
+
+    monkeypatch.setattr(sec, "_fetch_submissions", unavailable)
+    failed = invoke(filed_through="2025-04-15")
+    assert failed["status"] == "error" and failed["error"]["code"] == "sec_fetch_failed"
+
+
+def test_sec_filed_through_failed_primary_keeps_index_link_only(monkeypatch):
+    from backend.agent_runtime.financial_tools import financial_tools
+    from backend.tools import sec
+
+    monkeypatch.setenv("SEC_USER_AGENT", "FinSight test@example.com")
+    monkeypatch.setattr(sec, "_load_ticker_map", lambda _: {"MSFT": {"cik": "0000789019"}})
+    recent = {"form": ["8-K"], "filingDate": ["2025-04-15"], "accessionNumber": ["0000789019-25-000001"],
+              "primaryDocument": ["event.htm"]}
+    monkeypatch.setattr(sec, "_fetch_submissions", lambda *_: {"filings": {"recent": recent}})
+    monkeypatch.setattr(sec, "_http_get_no_retry", lambda *a, **k: SimpleNamespace(status_code=503))
+    tool = financial_tools()["get_sec_filings"]
+    result = tool.invoke(tool.validate({"ticker": "MSFT", "filed_through": "2025-04-15", "include_content": True}))
+    row, = result["data"]["filings"]
+    assert row["filing_url"].endswith("event.htm") and row["content_read"] is False
+    assert row["content_error"] == "material_document_http_503"
+    assert not any(source.get("url") for source in result["sources"])
+
+
 def test_company_profile_uses_structured_provider_without_formatting(monkeypatch):
     from backend.tools import financial
     raw = {"longName": "协议样本公司", "marketCap": 42.125, "currency": "fixture-unit"}
@@ -355,6 +412,24 @@ def test_search_uses_structured_provider_and_retains_full_result(monkeypatch):
     result = invoke_adapter("search", {"query": "协议查询"}, lambda _: pytest.fail("不调用格式化搜索入口"))
     assert result.status == "ok" and result.data["results"] == raw["results"]
     assert result.sources[-1].url == raw["results"][0]["url"]
+
+
+def test_search_duckduckgo_uses_compat_client_helper(monkeypatch):
+    provider = importlib.import_module("backend.tools.search")
+    calls = []
+    fake_rows = [{"title": "NVIDIA 8-K", "href": "https://www.sec.gov/example.htm", "body": "H20 update"}]
+    monkeypatch.setattr(provider, "EXA_API_KEY", "")
+    monkeypatch.setattr(provider, "TAVILY_API_KEY", "")
+    monkeypatch.setattr(provider, "WIKIPEDIA_AVAILABLE", False)
+    monkeypatch.setattr(provider, "DDGS_AVAILABLE", True)
+    monkeypatch.setattr(provider, "DDGS", object())
+    monkeypatch.setattr(provider, "create_ddgs_client", lambda proxy=None: (
+        calls.append(proxy) or SimpleNamespace(text=lambda q, **kw: fake_rows)
+    ))
+    result = invoke_adapter("search", {"query": "NVIDIA H20"}, lambda _: pytest.fail("不调用格式化搜索入口"))
+    assert result.status == "ok" and result.data["source"] == "duckduckgo"
+    assert calls == [None]
+    assert result.data["results"][0]["url"] == "https://www.sec.gov/example.htm"
 
 
 def _recorded(tool):

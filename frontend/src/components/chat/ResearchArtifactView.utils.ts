@@ -49,6 +49,7 @@ export function normalizeArtifactAnnotations(annotations: ArtifactAnnotation[], 
 }
 
 const FIELD_LABELS: Record<string, string> = {
+  item: '项目',
   source: '来源', provider: '服务来源', as_of: '数据时间', observed_at: '获取时间', currency: '货币', frequency: '频率',
   time: '时间', date: '日期', open: '开盘价', close: '收盘价', high: '最高价', low: '最低价', volume: '成交量',
   kind: '方法', date_join: '日期对齐', baseline_date: '基准日期', end_date: '结束日期', base_value: '基准值', unit: '单位',
@@ -70,12 +71,54 @@ export function artifactColumnLabel(artifact: ResearchArtifact, field: string): 
   return series ? `${series.name || FIELD_LABELS[field] || field}${series.unit ? `（${series.unit}）` : ''}` : FIELD_LABELS[field] || field;
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function formatCompactScalar(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  if (typeof value === 'boolean') return value ? '是' : '否';
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(4)));
+  }
+  return String(value);
+}
+
 export function artifactValueLabel(field: string, value: unknown): string {
   if (value === null || value === undefined) return field === 'dividends_included' || field === 'price_basis' ? '未注明' : '—';
   if (typeof value === 'string' && ['source', 'provider'].includes(field)) return sourceDisplayName(value);
   if (typeof value === 'string' && field === 'title') return sourceTitleDisplayName(value);
   if (typeof value === 'boolean') return value ? '是' : '否';
+  if (Array.isArray(value)) return value.map((item) => artifactValueLabel('', item)).join('、') || '—';
+  if (isPlainRecord(value)) {
+    const entries = Object.entries(value);
+    if (!entries.length) return '—';
+    return entries.map(([k, v]) => `${FIELD_LABELS[k] || k}: ${isPlainRecord(v) || Array.isArray(v) ? artifactValueLabel(k, v) : formatCompactScalar(v)}`).join(' · ');
+  }
   return typeof value === 'string' && FIELD_LABELS[field] ? METHOD_VALUES[value] || value : String(value);
+}
+
+/** 单行嵌套字典表（如 bear/base/bull 各含指标对象）自动展开为标准二维表，避免整行堆叠。 */
+export function expandNestedTableRows(
+  rows: Array<Record<string, unknown>>,
+  columns: string[],
+): { rows: Array<Record<string, unknown>>; columns: string[] } {
+  if (rows.length !== 1 || columns.length === 0) return { rows, columns };
+  const row = rows[0];
+  const allPlainObjects = columns.every((col) => isPlainRecord(row[col]) && Object.keys(row[col] as Record<string, unknown>).length > 0);
+  if (!allPlainObjects) return { rows, columns };
+  const subKeys = Array.from(new Set(columns.flatMap((col) => Object.keys(row[col] as Record<string, unknown>)))).slice(0, 11);
+  if (!subKeys.length) return { rows, columns };
+  const expandedRows = columns.map((col) => {
+    const inner = row[col] as Record<string, unknown>;
+    const normalized: Record<string, unknown> = { item: col };
+    for (const key of subKeys) {
+      const v = inner[key];
+      normalized[key] = typeof v === 'number' && Number.isFinite(v) && !Number.isInteger(v) ? Number(v.toFixed(4)) : v;
+    }
+    return normalized;
+  });
+  return { rows: expandedRows, columns: ['item', ...subKeys] };
 }
 
 export function artifactMethodRows(method?: Record<string, unknown>) {

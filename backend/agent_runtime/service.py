@@ -1,7 +1,10 @@
 """唯一研究入口与完成、取消、失败三类终态。"""
 import asyncio
+import logging
 import os
 from contextlib import suppress
+
+logger = logging.getLogger(__name__)
 
 from .config import resolve_model
 from .diagnostics import error_info, exception_code
@@ -172,6 +175,10 @@ async def run_agent_pipeline(*, deps, query, thread_id, run_id, run_context, ui_
                     event["has_transient_images"] = True
             except Exception as exc:
                 code = exception_code(exc)
+                if code == "runtime_internal_error":
+                    logger.exception("agent_runtime 未分类异常 run_id=%s error_type=%s", run_id, type(exc).__name__)
+                else:
+                    logger.warning("agent_runtime 执行中止 run_id=%s code=%s error_type=%s", run_id, code, type(exc).__name__)
                 event = {**sink.snapshot(), "type": "error", "run_id": run_id, "session_id": thread_id,
                          "run_status": "failed", "response": runtime.root_content if runtime else "",
                          "publishable": False, "answer_status": "partial" if runtime and runtime.root_content else "unavailable",

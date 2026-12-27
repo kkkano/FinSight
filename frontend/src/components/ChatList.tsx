@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Check, Copy, RefreshCcw, Trash2, Download, ExternalLink, Link2, ChartNoAxesCombined, ShieldCheck, CircleAlert, Minimize2, ChevronRight } from 'lucide-react';
-import clsx from 'clsx';
+import { Check, Copy, RefreshCcw, ExternalLink, Link2, ChartNoAxesCombined, ShieldCheck, CircleAlert, Minimize2, ChevronRight } from 'lucide-react';
 import { InlineChart } from './InlineChart';
 import {
   SmartChartRenderer,
@@ -30,28 +29,55 @@ import { EvidenceSources } from './source/EvidenceSources';
 import { SourceIcons } from './source/SourceIcon';
 import { ReportView } from './report';
 import { useStore } from '../store/useStore';
-import type { ChartType, ThinkingStep, ReportIR, EvidenceItem, Message, CompactionCheckpoint } from '../types/index';
+import type { ChartType, EvidenceItem, Message, CompactionCheckpoint } from '../types/index';
 import { formatTokenCount } from './chat/contextUsageUtils';
 import { useToast } from './ui/Toast';
-import {
-  MESSAGE_ACTION_LABELS,
-  copyTextWithFeedback,
-  messageActionContainerClass,
-} from './chatMessageActions';
+import { MESSAGE_ACTION_LABELS, copyTextWithFeedback } from './chatMessageActions';
 import { useChatStream } from '../hooks/useChatStream';
 import { zh } from '../locales/zh';
 import { EmptyState } from './ui/EmptyState';
-import { extractTickers } from '../utils/ticker';
+import { extractExplicitTickers, TICKER_PATTERN } from '../utils/ticker';
 import { parseChartMarkers } from '../utils/chartIntent';
 import { createTickerLinkPlugin, tickerFromDashboardHref } from '../utils/tickerMarkdown';
 import { TickerLink } from './common/TickerLink';
-import { ReportArchiveLink } from './common/ReportArchiveLink';
-import { ResearchActions } from './research/ResearchActions';
+import { AnswerFooter } from './research/ResearchActions';
 import { applyChatHandoff } from '../hooks/useChatHandoff';
 
 // ── Shared sub-components ──
 
-const MessageEvidenceContext = React.createContext<{ sources: EvidenceItem[]; entries: ReturnType<typeof sourceEntries>; openSource?: (id: string) => void }>({ sources: [], entries: [] });
+const MessageEvidenceContext = React.createContext<{
+  sources: EvidenceItem[];
+  entries: ReturnType<typeof sourceEntries>;
+  tickers: string[];
+  openSource?: (id: string) => void;
+}>({ sources: [], entries: [], tickers: [] });
+
+/** 从消息的结构化字段（后端观察标的、报告标的、资料来源与产物元数据）收集已确认的股票代码。 */
+function collectStructuredMessageTickers(msg: Message): string[] {
+  const seen = new Set<string>();
+  const tickers: string[] = [];
+  const add = (raw: unknown) => {
+    if (typeof raw !== 'string') return;
+    for (const part of raw.split(',')) {
+      const token = part.trim().toUpperCase();
+      if (!token || token === 'RESEARCH' || seen.has(token) || !TICKER_PATTERN.test(token)) continue;
+      seen.add(token);
+      tickers.push(token);
+    }
+  };
+  for (const item of msg.tickers ?? []) add(item);
+  add(msg.report?.ticker);
+  for (const source of msg.evidence_pool ?? []) {
+    const rec = source as EvidenceItem & { ticker?: unknown; metadata?: { parameters?: { ticker?: unknown; symbol?: unknown } } };
+    add(rec.ticker);
+    add(rec.metadata?.parameters?.ticker);
+    add(rec.metadata?.parameters?.symbol);
+  }
+  for (const block of msg.blocks ?? []) {
+    if (block.kind === 'artifact') add(block.artifact.metadata?.ticker);
+  }
+  return tickers;
+}
 
 type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[] };
 
@@ -85,11 +111,10 @@ const DataOriginTag: React.FC<{ data_origin?: string; fallback_used?: boolean; a
 
 type MessagePayload = Message;
 
-function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
+function MessageBlocks({ msg, onRetry, onRevise }: {
   msg: MessagePayload;
   onRetry: () => void;
   onRevise: (reviewId: string) => void;
-  onSupplement: () => void;
 }) {
   const showProviderReasoning = useStore((state) => state.showProviderReasoning);
   const isChatLoading = useStore((state) => state.isChatLoading);
@@ -98,6 +123,7 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
   const supersededReviews = new Set(reviews.map((block) => block.review.supersedes_review_id).filter(Boolean));
   const revisions = blocks.filter(isRevisionBlock);
   const revisionRequest = msg.reviewRevision ?? msg.requestSnapshot?.reviewRevision;
+  const postAnswerRunning = Boolean(!msg.isLoading && msg.runStatus === 'running' && isChatLoading && msg.content);
   // 仅正式深度研报、显式修订及运行中的核查展示折叠核查条；普通对话（含历史记录）保持清爽正文。
   const showReviewBlocks = Boolean(
     msg.report
@@ -105,7 +131,8 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
     || revisionRequest
     || (!msg.requestSnapshot && msg.runId && reviews.some((block) => block.review.answer_sha256))
     || revisions.length > 0
-    || reviews.some((block) => block.review.status === 'running'),
+    || reviews.some((block) => block.review.status === 'running')
+    || (postAnswerRunning && reviews.length > 0),
   );
   const textMatches = matchesResearchText(blocks, msg.content);
   const [drawer, setDrawer] = useState<'sources' | 'review' | null>(null);
@@ -114,6 +141,7 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
   const [original, setOriginal] = useState(false);
   const sources = msg.evidence_pool ?? [];
   const entries = useMemo(() => sourceEntries(msg.evidence_pool ?? []), [msg.evidence_pool]);
+  const structuredTickers = useMemo(() => collectStructuredMessageTickers(msg), [msg]);
   const sourceCount = entries.length;
   const openSource = (id?: string) => {
     setSourceId(id);
@@ -124,8 +152,6 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
     ? reviews.find((item) => item.review.review_id === revisions.at(-1)?.review_id)?.review ?? review : review;
   const reviewCount = (activeReview?.findings?.length ?? 0) + (activeReview?.coverage?.filter((item) => !item.met).length ?? 0);
   const passed = activeReview?.verdict === 'pass' && !reviewCount;
-  const canSupplement = msg.runId && msg.content && msg.answerStatus === 'partial' && msg.missingSources
-    && review?.status !== 'unavailable' && !msg.error;
   const reviewLabel = activeReview?.status === 'running' ? '核查中' : activeReview?.status === 'unavailable' ? '继续核查'
     : passed ? '已核查' : reviewCount ? `${reviewCount} 项待核对` : '查看核查';
   const phase = msg.isLoading && (!msg.runStatus || msg.runStatus === 'running') ? 'running' : 'finished';
@@ -164,7 +190,7 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
   };
   // 原生报告已包含正文、产物和核查块，历史报告仍用完整报告视图。
   const showReportCard = Boolean(msg.report && (!textMatches || !blocks.some((block) => block.kind === 'text')));
-  return <MessageEvidenceContext.Provider value={{ sources, entries, openSource }}>
+  return <MessageEvidenceContext.Provider value={{ sources, entries, tickers: structuredTickers, openSource }}>
     {revisionRequest && <a className={styles.articleLink}
       href={`#message-${revisionRequest.source_message_id}`}>{zh.chat.review.originalAnswer}</a>}
     <div className={styles.researchBar}>
@@ -193,10 +219,16 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
       : !textMatches && msg.content && msg.content !== msg.error ? Array.isArray(msg.blocks)
         ? <MessageBody content={msg.content} />
         : <LegacyMessageWithChart content={msg.content} isStreaming={Boolean(msg.isLoading)} onRetry={onRetry} /> : null}
-    {msg.report && <ReportArchiveLink reportId={msg.report.report_id} />}
-    {canSupplement && <button type="button" className={styles.supplement} onClick={onSupplement} disabled={isChatLoading}>
-      <RefreshCcw size={13} />补取缺失资料
-    </button>}
+    {postAnswerRunning && (
+      <p role="status" className="mt-3 flex items-center gap-2 text-xs text-t-text3">
+        <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-t-accent" aria-hidden="true" />
+        {reviews.some((block) => block.review.status === 'running')
+          ? '正在核查报告数据与引用…'
+          : reviews.some((block) => block.review.status === 'completed' && (block.review.findings?.length ?? 0) > 0)
+            ? '正在根据核查意见自动修订报告…'
+            : '正在完成最终核查与保存…'}
+      </p>
+    )}
     {drawer && <ResearchDrawer title={drawer === 'sources' ? '参考资料' : '核查详情'}
       onClose={() => setDrawer(null)}>
       {drawer === 'sources' && <EvidenceSources sources={sources} expanded focusId={sourceId} />}
@@ -220,10 +252,7 @@ const AssistantContent: React.FC<{
   onRetry: () => void;
   onDelete: () => void;
   onRevise: (reviewId: string) => void;
-  onSupplement: () => void;
-  actionsInline?: boolean;
-}> = ({ msg, onRetry, onDelete, onRevise, onSupplement, actionsInline }) => {
-  const owner = useStore((s) => s.authIdentity?.userId);
+}> = ({ msg, onRetry, onDelete, onRevise }) => {
   const errorStep = [...(msg.thinking ?? [])].reverse().find((step) => step.result?.error_code || step.result?.failure_detail);
   const stepErrorCode = typeof errorStep?.result?.error_code === 'string' ? errorStep.result.error_code : undefined;
   const failureTitle = msg.error ? researchFailureMessage({ error_code: stepErrorCode || msg.error }) : '';
@@ -232,7 +261,7 @@ const AssistantContent: React.FC<{
     : msg.error || '';
   const failureDetail = msg.error ? publicNotice(rawFailureDetail, stepErrorCode) : '';
   return <>
-    <MessageBlocks msg={msg} onRetry={onRetry} onRevise={onRevise} onSupplement={onSupplement} />
+    <MessageBlocks msg={msg} onRetry={onRetry} onRevise={onRevise} />
     {msg.error && <div className="mt-3 border-l-2 border-fin-danger/50 pl-3 text-sm text-fin-danger">
       <p role="alert">{failureTitle}</p>
       {failureDetail && failureDetail !== failureTitle && <p className="mt-1 text-xs text-t-text3">{failureDetail}</p>}
@@ -243,15 +272,10 @@ const AssistantContent: React.FC<{
       as_of={msg.as_of}
       tried_sources={msg.tried_sources}
     />
-    {owner && !msg.isLoading && !msg.error && msg.content && msg.id !== 'welcome' && <ResearchActions message={msg} />}
     {!msg.isLoading && msg.id !== 'welcome' && <MessageActions
-      messageId={msg.id}
-      content={msg.content}
-      thinking={msg.thinking}
-      report={msg.report}
+      message={msg}
       onRetry={onRetry}
       onDelete={onDelete}
-      inline={actionsInline}
     />}
   </>;
 };
@@ -263,13 +287,12 @@ const FlatMessageImpl: React.FC<{
   onRetry: () => void;
   onDelete: () => void;
   onRevise: (reviewId: string) => void;
-  onSupplement: () => void;
-}> = ({ msg, onRetry, onDelete, onRevise, onSupplement }) => {
+}> = ({ msg, onRetry, onDelete, onRevise }) => {
   const isUser = msg.role === 'user';
   if (isUser) {
     // TERMINAL：用户消息 = 右对齐轻色块，无头像
     return (
-      <div id={`message-${msg.id}`} className={`chat-message group/msg ${styles.message}`}>
+      <div id={`message-${msg.id}`} className={`chat-message ${styles.message}`}>
         <div className={styles.user}>
           <div className={styles.userBubble}>
             <p className="whitespace-pre-wrap m-0">{msg.content}</p>
@@ -288,11 +311,11 @@ const FlatMessageImpl: React.FC<{
   }
   // 助手回答采用无框阅读流，过程与产物保留在所属消息中。
   return (
-    <div id={`message-${msg.id}`} className={`chat-message group/msg ${styles.message} ${msg.report || msg.blocks?.some((block) => block.kind === 'artifact') ? styles.messageWide : ''}`}>
+    <div id={`message-${msg.id}`} className={`chat-message ${styles.message} ${msg.report || msg.blocks?.some((block) => block.kind === 'artifact') ? styles.messageWide : ''}`}>
       <div>
         <div className="relative">
           <div className={styles.answer} data-answer-id={!msg.isLoading && !msg.error ? msg.id : undefined}>
-            <AssistantContent msg={msg} onRetry={onRetry} onDelete={onDelete} onRevise={onRevise} onSupplement={onSupplement} actionsInline />
+            <AssistantContent msg={msg} onRetry={onRetry} onDelete={onDelete} onRevise={onRevise} />
           </div>
         </div>
       </div>
@@ -512,21 +535,35 @@ export const ChatList: React.FC = () => {
   const running = messages.some((message) => message.isLoading);
   const [showJump, setShowJump] = useState(false);
   const pauseFollow = useCallback(() => {
+    const element = containerRef.current;
+    // 内容不足一屏或已接近底部时，不显示“回到最新”按钮。
+    if (!element || element.scrollHeight - element.clientHeight <= 24
+      || element.scrollHeight - element.scrollTop - element.clientHeight <= 24) return;
     pinned.current = false;
     setShowJump(true);
   }, []);
   const followLatest = useCallback(() => {
     const element = containerRef.current;
-    if (!pinned.current || !element) return;
+    if (!element) return;
+    if (!pinned.current) {
+      // 折叠研究过程等导致内容高度收缩到一屏内或已贴底时，自动隐藏“回到最新”。
+      if (element.scrollHeight - element.clientHeight <= 24
+        || element.scrollHeight - element.scrollTop - element.clientHeight <= 24) {
+        pinned.current = true;
+        setShowJump(false);
+      }
+      return;
+    }
     element.scrollTop = element.scrollHeight;
     lastTop.current = element.scrollTop;
   }, []);
   const handleScroll = useCallback(() => {
     const element = containerRef.current;
     if (!element) return;
-    const atBottom = element.scrollHeight - element.scrollTop - element.clientHeight <= 1;
+    const distanceFromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+    const atBottom = distanceFromBottom <= 24 || element.scrollHeight - element.clientHeight <= 24;
     if (!atBottom && element.scrollTop < lastTop.current) pauseFollow();
-    if (atBottom && (element.scrollTop > lastTop.current || element.scrollHeight <= element.clientHeight)) {
+    if (atBottom) {
       pinned.current = true;
       setShowJump(false);
     }
@@ -535,13 +572,13 @@ export const ChatList: React.FC = () => {
   useEffect(() => { pinned.current = true; setShowJump(false); }, [sessionId]);
   useEffect(followLatest, [followLatest, messages, sessionId]);
   useEffect(() => {
-    if (!running || !contentRef.current || !containerRef.current) return;
-    // 展开过程、工具详情或软键盘改变布局时，消息数组可能没有更新。
+    if ((!running && !showJump) || !contentRef.current || !containerRef.current) return;
+    // 展开/收起过程、工具详情或软键盘改变布局时，同步贴底或收起“回到最新”。
     const observer = new ResizeObserver(followLatest);
     observer.observe(contentRef.current);
     observer.observe(containerRef.current);
     return () => observer.disconnect();
-  }, [followLatest, running]);
+  }, [followLatest, running, showJump]);
   return <div id="chat-scroll-container" ref={containerRef} onScroll={handleScroll}
     onWheel={(event) => { if (event.deltaY < 0 && event.currentTarget.scrollTop > 0) pauseFollow(); }}
     onTouchStart={(event) => { touchY.current = event.touches[0].clientY; }}
@@ -564,7 +601,6 @@ export const ChatList: React.FC = () => {
               }
             });
           }}
-          onSupplement={() => void chatStream.supplement(msg.id)}
           onRevise={(reviewId) => void chatStream.revise(msg.id, reviewId)} />
         {compactionPlacement?.position === 'after' && compactionPlacement.index === idx && (
           <CompactionDivider checkpoint={compactionPlacement.checkpoint} />
@@ -586,7 +622,11 @@ const MessageBody: React.FC<{ content: string }> = ({ content }) =>
 
 const MessageMarkdown: React.FC<{ content: string; tickerCandidates?: string[] }> = ({ content, tickerCandidates }) => {
   const evidence = React.useContext(MessageEvidenceContext);
-  const tickers = useMemo(() => tickerCandidates ?? extractTickers(content), [content, tickerCandidates]);
+  const tickers = useMemo(() => {
+    const confirmed = tickerCandidates ?? evidence.tickers;
+    const explicit = extractExplicitTickers(content);
+    return [...new Set([...confirmed, ...explicit])];
+  }, [content, tickerCandidates, evidence.tickers]);
   const tickerLinkPlugin = useMemo(() => createTickerLinkPlugin(tickers), [tickers]);
   const renderedContent = bindResearchCitations(normalizeMarkdown(content), evidence.sources);
   return <ReactMarkdown remarkPlugins={[remarkGfm, remarkFixCjkStrong, publicMarkdownText, tickerLinkPlugin]} components={{
@@ -615,7 +655,11 @@ const LegacyMessageWithChart: React.FC<{ content: string; isStreaming?: boolean;
     () => (isStreaming ? EMPTY_SMART_CHART_BLOCKS : parseSmartChartBlocks(content)),
     [content, isStreaming],
   );
-  const tickerCandidates = useMemo(() => extractTickers(content), [content]);
+  const evidence = React.useContext(MessageEvidenceContext);
+  const tickerCandidates = useMemo(
+    () => [...new Set([...evidence.tickers, ...extractExplicitTickers(content)])],
+    [evidence.tickers, content],
+  );
 
   useEffect(() => {
     if (isStreaming) return; // CHART 标记由收尾阶段注入，流式期间无需扫描
@@ -751,14 +795,11 @@ const SourceLink: React.FC<{ href: string; label: React.ReactNode }> = ({ href, 
 // ── MessageActions ──
 
 const MessageActions: React.FC<{
-  messageId: string;
-  content: string;
-  thinking?: ThinkingStep[];
-  report?: ReportIR;
+  message: Message;
   onRetry: () => void;
   onDelete: () => void;
-  inline?: boolean;
-}> = ({ content, thinking, report, onRetry, onDelete, inline }) => {
+}> = ({ message, onRetry, onDelete }) => {
+  const { content, thinking, report } = message;
   const { toast } = useToast();
   const buildTraceMarkdown = () => {
     const lines: string[] = [];
@@ -835,31 +876,19 @@ const MessageActions: React.FC<{
     URL.revokeObjectURL(url);
   };
 
-  const btnClass = styles.composerAction;
-
   return (
-    <div className={messageActionContainerClass(Boolean(inline))}>
+    <AnswerFooter message={message} onExport={handleExport} onDelete={onDelete}>
       <button
-        className={clsx(btnClass, copied && 'text-fin-success')}
+        type="button"
         title={copied ? zh.chat.copied : zh.chat.copy}
         aria-label={copied ? zh.chat.copied : zh.chat.copyAnswer}
         onClick={handleCopy}
       >
-        {copied ? <Check size={14} /> : <Copy size={14} />}
-        <span>{copied ? zh.chat.copied : zh.chat.copy}</span>
+        {copied ? <Check size={16} className="text-fin-success" /> : <Copy size={16} />}
       </button>
-      <button className={btnClass} title={MESSAGE_ACTION_LABELS.retry} aria-label={MESSAGE_ACTION_LABELS.retry} onClick={onRetry}>
-        <RefreshCcw size={14} />
-        <span>{MESSAGE_ACTION_LABELS.retry}</span>
+      <button type="button" title={MESSAGE_ACTION_LABELS.retry} aria-label={MESSAGE_ACTION_LABELS.retry} onClick={onRetry}>
+        <RefreshCcw size={16} />
       </button>
-      <button className={btnClass} title={zh.chat.export} aria-label={MESSAGE_ACTION_LABELS.export} onClick={handleExport}>
-        <Download size={14} />
-        <span>{zh.chat.export}</span>
-      </button>
-      <button className={btnClass} title={zh.chat.delete} aria-label={MESSAGE_ACTION_LABELS.delete} onClick={onDelete}>
-        <Trash2 size={14} />
-        <span>{zh.chat.delete}</span>
-      </button>
-    </div>
+    </AnswerFooter>
   );
 };

@@ -16,6 +16,11 @@ MODEL_LIMITS = {
     "qwen3.8-flash": (1000000, 131072),
     "step-5-preview": (1000000, 65536),
     "step-3.7-flash": (262144, 65536),
+    "gpt-6.2-sol": (131072, 16384),
+    "gpt-6.1-terra": (131072, 16384),
+    "gpt-6.3-astra": (131072, 16384),
+    "deepseek-v4.1-flash": (131072, 16384),
+    "deepseek-flash": (131072, 16384),
 }
 
 
