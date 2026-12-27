@@ -1,23 +1,21 @@
+import { FileText } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
+import type { ReportQuality } from '../../types';
 import { buildHistoryReportHref } from '../../utils/reportLinkage';
+import { getQualityAnswerStatus } from '../report/ReportPresentation';
 
 type ReportArchiveLinkProps = {
   reportId: string;
+  quality?: ReportQuality;
 };
 
-export function ReportArchiveLink({ reportId }: ReportArchiveLinkProps) {
-  if (!reportId.trim()) return null;
+export function ReportArchiveLink({ reportId, quality }: ReportArchiveLinkProps) {
+  if (!reportId?.trim() || quality?.publishable === false || getQualityAnswerStatus(quality) === 'blocked') return null;
 
   return (
-    <div className="mt-3 border-t border-fin-border/60 pt-3 text-xs text-fin-muted">
-      <Link
-        to={buildHistoryReportHref(reportId)}
-        className="inline-flex min-h-11 items-center text-fin-primary transition-colors hover:text-fin-primary/80"
-        data-testid={`chat-report-history-${reportId}`}
-      >
-        已归档 · 在历史中查看 →
-      </Link>
-    </div>
+    <Link to={buildHistoryReportHref(reportId)} data-testid={`chat-report-history-${reportId}`}>
+      <FileText size={15} />查看已保存的报告
+    </Link>
   );
 }

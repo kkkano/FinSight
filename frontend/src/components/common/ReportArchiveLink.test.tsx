@@ -12,7 +12,18 @@ describe('ReportArchiveLink', () => {
       </MemoryRouter>,
     );
 
-    expect(html).toContain('已归档 · 在历史中查看 →');
+    expect(html).toContain('查看已保存的报告');
     expect(html).toContain('href="/history?report=lg-123"');
+  });
+
+  it('隐藏未通过归档检查的报告入口', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ReportArchiveLink reportId=" " />
+        <ReportArchiveLink reportId="blocked" quality={{ state: 'block', reasons: [] }} />
+        <ReportArchiveLink reportId="draft" quality={{ state: 'warn', reasons: [], publishable: false }} />
+      </MemoryRouter>,
+    );
+    expect(html).toBe('');
   });
 });

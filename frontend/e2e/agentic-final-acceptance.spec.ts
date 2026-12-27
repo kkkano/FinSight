@@ -385,6 +385,7 @@ test('C6 server save failure keeps the answer exportable and never records succe
     answer_status: 'partial', publishable: false, error_code: 'conversation_persistence_failed' });
   await expect(page.getByRole('alert').filter({ hasText: '回答已生成，但未保存成功。' }).first()).toBeVisible();
   expect((await turnSnapshot(page)).last).toMatchObject({ content: answer, runStatus: 'persistence_failed' });
+  await page.getByRole('button', { name: '更多操作', exact: true }).last().click();
   const downloadEvent = page.waitForEvent('download');
   await page.getByRole('button', { name: '导出回答', exact: true }).last().click();
   const download = await downloadEvent;

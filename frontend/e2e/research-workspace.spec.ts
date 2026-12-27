@@ -125,6 +125,72 @@ test('标的面板单列展示236px图，周期与图型可切换，窄屏可关
   await expect(drawer).toHaveCount(0);
 });
 
+for (const width of [1280, 320]) {
+  test(`回答操作只占一行，更多操作绑定选中的回答（${width}px）`, async ({ browser }) => {
+    const mobile = width === 320;
+    const page = await browser.newPage({ viewport: { width, height: 760 }, hasTouch: mobile });
+    await setup(page);
+    await page.goto('/chat');
+    await expect(page.locator('#chat-input')).toBeEditable();
+    await page.evaluate(async () => {
+      const { useStore } = await import('/src/store/useStore.ts');
+      const timestamp = Date.now();
+      useStore.setState({ messages: [
+        { id: 'question', role: 'user', content: '比较两家公司', timestamp },
+        { id: 'comparison', role: 'assistant', replyTo: 'question', content: '已比较。', tickers: ['AAPL', 'MSFT'], timestamp },
+        { id: 'plain', role: 'assistant', content: '可以继续提问。', timestamp },
+      ] });
+    });
+    const first = page.locator('#message-comparison');
+    const row = first.getByRole('group', { name: '回答操作', exact: true });
+    const more = row.getByRole('button', { name: '更多操作' });
+    const menu = row.getByRole('group', { name: '更多回答操作' });
+    await expect(row.getByRole('button')).toHaveCount(3);
+    await expect(row).toHaveCSS('opacity', mobile ? '1' : '0');
+    await expect(row).toHaveCSS('height', mobile ? '44px' : '32px');
+    await expect(first.getByRole('button', { name: '跟踪这个问题' })).toBeHidden();
+    if (!mobile) {
+      await first.hover();
+      await expect(row).toHaveCSS('opacity', '1');
+      await page.mouse.move(0, 0);
+      await expect(row).toHaveCSS('opacity', '0');
+    }
+    await row.getByRole('button', { name: '重新研究' }).focus();
+    await page.keyboard.press('Tab');
+    await expect(more).toBeFocused();
+    await expect(row).toHaveCSS('opacity', '1');
+    await page.keyboard.press('Enter');
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(more).toBeFocused();
+    await more.click();
+    await menu.getByRole('button', { name: '跟踪这个问题' }).click();
+    await expect(menu).toBeHidden();
+    await expect(first.getByLabel('跟踪问题', { exact: true })).toHaveValue('比较两家公司');
+    await first.getByRole('button', { name: '保存跟踪' }).click({ trial: true });
+    await more.click();
+    await menu.getByRole('button', { name: '日线预测' }).click();
+    await expect(first.getByLabel('跟踪问题', { exact: true })).toHaveCount(0);
+    await first.getByLabel('预测标的').selectOption('MSFT');
+    await first.getByRole('button', { name: '生成并记录 MSFT 日线预测' }).click();
+    await first.getByRole('button', { name: '确认生成并记录' }).click({ trial: true });
+    await first.getByRole('button', { name: '收起', exact: true }).click();
+    const last = page.locator('#message-plain');
+    await expect(last.getByRole('group', { name: '回答操作', exact: true })).toHaveCSS('opacity', '1');
+    await last.getByRole('button', { name: '更多操作' }).click();
+    await expect(last.getByRole('button', { name: '日线预测' })).toHaveCount(0);
+    await expect(last.getByRole('link', { name: '查看已保存的报告' })).toHaveCount(0);
+    await page.locator('#chat-input').click();
+    await expect(last.getByRole('group', { name: '更多回答操作' })).toBeHidden();
+    await more.click();
+    await menu.getByRole('button', { name: '更新这条研究' }).click();
+    await expect(page.locator('#chat-input')).toHaveValue(/请对照上次研究/);
+    await expect(page.getByText('原回答 · 比较两家公司', { exact: true })).toBeVisible();
+    await page.close();
+  });
+}
+
 test('实际工具过程保留在所属对话，不占用标的面板', async ({ page }, testInfo) => {
   await setup(page);
   await page.goto('/chat');

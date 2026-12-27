@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Check, Copy, RefreshCcw, Trash2, Download, ExternalLink, Link2, ChartNoAxesCombined, ShieldCheck, CircleAlert, Minimize2, ChevronRight } from 'lucide-react';
-import clsx from 'clsx';
+import { Check, Copy, RefreshCcw, ExternalLink, Link2, ChartNoAxesCombined, ShieldCheck, CircleAlert, Minimize2, ChevronRight } from 'lucide-react';
 import { InlineChart } from './InlineChart';
 import {
   SmartChartRenderer,
@@ -30,14 +29,10 @@ import { EvidenceSources } from './source/EvidenceSources';
 import { SourceIcons } from './source/SourceIcon';
 import { ReportView } from './report';
 import { useStore } from '../store/useStore';
-import type { ChartType, ThinkingStep, ReportIR, EvidenceItem, Message, CompactionCheckpoint } from '../types/index';
+import type { ChartType, EvidenceItem, Message, CompactionCheckpoint } from '../types/index';
 import { formatTokenCount } from './chat/contextUsageUtils';
 import { useToast } from './ui/Toast';
-import {
-  MESSAGE_ACTION_LABELS,
-  copyTextWithFeedback,
-  messageActionContainerClass,
-} from './chatMessageActions';
+import { MESSAGE_ACTION_LABELS, copyTextWithFeedback } from './chatMessageActions';
 import { useChatStream } from '../hooks/useChatStream';
 import { zh } from '../locales/zh';
 import { EmptyState } from './ui/EmptyState';
@@ -45,8 +40,7 @@ import { extractTickers } from '../utils/ticker';
 import { parseChartMarkers } from '../utils/chartIntent';
 import { createTickerLinkPlugin, tickerFromDashboardHref } from '../utils/tickerMarkdown';
 import { TickerLink } from './common/TickerLink';
-import { ReportArchiveLink } from './common/ReportArchiveLink';
-import { ResearchActions } from './research/ResearchActions';
+import { AnswerFooter } from './research/ResearchActions';
 import { applyChatHandoff } from '../hooks/useChatHandoff';
 
 // ── Shared sub-components ──
@@ -193,7 +187,6 @@ function MessageBlocks({ msg, onRetry, onRevise, onSupplement }: {
       : !textMatches && msg.content && msg.content !== msg.error ? Array.isArray(msg.blocks)
         ? <MessageBody content={msg.content} />
         : <LegacyMessageWithChart content={msg.content} isStreaming={Boolean(msg.isLoading)} onRetry={onRetry} /> : null}
-    {msg.report && <ReportArchiveLink reportId={msg.report.report_id} />}
     {canSupplement && <button type="button" className={styles.supplement} onClick={onSupplement} disabled={isChatLoading}>
       <RefreshCcw size={13} />补取缺失资料
     </button>}
@@ -221,9 +214,7 @@ const AssistantContent: React.FC<{
   onDelete: () => void;
   onRevise: (reviewId: string) => void;
   onSupplement: () => void;
-  actionsInline?: boolean;
-}> = ({ msg, onRetry, onDelete, onRevise, onSupplement, actionsInline }) => {
-  const owner = useStore((s) => s.authIdentity?.userId);
+}> = ({ msg, onRetry, onDelete, onRevise, onSupplement }) => {
   const errorStep = [...(msg.thinking ?? [])].reverse().find((step) => step.result?.error_code || step.result?.failure_detail);
   const stepErrorCode = typeof errorStep?.result?.error_code === 'string' ? errorStep.result.error_code : undefined;
   const failureTitle = msg.error ? researchFailureMessage({ error_code: stepErrorCode || msg.error }) : '';
@@ -243,15 +234,10 @@ const AssistantContent: React.FC<{
       as_of={msg.as_of}
       tried_sources={msg.tried_sources}
     />
-    {owner && !msg.isLoading && !msg.error && msg.content && msg.id !== 'welcome' && <ResearchActions message={msg} />}
     {!msg.isLoading && msg.id !== 'welcome' && <MessageActions
-      messageId={msg.id}
-      content={msg.content}
-      thinking={msg.thinking}
-      report={msg.report}
+      message={msg}
       onRetry={onRetry}
       onDelete={onDelete}
-      inline={actionsInline}
     />}
   </>;
 };
@@ -269,7 +255,7 @@ const FlatMessageImpl: React.FC<{
   if (isUser) {
     // TERMINAL：用户消息 = 右对齐轻色块，无头像
     return (
-      <div id={`message-${msg.id}`} className={`chat-message group/msg ${styles.message}`}>
+      <div id={`message-${msg.id}`} className={`chat-message ${styles.message}`}>
         <div className={styles.user}>
           <div className={styles.userBubble}>
             <p className="whitespace-pre-wrap m-0">{msg.content}</p>
@@ -288,11 +274,11 @@ const FlatMessageImpl: React.FC<{
   }
   // 助手回答采用无框阅读流，过程与产物保留在所属消息中。
   return (
-    <div id={`message-${msg.id}`} className={`chat-message group/msg ${styles.message} ${msg.report || msg.blocks?.some((block) => block.kind === 'artifact') ? styles.messageWide : ''}`}>
+    <div id={`message-${msg.id}`} className={`chat-message ${styles.message} ${msg.report || msg.blocks?.some((block) => block.kind === 'artifact') ? styles.messageWide : ''}`}>
       <div>
         <div className="relative">
           <div className={styles.answer} data-answer-id={!msg.isLoading && !msg.error ? msg.id : undefined}>
-            <AssistantContent msg={msg} onRetry={onRetry} onDelete={onDelete} onRevise={onRevise} onSupplement={onSupplement} actionsInline />
+            <AssistantContent msg={msg} onRetry={onRetry} onDelete={onDelete} onRevise={onRevise} onSupplement={onSupplement} />
           </div>
         </div>
       </div>
@@ -751,14 +737,11 @@ const SourceLink: React.FC<{ href: string; label: React.ReactNode }> = ({ href, 
 // ── MessageActions ──
 
 const MessageActions: React.FC<{
-  messageId: string;
-  content: string;
-  thinking?: ThinkingStep[];
-  report?: ReportIR;
+  message: Message;
   onRetry: () => void;
   onDelete: () => void;
-  inline?: boolean;
-}> = ({ content, thinking, report, onRetry, onDelete, inline }) => {
+}> = ({ message, onRetry, onDelete }) => {
+  const { content, thinking, report } = message;
   const { toast } = useToast();
   const buildTraceMarkdown = () => {
     const lines: string[] = [];
@@ -835,31 +818,19 @@ const MessageActions: React.FC<{
     URL.revokeObjectURL(url);
   };
 
-  const btnClass = styles.composerAction;
-
   return (
-    <div className={messageActionContainerClass(Boolean(inline))}>
+    <AnswerFooter message={message} onExport={handleExport} onDelete={onDelete}>
       <button
-        className={clsx(btnClass, copied && 'text-fin-success')}
+        type="button"
         title={copied ? zh.chat.copied : zh.chat.copy}
         aria-label={copied ? zh.chat.copied : zh.chat.copyAnswer}
         onClick={handleCopy}
       >
-        {copied ? <Check size={14} /> : <Copy size={14} />}
-        <span>{copied ? zh.chat.copied : zh.chat.copy}</span>
+        {copied ? <Check size={16} className="text-fin-success" /> : <Copy size={16} />}
       </button>
-      <button className={btnClass} title={MESSAGE_ACTION_LABELS.retry} aria-label={MESSAGE_ACTION_LABELS.retry} onClick={onRetry}>
-        <RefreshCcw size={14} />
-        <span>{MESSAGE_ACTION_LABELS.retry}</span>
+      <button type="button" title={MESSAGE_ACTION_LABELS.retry} aria-label={MESSAGE_ACTION_LABELS.retry} onClick={onRetry}>
+        <RefreshCcw size={16} />
       </button>
-      <button className={btnClass} title={zh.chat.export} aria-label={MESSAGE_ACTION_LABELS.export} onClick={handleExport}>
-        <Download size={14} />
-        <span>{zh.chat.export}</span>
-      </button>
-      <button className={btnClass} title={zh.chat.delete} aria-label={MESSAGE_ACTION_LABELS.delete} onClick={onDelete}>
-        <Trash2 size={14} />
-        <span>{zh.chat.delete}</span>
-      </button>
-    </div>
+    </AnswerFooter>
   );
 };

@@ -532,7 +532,8 @@ test.describe('mobile composer layout, context window switch, compaction and per
     });
 
     try {
-      await chat.locator('button[title="删除"]').first().click({ timeout: 4500 });
+      await chat.getByRole('button', { name: '更多操作', exact: true }).first().click({ timeout: 4500 });
+      await chat.getByRole('button', { name: '删除回答', exact: true }).click();
       await expect(previousAnswer).toHaveCount(0);
       await deleteStarted;
 

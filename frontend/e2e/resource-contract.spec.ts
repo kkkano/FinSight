@@ -119,9 +119,11 @@ test('搜索正文与归档报告定位到同一会话，返回时保留检索�
   const sid = `public:${E2E_USER_ID}:services`;
   const timestamp = Date.now();
   const question = '服务收入增速放缓一半会怎样？';
+  const followup = '不同财期的增速如何比较？';
+  const report = { report_id: 'services', title: '服务收入分析', ticker: 'AAPL', summary: '分项增速需要按相同财期比较。', sections: [], citations: [] };
   const messages = [
     { id: 'q2', role: 'user', content: question, timestamp },
-    { id: 'a2', role: 'assistant', run_id: 'services-run', content: '分项增速需要按相同财期比较。', timestamp: timestamp + 1 },
+    { id: 'a2', role: 'assistant', reply_to: 'q2', run_id: 'services-run', content: report.summary, report, followups: [followup], timestamp: timestamp + 1 },
   ];
   await page.route('**/api/conversations/**', (route) => {
     const url = new URL(route.request().url());
@@ -136,7 +138,7 @@ test('搜索正文与归档报告定位到同一会话，返回时保留检索�
   await page.route('**/api/reports/replay/*', (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.has('session_id') || !url.pathname.endsWith('/services')) return json(route, {}, 404);
-    return json(route, { session_id: sid, trace_digest: { run_id: 'services-run' }, report: { report_id: 'services' } });
+    return json(route, { session_id: sid, trace_digest: { run_id: 'services-run' }, report });
   });
   await page.goto('/history?q=放缓一半');
   const last = page.getByRole('link', { name: /分项分析 20/ });
@@ -148,7 +150,17 @@ test('搜索正文与归档报告定位到同一会话，返回时保留检索�
   await page.goto('/chat?report_id=services');
   await expect(page.locator('#message-a2')).toBeInViewport();
   await page.reload();
-  await expect(page.locator('#message-a2')).toHaveCount(1);
+  const answer = page.locator('#message-a2');
+  await expect(answer).toHaveCount(1);
+  await expect(answer.getByTestId('chat-report-history-services')).toBeHidden();
+  await answer.getByRole('button', { name: followup }).click();
+  await expect(page.locator('#chat-input')).toHaveValue(followup);
+  await expect(page.getByText(`原回答 · ${question}`)).toBeVisible();
+  await answer.getByRole('button', { name: '更多操作' }).click();
+  const menu = answer.getByRole('group', { name: '更多回答操作' });
+  await menu.getByRole('link', { name: '查看已保存的报告' }).click();
+  await expect(page).toHaveURL('/history?report=services');
+  await expect(page.getByRole('button', { name: '引用报告继续研究' })).toBeVisible();
   await page.goto('/chat?report_id=missing');
   await expect(page.getByText(/原文已移除/)).toBeVisible();
 });

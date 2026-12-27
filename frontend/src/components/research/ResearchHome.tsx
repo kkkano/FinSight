@@ -155,7 +155,7 @@ export function TrackingPanel({ full = true }: { full?: boolean }) {
     <ResearchUpdates hits={hits} full={full} />
     {full && <>
       <h2 className="mb-3 text-[15px] font-semibold text-t-text">跟踪的问题</h2>
-      {query.isLoading ? <p role="status" className="py-5 text-sm">正在读取…</p> : query.isSuccess && !hits.length && <p className="py-5 text-sm text-t-text2">在一条回答下选择「跟踪这个问题」，即可在这里查看进展。</p>}
+      {query.isLoading ? <p role="status" className="py-5 text-sm">正在读取…</p> : query.isSuccess && !hits.length && <p className="py-5 text-sm text-t-text2">点击回答下方的「⋯」，选择「跟踪这个问题」，即可在这里查看进展。</p>}
       {!!hits.length && <div className="divide-y divide-t-line rounded-xl border border-t-border bg-t-surface">{hits.map((hit) => <FollowRow key={hitLink(hit)} hit={hit} />)}</div>}
       {cursor > 0 && <button className="design-ghost" onClick={() => setCursor(cursor - 100)}>上一页</button>}
       {query.data?.next_cursor && <button className="design-ghost" onClick={() => setCursor(query.data.next_cursor!)}>下一页</button>}
