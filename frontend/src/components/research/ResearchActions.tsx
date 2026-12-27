@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { useChatHandoff } from '../../hooks/useChatHandoff';
 import { useTrackingChange, type MessageRef, type Tracking } from '../../hooks/useResearchLibrary';
 import { useStore } from '../../store/useStore';
-import { researchLink, updateQuestion } from '../../utils/researchLinks';
+import { defaultTrackingFocus, researchLink, updateQuestion } from '../../utils/researchLinks';
 import type { Message } from '../../types';
 import { MESSAGE_ACTION_LABELS } from '../chatMessageActions';
 import styles from '../chat/ChatDesign.module.css';
@@ -12,10 +12,10 @@ import { ReportArchiveLink } from '../common/ReportArchiveLink';
 import { observedMessageTickers } from '../RightPanel.utils';
 import { PredictionAction } from './PredictionAction';
 
-export function FollowQuestion({ reference, symbols, initial, question, onSaved }: {
-  reference: MessageRef; symbols: string[]; initial?: Tracking | null; question: string; onSaved?: () => void;
+export function FollowQuestion({ reference, symbols, initial, question, answerContent, onSaved }: {
+  reference: MessageRef; symbols: string[]; initial?: Tracking | null; question: string; answerContent?: string; onSaved?: () => void;
 }) {
-  const [focus, setFocus] = useState(initial?.focus || question.slice(0, 180));
+  const [focus, setFocus] = useState(initial?.focus || defaultTrackingFocus(answerContent, question));
   const [symbol, setSymbol] = useState(initial?.symbol || symbols[0] || '');
   const mutation = useTrackingChange();
   const control = 'max-w-full rounded-lg border border-t-border bg-t-surface px-3 py-2 text-sm text-t-text [@media(pointer:coarse)]:min-h-11';
@@ -108,7 +108,7 @@ export function AnswerFooter({ message, children, onExport, onDelete }: {
     {canResearch && panel && <div ref={panelRef} tabIndex={-1} role="group" aria-label={panel === 'follow' ? '设置跟踪' : '设置预测'}
       className="flex scroll-mb-20 items-start gap-1 outline-none"
       onKeyDown={(event) => { if (event.key === 'Escape') closePanel(); }}>
-      {panel === 'follow' ? <FollowQuestion reference={reference} symbols={symbols} question={question || ''} />
+      {panel === 'follow' ? <FollowQuestion reference={reference} symbols={symbols} question={question || ''} answerContent={message.content} />
         : symbol && <div className="flex min-w-0 flex-wrap items-center gap-2">
           {symbols.length > 1 && <select className="rounded bg-t-surface p-2" aria-label="预测标的" value={symbol} onChange={(e) => setSelectedSymbol(e.target.value)}>{symbols.map((item) => <option key={item}>{item}</option>)}</select>}
           <PredictionAction key={symbol} symbol={symbol} reference={reference} />

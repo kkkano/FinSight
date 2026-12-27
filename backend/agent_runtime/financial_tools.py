@@ -168,7 +168,7 @@ def financial_tools() -> dict[str, ToolSpec]:
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128,
-                "description": "重试先前失败的搜索调用时，传入失败调用的 tool_call_id。",
+                "description": "重试先前失败的搜索调用，或作为其他失败资料工具的替代兜底检索时，传入失败调用的 tool_call_id。",
             }
             props["search_task_id"] = {
                 "type": "string",
@@ -180,12 +180,31 @@ def financial_tools() -> dict[str, ToolSpec]:
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 64,
-                "description": "可选：关联的证券代码或主体名称，供重试时校验目标一致。",
+                "description": "可选：关联的证券代码或主体名称，供重试或兜底时校验目标一致。",
             }
             params = {**params, "properties": props}
             base_invoke = tool.invoke
             invoke_fn = lambda args, _invoke=base_invoke: _invoke(
                 {k: v for k, v in args.items() if k not in {"retry_of", "target", "search_task_id"}}
+            )
+        elif tool.name == "fetch_url_content" and isinstance(params, dict):
+            props = dict(params.get("properties") or {})
+            props["retry_of"] = {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "重试失败的网页读取，或作为其他失败资料工具的替代兜底时，传入原失败调用的 tool_call_id。",
+            }
+            props["target"] = {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "可选：关联的证券代码或主体名称，供兜底校验目标一致。",
+            }
+            params = {**params, "properties": props}
+            base_invoke = tool.invoke
+            invoke_fn = lambda args, _invoke=base_invoke: _invoke(
+                {k: v for k, v in args.items() if k not in {"retry_of", "target"}}
             )
         tools[tool.name] = ToolSpec(tool.name, entry.get("description", tool.name),
                                     params, invoke_fn, financial=True)
@@ -232,6 +251,8 @@ def financial_tools() -> dict[str, ToolSpec]:
             schema({
                 "endpoint": {"type": "string", "minLength": 1, "maxLength": 120},
                 "params": {"type": "object", "additionalProperties": True},
+                "retry_of": {"type": "string", "minLength": 1, "maxLength": 128},
+                "target": {"type": "string", "minLength": 1, "maxLength": 64},
             }, ["endpoint"]),
             lambda args: call_open_data(args["endpoint"], args.get("params")),
             financial=True,

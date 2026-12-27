@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, BookOpen, Landmark, LayoutGrid, Moon, Newspaper, RefreshCw, Search, Sun } from 'lucide-react';
-import { useSearchParams } from 'react-router-dom';
+import { Activity, ArrowLeft, BookOpen, Landmark, LayoutGrid, Moon, Newspaper, RefreshCw, Search, Sun } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { DashboardContext, useDashboardData } from '../hooks/useDashboardData';
 import { useWatchlist } from '../hooks/useWatchlist';
@@ -47,6 +47,7 @@ export function Dashboard({initialSymbol,onSymbolChange}:DashboardProps){
  const refresh=()=>{void refetch(currentSymbol);void client.invalidateQueries({queryKey:['dashboard-kline',currentSymbol]});void client.invalidateQueries({queryKey:['dashboard-quote',currentSymbol]});};
  if(!currentSymbol)return <main className="dashboard-page items-center justify-center"><section className="design-card w-full max-w-md"><h1 className="text-lg font-semibold">选择一只股票，查看真实数据</h1><p className="design-caption mt-2">输入股票代码，或从自选列表选择。</p><form className="mt-4 flex gap-2" onSubmit={event=>{event.preventDefault();select(symbolDraft);}}><input aria-label="股票代码" className="min-w-0 flex-1 rounded-lg border border-t-border bg-t-bg px-3 py-2" value={symbolDraft} onChange={event=>setSymbolDraft(event.target.value)} placeholder="股票代码，如 AAPL"/><button type="submit" className="design-ghost">查看</button></form></section></main>;
  return <DashboardContext.Provider value={{asset:pageAsset,data:dashboardData}}><main className="dashboard-page">
+   <Link to="/dashboard" className="inline-flex w-fit items-center gap-1 text-xs text-t-text3 transition-colors hover:text-t-accent max-lg:hidden"><ArrowLeft size={13} />返回自选与行情</Link>
 
    {error&&<p role="alert" className="rounded-lg bg-t-down/10 px-3 py-2 text-sm text-t-down">{dashboardData ? '部分数据源暂时不可用，已显示可取得的数据。' : researchFailureMessage(error,zh.dashboard.failed)}<button type="button" className="ml-2 underline" onClick={refresh}>重试</button></p>}
    <StockHeader ticker={currentSymbol} displayName={pageAsset.display_name} assetType={pageAsset.type} snapshot={dashboardData?.snapshot||{}} charts={dashboardData?.charts||{}} valuation={dashboardData?.valuation} loading={isLoading&&!dashboardData} onResearch={ask} controls={<><button type="button" aria-label="切换标的" title="快速切换标的 (⌘K / Ctrl+K)" className="design-ghost gap-1.5" onClick={()=>window.dispatchEvent(new CustomEvent('finsight:open-command-palette'))}><Search size={13}/><span className="max-sm:hidden">切换标的</span><kbd className="rounded border border-t-border bg-t-bg2 px-1 py-0.5 font-mono text-[10px] text-t-text3 max-sm:hidden">⌘K</kbd></button><button type="button" aria-label="刷新数据" title="刷新数据" className="design-ghost !px-2" disabled={isLoading} onClick={refresh}><RefreshCw size={15} className={isLoading?'animate-spin':''}/></button><button type="button" aria-label="切换主题" title="切换主题" className="design-ghost !px-2" onClick={()=>setTheme(theme==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={15}/>:<Moon size={15}/>}</button></>}/>

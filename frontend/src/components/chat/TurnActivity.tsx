@@ -94,6 +94,18 @@ export function ActivityRow({ row, children }: { row: Activity; children?: React
       : /^get_|^fetch_/.test(row.name) ? 'data' : 'search');
   const Icon = category === 'agent' ? Users : toolIcons[row.name] ?? (category === 'chart' ? ChartNoAxesCombined
     : category === 'compute' ? Calculator : category === 'data' ? TrendingUp : Search);
+  const showTask = Boolean(detail.task && detail.task !== row.summary);
+  const showDegradedNotice = Boolean(display?.degraded_quality && !delayReported && ['done', 'partial', 'fallback'].includes(row.status));
+  const showEmptyToolNote = !hasRecordedDetails && row.kind === 'tool';
+  const showEmptyWorkNote = !hasRecordedDetails && !row.summary && row.kind === 'work';
+  const showMissingFailureNote = row.status === 'error' && !failure;
+  const showModelPicker = row.id === 'model_capability' && row.status === 'error';
+  const hasDetailsBox = Boolean(
+    showTask || switched || missing || provider || showDegradedNotice || failure
+    || detail.recovery_action || showInputs || showOutputPreview || detail.display?.key_facts?.length
+    || hasDetail(detail.sources) || showLimitations || display?.recovery_links?.length
+    || showEmptyToolNote || showEmptyWorkNote || showMissingFailureNote || showModelPicker,
+  );
   const hasExpandableBody = hasRecordedDetails || Boolean(failure) || Boolean(children)
     || Boolean(detail.recovery_action) || Boolean(display?.recovery_links?.length);
   const isEmptyStaticRow = (row.kind === 'tool' || row.kind === 'work') && row.status !== 'running' && !hasExpandableBody;
@@ -117,12 +129,11 @@ export function ActivityRow({ row, children }: { row: Activity; children?: React
   }
   return <details className="tool-activity" data-status={row.status}>
     <summary className="tool-activity-row">{rowContent}</summary>
-    <div className="tool-activity-details space-y-3">
+    {hasDetailsBox && <div className="tool-activity-details space-y-3">
 
-      {detail.task && detail.task !== row.summary && <div><p className="mb-1 font-medium">研究任务</p><DetailValue value={detail.task} /></div>}
+      {showTask && <div><p className="mb-1 font-medium">研究任务</p><DetailValue value={detail.task} /></div>}
       {(switched || missing || provider) && <p>{[switched || provider, missing].filter(Boolean).join(' · ')}</p>}
-      {display?.degraded_quality && !delayReported && ['done', 'partial', 'fallback'].includes(row.status)
-        && <p className="text-t-text3">来源或时效受限，不保证实时。</p>}
+      {showDegradedNotice && <p className="text-t-text3">来源或时效受限，不保证实时。</p>}
       {failure && <div className="text-fin-danger"><p className="mb-1 font-medium">失败原因</p>
         <p className="whitespace-pre-wrap break-words">{failure}</p>
       </div>}
@@ -138,13 +149,13 @@ export function ActivityRow({ row, children }: { row: Activity; children?: React
       {showLimitations && <div><p className="mb-1 font-medium">数据限制</p><DetailValue value={detail.limitations} /></div>}
       {display?.recovery_links?.map((link) => <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer"
         className={`${styles.articleLink} block`}>{link.title}</a>)}
-      {!hasRecordedDetails && row.kind === 'tool' && <p className="text-t-text3">{row.status === 'running' ? zh.chat.waitingResult : zh.chat.noSavedDetails}</p>}
-      {!hasRecordedDetails && !row.summary && row.kind === 'work' && <p className="text-t-text3">{
+      {showEmptyToolNote && <p className="text-t-text3">{row.status === 'running' ? zh.chat.waitingResult : zh.chat.noSavedDetails}</p>}
+      {showEmptyWorkNote && <p className="text-t-text3">{
         row.id === 'model_capability' && row.status === 'running' ? zh.chat.modelCheckDetails
           : row.status === 'running' ? zh.chat.waitingOperation : zh.chat.operationEndedWithoutDetails}</p>}
-      {row.status === 'error' && !failure && <p className="text-t-text3">{zh.chat.missingFailureReason}</p>}
-      {row.id === 'model_capability' && row.status === 'error' && <ModelPickerButton label={zh.chat.changeModel} />}
-    </div>{children}
+      {showMissingFailureNote && <p className="text-t-text3">{zh.chat.missingFailureReason}</p>}
+      {showModelPicker && <ModelPickerButton label={zh.chat.changeModel} />}
+    </div>}{children}
   </details>;
 }
 

@@ -111,7 +111,132 @@
 .welcome-window-bar i { background: #f77b7d; width: .79em; height: .79em; border-radius: 50%; }
 .welcome-window-bar i:nth-child(2) { background: #f7c849; }
 .welcome-window-bar i:nth-child(3) { background: #51c957; }
-.welcome-window-bar span { margin-left: auto; color: var(--t-text-3); font-size: max(12px,.68em); }
+.welcome-window-bar > span { margin-left: auto; color: var(--t-text-3); font-size: max(12px,.68em); white-space: nowrap; }
+.welcome-preview-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: .32em;
+  margin-left: .8em;
+}
+.welcome-preview-tabs button {
+  font-size: max(12px, .72em);
+  font-weight: 600;
+  color: var(--t-text-2);
+  padding: .24em .72em;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  transition: background-color .15s, color .15s, border-color .15s;
+}
+.welcome-preview-tabs button:hover {
+  color: var(--t-text);
+  background: var(--t-hover);
+}
+.welcome-preview-tabs button.is-active {
+  color: rgb(var(--t-accent));
+  background: rgb(var(--t-accent) / .12);
+  border-color: rgb(var(--t-accent) / .28);
+}
+.welcome-review-case {
+  padding: 1.25em 1.55em 1.3em;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: .95em;
+}
+.welcome-review-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75em;
+}
+.welcome-review-top h2 {
+  font-size: 1.22em;
+  font-weight: 740;
+  line-height: 1.35;
+}
+.welcome-review-meta {
+  margin-top: .25em;
+  font-size: max(12px, .74em);
+  color: var(--t-text-3);
+}
+.welcome-review-steps {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: .38em;
+}
+.welcome-review-steps button {
+  font-size: max(12px, .73em);
+  font-weight: 600;
+  padding: .34em .76em;
+  border-radius: .6em;
+  border: 1px solid var(--t-line);
+  color: var(--t-text-2);
+  background: var(--t-bg-2);
+}
+.welcome-review-steps button.is-active {
+  color: rgb(var(--t-accent));
+  border-color: rgb(var(--t-accent) / .38);
+  background: rgb(var(--t-accent) / .10);
+}
+.welcome-review-body {
+  display: flex;
+  flex-direction: column;
+  gap: .75em;
+}
+.welcome-review-verdict {
+  font-size: max(13px, .86em);
+  line-height: 1.6;
+  color: var(--t-text);
+}
+.welcome-review-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .6em;
+}
+.welcome-review-metrics > div {
+  border: 1px solid var(--t-line);
+  border-radius: .65em;
+  padding: .62em .75em;
+  background: color-mix(in srgb, var(--t-bg-2) 60%, var(--t-surface));
+  display: flex;
+  flex-direction: column;
+  gap: .22em;
+}
+.welcome-review-metrics span {
+  font-size: max(11px, .68em);
+  color: var(--t-text-3);
+}
+.welcome-review-metrics strong {
+  font-size: max(13px, .92em);
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-text);
+}
+.welcome-review-metrics strong.is-up { color: var(--t-up); }
+.welcome-review-next {
+  font-size: max(12px, .78em);
+  line-height: 1.5;
+  color: var(--t-text-2);
+}
+.welcome-review-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75em;
+  padding-top: .65em;
+  border-top: 1px solid var(--t-line);
+  font-size: max(12px, .74em);
+  color: var(--t-text-3);
+}
+.welcome-review-sources a {
+  display: inline-flex;
+  align-items: center;
+  gap: .22em;
+  color: rgb(var(--t-accent));
+  font-weight: 600;
+}
+.welcome-review-sources a:hover { color: var(--t-accent-hi); }
 .welcome-chart { position: relative; height: 16.27em; padding: 1.29em 1.4em; }
 .welcome-preview-head { justify-content: space-between; padding-left: .4em; }
 .welcome-preview-head h2 { font-size: 1.62em; line-height: 1.3; font-weight: 740; letter-spacing: -.006em; }
@@ -182,8 +307,11 @@
   .welcome-actions button { width: 100%; height: 48px; font-size: 16px; }
   .welcome-actions .welcome-visitor { height: 40px; }
   .welcome-preview { margin: 0; width: 92%; }
-  .welcome-window-bar { height: 30px; padding: 0 14px; }
+  .welcome-window-bar { height: auto; min-height: 34px; padding: 6px 12px; flex-wrap: wrap; }
   .welcome-window-bar i { width: 9px; height: 9px; }
+  .welcome-preview-tabs { margin-left: 4px; }
+  .welcome-review-case { padding: 14px 13px; }
+  .welcome-review-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .welcome-chart { padding: 15px 13px; height: clamp(168px, 50vw, 238px); }
   .welcome-preview-head, .welcome-quote { padding-left: 0; }
   .welcome-preview-head h2 { font-size: clamp(15px, 4.55vw, 21px); }

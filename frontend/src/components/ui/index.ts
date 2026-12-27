@@ -19,8 +19,8 @@ export type { TabItem } from './Tabs';
 export { Tooltip } from './Tooltip';
 export { CardInfoTip } from './CardInfoTip';
 
-export { ToastProvider, ToastContainer, useToast } from './Toast';
-export type { ToastType, ToastOptions, ToastItem, UseToastReturn } from './Toast';
+export { ToastProvider, ToastContainer, useToast, useOptionalToast } from './Toast';
+export type { ToastType, ToastAction, ToastOptions, ToastItem, UseToastReturn } from './Toast';
 
 export { ErrorBoundary } from './ErrorBoundary';
 export { Stat } from './Stat';

@@ -118,3 +118,67 @@ def test_full_sec_filing_path_reads_at_most_six_8ks(monkeypatch):
     result = sec.get_sec_filings("MSFT", forms="8-K", limit=20, include_content=True)
     assert len(calls) == 6
     assert sum(row.get("content_read", False) for row in result["filings"]) == 6
+
+
+def _mock_documents(monkeypatch, forms, days, request):
+    recent = {
+        "form": forms, "filingDate": days, "reportDate": ["2025-04-09"] * len(forms),
+        "accessionNumber": [_filing(i)["accession_number"] for i in range(len(forms))],
+        "primaryDocument": ["event.htm"] * len(forms),
+    }
+    monkeypatch.setenv("SEC_USER_AGENT", "FinSight test@example.com")
+    monkeypatch.setattr(sec, "_load_ticker_map", lambda _: {"MSFT": {"cik": "0000789019"}})
+    monkeypatch.setattr(sec, "_fetch_submissions", lambda *_: {"filings": {"recent": recent}})
+    monkeypatch.setattr(sec, "_http_get", request)
+    monkeypatch.setattr(sec, "_http_get_no_retry", request)
+
+
+@pytest.mark.parametrize("query", [sec.get_sec_filings, sec.get_sec_material_events])
+def test_filed_through_reads_only_eligible_filings_and_bounded_exhibits(monkeypatch, query):
+    requests = []
+    primary = _primary() + (
+        '<a href="ex992.htm">Exhibit 99.2</a><a href="extra.htm">Exhibit 99.1</a>')
+
+    def request(url, **kwargs):
+        requests.append(url)
+        if url.endswith("ex991.htm"):
+            return SimpleNamespace(status_code=503)
+        return SimpleNamespace(status_code=200, text=primary if url.endswith("event.htm") else _declaration())
+
+    _mock_documents(monkeypatch, ["8-K"] * 8, ["2025-04-16"] + ["2025-04-15"] * 7, request)
+    before = query("MSFT", filed_through="2025-04-14", include_content=True)
+    assert before["filings"] == [] and requests == []
+    result = query("MSFT", filed_through="2025-04-15", limit=50, include_content=True)
+    expected = [_filing(i)["filing_url"] for i in range(1, 7)]
+    assert requests == [url.replace("event.htm", doc) for url in expected for doc in ("event.htm", "ex991.htm", "ex992.htm")]
+    rows = result["filings"]
+    assert [row["filing_url"] for row in rows if row.get("content_read")] == expected
+    for row in rows[:6]:
+        assert row["filing_date"] == "2025-04-15" and row["report_date"] == "2025-04-09"
+        failed, read = row["exhibits"]
+        assert failed["content_read"] is False and failed["content_error"] == "material_document_http_503"
+        assert read["content_read"] is True and read["parent_filing_url"] == row["filing_url"]
+        assert read["accession_number"] == row["accession_number"]
+    assert [source["url"] for source in result["sources"]] == [row["exhibits"][1]["source_url"] for row in rows[:6]]
+    if query is sec.get_sec_material_events:
+        coverage = result["coverage"]
+        assert len(rows) == result["event_count"] == coverage["filings_returned"] == 6
+        assert coverage["filings_read"] == coverage["exhibits_read"] == 6
+        assert coverage["exhaustive"] is False
+    else:
+        assert len(rows) == 7 and "content_read" not in rows[-1]
+
+
+def test_filed_through_reads_latest_eligible_annual_and_quarterly_sections(monkeypatch):
+    requests = []
+
+    def request(url, **kwargs):
+        requests.append(url)
+        return SimpleNamespace(status_code=200, text="Item 1. Business " + "Company details. " * 30 + "Item 2. Properties")
+
+    _mock_documents(monkeypatch, ["10-Q", "10-K", "10-Q", "10-K", "10-Q", "10-K"],
+                    ["2025-04-16"] * 2 + ["2025-04-15"] * 2 + ["2025-04-14"] * 2, request)
+    rows = sec.get_sec_filings("MSFT", filed_through="2025-04-15", include_content=True)["filings"]
+    assert requests == [_filing(2)["filing_url"], _filing(3)["filing_url"]]
+    assert all(row["content_sections"]["business"] for row in rows[:2])
+    assert all("content_read" not in row for row in rows[2:])

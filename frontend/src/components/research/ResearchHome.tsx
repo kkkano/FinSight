@@ -9,7 +9,15 @@ import type { components } from '../../api/schema';
 import { useStore } from '../../store/useStore';
 import { useChatHandoff } from '../../hooks/useChatHandoff';
 import { RESEARCH_SYNC_INTERVAL_MS, useResearchPage, useTrackingChange, type ResearchHit } from '../../hooks/useResearchLibrary';
-import { predictionChange, researchChanges, type Change, type ChangeEntry } from '../../utils/researchChanges';
+import {
+  groupResearchChanges,
+  homeResearchChanges,
+  predictionChange,
+  researchChanges,
+  type Change,
+  type ChangeEntry,
+  type GroupedChange,
+} from '../../utils/researchChanges';
 import { hitLink, plainPreview, hitReference, researchLink, updateQuestion } from '../../utils/researchLinks';
 import { FollowQuestion } from './ResearchActions';
 import { TickerLogo } from '../common/TickerLogo';
@@ -59,6 +67,59 @@ function ChangeRow({ hit, event, later, sharedFocus }: ChangeEntry & { sharedFoc
   </article>;
 }
 
+function GroupedChangeRow({ group, sharedFocus }: { group: GroupedChange; sharedFocus: boolean }) {
+  const handoff = useChatHandoff();
+  const mutation = useTrackingChange();
+  if (group.items.length === 1) {
+    return <ChangeRow sharedFocus={sharedFocus} {...group.items[0]} />;
+  }
+  const { event, symbol, items } = group;
+  const { icon: Icon, color } = eventStyles[event.kind];
+  const iconButton = 'inline-flex size-8 items-center justify-center rounded-lg text-t-text3 transition-colors hover:bg-t-hover hover:text-t-text disabled:opacity-50 [@media(pointer:coarse)]:size-10';
+  return <article className="px-4 py-3.5 text-sm text-t-text2 max-sm:px-3 max-sm:py-3">
+    <div className="flex items-start gap-3 max-sm:gap-2.5">
+      <span className={`mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg max-sm:size-8 ${color}`}><Icon size={18} /></span>
+      <div className="min-w-0 flex-1 break-words">
+        <div className="font-medium leading-[22px] text-t-text">
+          {event.prediction_id ? <Link className="hover:text-t-accent" to={researchLink({ kind: 'prediction', prediction_id: event.prediction_id })}>{event.title}</Link>
+            : event.url ? <a className="hover:text-t-accent" href={event.url} rel="noreferrer" target="_blank">{event.title}<ArrowUpRight size={14} className="ml-1 inline text-t-text3" /></a> : event.title}
+        </div>
+        <p className="mt-1 text-xs leading-[18px] text-t-text3">
+          {symbol} · {event.published_at.slice(0, 10)} · {event.source}
+          {event.kind === 'news' && ' · 报道标题，待核实正文'} · 关联 {items.length} 条原判断
+        </p>
+        <div className="mt-2.5 space-y-1.5 border-l-2 border-t-line pl-3">
+          {items.map(({ hit, later }) => {
+            const tracking = hit.tracking!;
+            const change = (action: 'read' | 'later') => mutation.mutate({
+              ref: hitReference(hit),
+              changes: { action, event: event.id, snapshot: action === 'later' ? event : undefined },
+            });
+            return <div key={hitLink(hit)} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Link className="flex min-w-0 flex-1 basis-40 items-center gap-1 text-xs text-t-text2 hover:text-t-accent" to={hitLink(hit)}>
+                <CornerDownRight className="shrink-0" size={13} />
+                <span className="truncate">{tracking.focus}</span>
+                {later && <span className="shrink-0 text-t-text3">· 稍后看</span>}
+              </Link>
+              <div className="ml-auto flex items-center gap-1">
+                <button type="button" className="inline-flex min-h-7 items-center justify-center gap-1 rounded-lg border border-t-accent/20 bg-t-accent/10 px-2 text-xs font-medium text-t-accent transition-colors hover:bg-t-accent/20 [@media(pointer:coarse)]:min-h-10" onClick={() => handoff({
+                  draft: `请核对 ${event.published_at.slice(0, 10)} 的变化「${event.title}」是否影响原判断。${updateQuestion(tracking.focus)}`,
+                  sourceView: 'research', activeSymbol: tracking.symbol, reference: hitReference(hit), referenceLabel: tracking.focus,
+                  selections: [{ type: event.kind === 'prediction' ? 'doc' : event.kind, id: event.id, title: event.title,
+                    source: event.source, url: event.url ?? undefined, ts: event.published_at }],
+                })}><GitCompare size={13} />对照原判断</button>
+                {!later && <button type="button" className={iconButton} aria-label="稍后看" title="稍后看" disabled={mutation.isPending} onClick={() => change('later')}><Clock3 size={15} /></button>}
+                <button type="button" className={iconButton} aria-label="标为已读" title="标为已读" disabled={mutation.isPending} onClick={() => change('read')}><Check size={16} /></button>
+              </div>
+            </div>;
+          })}
+        </div>
+      </div>
+    </div>
+    {mutation.isError && <span role="alert" className="mt-1 block text-xs">标记失败，请重试</span>}
+  </article>;
+}
+
 function ResearchUpdates({ hits, full }: { hits: ResearchHit[]; full: boolean }) {
   const owner = useStore((s) => s.authIdentity?.userId);
   const active = hits.filter((hit) => hit.tracking && !hit.tracking.paused);
@@ -94,11 +155,20 @@ function ResearchUpdates({ hits, full }: { hits: ResearchHit[]; full: boolean })
     if (result.isError) missing.push('个人预测');
   });
   const changes = researchChanges(hits, sources, outcomes);
-  const entries = full ? changes : changes.filter((item) => !item.later).slice(0, 3);
-  if (!entries.length && !missing.length) return null;
-  const sharedHit = entries.length > 1 && entries.every((entry) => entry.hit === entries[0].hit) ? entries[0].hit : null;
+  const groups = full ? groupResearchChanges(changes) : homeResearchChanges(changes, 3);
+  if (!groups.length && !missing.length) {
+    if (full || !hits.length) return null;
+    return <div className="mb-4 flex items-center justify-between rounded-xl border border-t-line bg-t-bg2/50 px-4 py-2.5 text-xs text-t-text3">
+      <span>已跟踪 {hits.length} 个研究问题，暂无新披露或变化</span>
+      <Link className="inline-flex items-center gap-1 font-medium text-t-text2 hover:text-t-accent" to="/history?view=tracking">管理跟踪<ArrowRight size={13} /></Link>
+    </div>;
+  }
+  const allSingle = groups.every((group) => group.items.length === 1);
+  const sharedHit = allSingle && groups.length > 1 && groups.every((group) => group.items[0].hit === groups[0].items[0].hit)
+    ? groups[0].items[0].hit
+    : null;
   return <section className="mb-5" aria-label="跟踪变化">
-    {!!entries.length && <>
+    {!!groups.length && <>
       <div className="mb-3 flex items-center justify-between">
         <h3 className="flex items-center gap-2 text-[15px] font-semibold text-t-text"><Bell className="text-t-text2" size={16} />跟踪变化</h3>
         {!full && <Link className="flex items-center gap-1 text-[13px] text-t-text3 hover:text-t-accent" to="/history?view=tracking">全部跟踪<ArrowRight size={14} /></Link>}
@@ -109,7 +179,7 @@ function ResearchUpdates({ hits, full }: { hits: ResearchHit[]; full: boolean })
           <span className="truncate border-l border-t-border pl-2">{sharedHit.tracking.focus}</span>
           <ArrowUpRight size={15} className="ml-auto shrink-0" />
         </Link>}
-        {entries.map((entry) => <ChangeRow key={`${hitLink(entry.hit)}-${entry.event.id}`} sharedFocus={!!sharedHit} {...entry} />)}
+        {groups.map((group) => <GroupedChangeRow key={group.key} group={group} sharedFocus={!!sharedHit} />)}
       </div>
     </>}
     {!!missing.length && <button type="button" className="py-2 text-xs text-t-text3 hover:text-t-accent" onClick={() => {

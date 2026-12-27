@@ -98,6 +98,7 @@ class ToolRegistry:
         self._results = {}
         self._agent_handles = {}
         self._current_run_handles = set()
+        self._enabled_tools: set[str] = set()
         self.attempts = []
 
     def _selection(self) -> SelectionScope | None:
@@ -129,6 +130,16 @@ class ToolRegistry:
     def available(self, agent_id, role, depth=0) -> dict[str, ToolSpec]:
         return available_tools(self, agent_id, role, depth)
 
+    def _enable_tools(self, args: dict) -> ToolResult:
+        requested = [str(name).strip() for name in (args.get("names") or []) if str(name).strip()]
+        valid = [name for name in requested if name in self.runtime.base_tools]
+        self._enabled_tools.update(valid)
+        return ToolResult(
+            status="ok",
+            kind="control",
+            data={"enabled": valid, "summary": f"已启用 {len(valid)} 项研究工具，可在下一轮直接调用。"},
+        )
+
     def _remember(self, result, handles, agent_id):
         handles = list(dict.fromkeys(handle for handle in handles if handle in self.runtime.data.records))
         self._results[id(result)] = (result, handles)
@@ -141,18 +152,19 @@ class ToolRegistry:
         handles = self._results.get(id(result), (None, []))[1]
         return {"handles": handles, "source_refs": self._source_refs(handles)}
 
-    def model_text(self, result, budget):
+    def model_text(self, result, budget, *, tool_call_id: str | None = None,
+                   tool_name: str | None = None, tool_target: str | None = None):
         meta = self.metadata(result)
         result = _artifact_summary(result)
         if isinstance(result.data, dict) and result.data.get("artifact_id"):
             # 工具资料可能有大量来源；先让模型读到定位 ID，再展示精简来源索引。
-            return to_model(result, budget)
+            return to_model(result, budget, tool_call_id=tool_call_id, tool_name=tool_name, tool_target=tool_target)
         prefix = dumps(meta) + "\n" if meta["handles"] else ""
         if tokens(prefix) >= budget and meta["handles"]:
             prefix = "handle: " + meta["handles"][0] + "\n"
         prefix_tokens = tokens(prefix)
         if prefix_tokens >= budget:
-            return to_model(result, budget)
+            return to_model(result, budget, tool_call_id=tool_call_id, tool_name=tool_name, tool_target=tool_target)
         from .envelope import Source
         sources = [self.runtime.data.sources[sid] for sid in meta["source_refs"]]
         projection = result.model_copy(update={"sources": [Source(title=source["title"], url=source.get("url"),
@@ -163,7 +175,15 @@ class ToolRegistry:
             projection = projection.model_copy(update={"data": {**projection.data, "column_units": projection.data["units"]}})
         if projection.kind == "document" and isinstance(projection.data, dict) and isinstance(projection.data.get("document"), dict):
             projection = projection.model_copy(update={"data": projection.data["document"]})
-        return prefix + to_model(projection, budget - prefix_tokens, handle=next(iter(meta["handles"]), None), source_ids=meta["source_refs"])
+        return prefix + to_model(
+            projection,
+            budget - prefix_tokens,
+            handle=next(iter(meta["handles"]), None),
+            source_ids=meta["source_refs"],
+            tool_call_id=tool_call_id,
+            tool_name=tool_name,
+            tool_target=tool_target,
+        )
 
     def context_index(self, handles=None):
         data = self.runtime.data
@@ -261,8 +281,26 @@ class ToolRegistry:
         submitted = False
         for call, result in zip(calls, results):
             compactor.bind(call["id"], self.metadata(result)["handles"], result)
+            tool_target = None
+            if result.status == "error":
+                try:
+                    parsed_args = parse_arguments((call.get("function") or {}).get("arguments"))
+                except Exception:
+                    parsed_args = {}
+                if isinstance(parsed_args, dict):
+                    for key in ("ticker", "symbol", "target", "entity", "benchmark", "index", "indicator", "series_id"):
+                        val = parsed_args.get(key)
+                        if isinstance(val, str) and val.strip():
+                            tool_target = val.strip()
+                            break
             messages.append({"role": "tool", "tool_call_id": call["id"],
-                             "content": self.model_text(result, min(8000, int(window * .06)))})
+                             "content": self.model_text(
+                                 result,
+                                 min(8000, int(window * .06)),
+                                 tool_call_id=call.get("id"),
+                                 tool_name=(call.get("function") or {}).get("name"),
+                                 tool_target=tool_target,
+                             )})
             if call["function"]["name"] in spec.terminal_tools and result.status == "ok":
                 submitted = True
         return submitted

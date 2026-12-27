@@ -267,6 +267,15 @@ describe('turn activity projection', () => {
     const workHtml = renderToStaticMarkup(<ActivityRow row={emptyWork} />);
     expect(workHtml).not.toContain('<details');
     expect(workHtml).not.toContain('tool-detail-chevron');
+
+    const agentGroup = buildTurnActivities([
+      step('agent.started', { agent_id: 'root', role: 'research_lead' }),
+      step('tool_start', { agent_id: 'root', tool_call_id: 'q1', name: 'get_stock_price', inputs: { ticker: 'AAPL' } }),
+    ], true)[0];
+    const groupHtml = renderToStaticMarkup(<ActivityRow row={agentGroup}><div className="child-tools">子工具</div></ActivityRow>);
+    expect(groupHtml).toContain('<details');
+    expect(groupHtml).toContain('子工具');
+    expect(groupHtml).not.toContain('tool-activity-details');
   });
 
   it('distinguishes completed research with evidence gaps from an interrupted run', () => {

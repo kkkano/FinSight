@@ -9,7 +9,7 @@ import { useStore } from '../store/useStore';
 import { parseServerContextUsage, useContextUsageStore } from '../store/contextUsage';
 import { ModelSelectionRequiredError } from '../store/modelSelection';
 import { zh } from '../locales/zh';
-import type { AgentLogSource, ChatRequestSnapshot, Message, ReportIR, ThinkingStep } from '../types';
+import type { AgentLogSource, ChatRequestSnapshot, EvidenceItem, Message, ReportIR, ThinkingStep } from '../types';
 import type { ChatImageInput, ReviewRevisionRequest } from '../types/runtime';
 import { hasUnselectedSkillCommand, MAX_SELECTED_SKILLS } from '../utils/skillCommands';
 import { isValidHistoryMessage } from '../utils/chatHistory';
@@ -250,12 +250,38 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
     let runtimeState = emptyResearchStream(requestRunId);
     let runtimeTextStarted = false;
     let answerCompleted = false;
+    const liveEvidenceById = new Map<string, EvidenceItem>();
+    const collectLiveSources = (items: unknown) => {
+      if (!Array.isArray(items)) return false;
+      let changed = false;
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue;
+        const source = item as EvidenceItem & { source_id?: string | number };
+        const id = source.source_id !== undefined && source.source_id !== null && String(source.source_id).trim() !== ''
+          ? String(source.source_id)
+          : '';
+        if (!id) continue;
+        liveEvidenceById.set(id, { ...source, source_id: id });
+        changed = true;
+      }
+      return changed;
+    };
+    const liveEvidenceList = (): EvidenceItem[] | undefined =>
+      liveEvidenceById.size > 0 ? Array.from(liveEvidenceById.values()) : undefined;
     let contentFlushTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleContentUpdate = () => {
       if (contentFlushTimer) return;
       contentFlushTimer = setTimeout(() => {
         contentFlushTimer = null;
-        if (!terminalClaimed) updateScopedMessage(aiMsgId, { content: fullContent, blocks: runtimeState.blocks, isLoading: !answerCompleted }, true);
+        if (!terminalClaimed) {
+          const liveEvidence = liveEvidenceList();
+          updateScopedMessage(aiMsgId, {
+            content: fullContent,
+            blocks: runtimeState.blocks,
+            isLoading: !answerCompleted,
+            ...(liveEvidence ? { evidence_pool: liveEvidence } : {}),
+          }, true);
+        }
       }, 40);
     };
     useRuntimeMemory.getState().beginOwner(initialState.authIdentity?.userId || null);
@@ -298,10 +324,12 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
       if (!thinkingSteps.some((step) => step.stage === 'cancelled')) {
         thinkingSteps = [...thinkingSteps, buildCancelledThinkingStep()];
       }
+      const liveEvidence = liveEvidenceList();
       updateScopedMessage(aiMsgId, {
         content: fullContent || zh.chat.stopped,
         isLoading: false,
         thinking: thinkingSteps, blocks: runtimeState.blocks, runStatus: 'cancelled', answerStatus: 'partial',
+        ...(liveEvidence ? { evidence_pool: liveEvidence } : {}),
       });
       const current = useStore.getState();
       if (isRequestSessionActive() && (!current.abortControllersBySession[requestSessionId]
@@ -412,6 +440,12 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
             if (event.type === 'activity.updated' && event.payload?.truncated_for_window === true) {
               notifyCompactionFallback(event.payload.summary);
             }
+            if (event.type === 'tool.result' || event.type === 'snapshot.reset') {
+              const sourcesAdded = collectLiveSources(event.payload?.sources);
+              if (sourcesAdded && (runtimeTextStarted || runtimeState.blocks.some((b) => b.kind === 'artifact'))) {
+                scheduleContentUpdate();
+              }
+            }
             const next = applyResearchEvent(runtimeState, event);
             if (next === runtimeState) return;
             runtimeState = next;
@@ -424,8 +458,14 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
               answerCompleted = true;
               if (contentFlushTimer) clearTimeout(contentFlushTimer);
               contentFlushTimer = null;
-              updateScopedMessage(aiMsgId, { content: fullContent, blocks: runtimeState.blocks,
-                isLoading: false, answerStatus: 'complete' }, true);
+              const liveEvidence = liveEvidenceList();
+              updateScopedMessage(aiMsgId, {
+                content: fullContent,
+                blocks: runtimeState.blocks,
+                isLoading: false,
+                answerStatus: 'complete',
+                ...(liveEvidence ? { evidence_pool: liveEvidence } : {}),
+              }, true);
             }
             if (event.type.startsWith('content.') || event.type === 'snapshot.reset') {
               runtimeTextStarted = true;
@@ -575,7 +615,7 @@ export function useChatStream(sessionId: string): UseChatStreamResult {
                 reviewRevision: meta?.assistant_message?.review_revision ?? meta?.review_revision ?? requestSnapshot.reviewRevision,
                 report,
                 thinking: thinkingSteps,
-                evidence_pool: meta?.evidence_pool ?? meta?.data?.evidence_pool,
+                evidence_pool: meta?.evidence_pool ?? meta?.data?.evidence_pool ?? liveEvidenceList(),
                 priceLevels: meta?.assistant_message?.price_levels ?? meta?.price_levels,
                 fallback_used: degraded,
                 data_origin: degraded ? 'LLM' : undefined,

@@ -181,29 +181,65 @@ def message_basis(owner: str, reference: dict, symbol: str | None = None) -> dic
     raise LookupError("找不到所选版本的原回答")
 
 
+_TRACKED_8K_ITEMS: dict[str, str] = {
+    "2.02": "业绩快报",
+    "8.01": "重大事项",
+    "7.01": "公开披露",
+    "4.02": "财报重述提示",
+    "2.01": "重大并购/资产处置",
+    "1.01": "重大协议",
+}
+
+
 def _filing_changes(symbol: str) -> list[dict]:
     from backend.tools.sec import get_sec_filings
 
-    forms = ["10-K", "10-Q", "10-K/A", "10-Q/A", "20-F", "20-F/A"]
     local = symbol.endswith((".HK", ".SS", ".SZ", ".BJ"))
     if local:
         from backend.tools.local_disclosure import get_local_market_filings
         payload = get_local_market_filings(symbol, limit=6)
-        forms = ["annual_report", "quarterly_report", "interim_report"]
+        if payload.get("error") or payload.get("ticker") != symbol:
+            raise LookupError("财报来源暂不可用")
+        rows = payload.get("filings", [])
+        allowed_forms = {"annual_report", "quarterly_report", "interim_report"}
     else:
-        payload = get_sec_filings(symbol, forms=forms, limit=6)
-    if payload.get("error") or payload.get("ticker") != symbol:
-        raise LookupError("财报来源暂不可用")
+        periodic_forms = ["10-K", "10-Q", "10-K/A", "10-Q/A", "20-F", "20-F/A"]
+        periodic_payload = get_sec_filings(symbol, forms=periodic_forms, limit=6)
+        if periodic_payload.get("error") or periodic_payload.get("ticker") != symbol:
+            raise LookupError("财报来源暂不可用")
+        # 单独拉取近期 8-K 再按结构化项目号过滤，避免例行 8-K 挤掉 10-K/10-Q 定期财报。
+        current_payload = get_sec_filings(symbol, forms=["8-K", "8-K/A"], limit=25)
+        current_rows = []
+        if not current_payload.get("error") and current_payload.get("ticker") == symbol:
+            for row in current_payload.get("filings", []):
+                items = [str(code).strip() for code in (row.get("items") or []) if str(code).strip()]
+                if any(code in _TRACKED_8K_ITEMS for code in items):
+                    current_rows.append(row)
+                    if len(current_rows) >= 6:
+                        break
+        rows = [*current_rows, *(periodic_payload.get("filings") or [])]
+        allowed_forms = {*periodic_forms, "8-K", "8-K/A"}
+
     changes = []
-    for row in payload.get("filings", []):
-        if row.get("form") not in forms or (local and not row.get("issuer_verified")):
+    for row in rows:
+        form = row.get("form")
+        if form not in allowed_forms or (local and not row.get("issuer_verified")):
             continue
         date = row.get("acceptance_datetime") or row.get("filing_date")
         url = str(row.get("filing_url") or "")
         if not date or not url.startswith(("https://", "http://")):
             continue
+        items = [str(code).strip() for code in (row.get("items") or []) if str(code).strip()]
+        if not local and form in {"8-K", "8-K/A"}:
+            matched_items = [code for code in items if code in _TRACKED_8K_ITEMS]
+            if not matched_items:
+                continue
+            item_desc = " / ".join(f"{_TRACKED_8K_ITEMS[code]} Item {code}" for code in matched_items[:2])
+            default_label = f"{symbol} 披露 {form}（{item_desc}）"
+        else:
+            default_label = f"{symbol} 披露 {form} · 财期 {row.get('report_date') or '未注明'}"
         key = row.get("accession_number") or url
-        label = row.get("title") or f"{symbol} 披露 {row['form']} · 财期 {row.get('report_date') or '未注明'}"
+        label = row.get("title") or default_label
         changes.append({"id": f"filing:{key}"[:512], "kind": "filing", "title": label[:500],
                         "source": "交易所公告" if local else "SEC EDGAR", "url": url, "published_at": date})
     return changes

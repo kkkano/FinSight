@@ -427,6 +427,14 @@ class _CapabilityConfig:
     cache_ttl_seconds: int
 
 
+def _is_transient_network_error(exc: Exception) -> bool:
+    """仅识别瞬时网络/SSL/连接超时抖动，避免误重试业务错误。"""
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    name = type(exc).__name__.lower()
+    return any(token in name for token in ("sslerror", "connecttimeout", "readtimeout", "connectionerror", "curlerror"))
+
+
 class MarketDataGateway:
     """每次能力调用只允许一个 primary 和一个 secondary。"""
 
@@ -609,7 +617,14 @@ class MarketDataGateway:
                     self._record(capability, provider_name, "failure")
                     continue
                 try:
-                    data, as_of = normalize(invoke(provider))
+                    try:
+                        raw = invoke(provider)
+                    except Exception as first_exc:
+                        if not _is_transient_network_error(first_exc):
+                            raise
+                        time.sleep(0.35)
+                        raw = invoke(provider)
+                    data, as_of = normalize(raw)
                 except MarketDataProviderError as exc:
                     failures.append(exc.code)
                     self._record(capability, provider_name, "failure")

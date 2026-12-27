@@ -38,6 +38,38 @@ test('新访客点击一次直接看行情，浏览过程只读公开接口', as
   expect(personalRequests).toEqual([]);
 });
 
+test('新访客无需登录可在欢迎页查看真实苹果跨季财报复核并核对 SEC 原表', async ({ page }) => {
+  const personalRequests: string[] = [];
+  await installCommonRoutes(page);
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (!path.startsWith('/api/')) return route.fallback();
+    if (/^\/api\/(watchlist|predictions|conversations|reports|user|monitor)\b/.test(path)) personalRequests.push(path);
+    return fulfillJson(route, { github: false, email: false, status: 'unavailable' });
+  });
+
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto('/welcome');
+    await expect(page.getByRole('tab', { name: '真实财报复核 · AAPL' })).toBeVisible();
+    await page.getByRole('tab', { name: '真实财报复核 · AAPL' }).click();
+    await expect(page.getByText('剔除 iPad 后其余产品合计仍同比 −3.91 亿')).toBeVisible();
+    await expect(page.getByRole('link', { name: /FY2024 Q2 8-K 附件 99\.1/ })).toHaveAttribute(
+      'href',
+      'https://www.sec.gov/Archives/edgar/data/320193/000032019324000067/a8-kex991q2202403302024.htm',
+    );
+    await expect(page.getByRole('link', { name: /FY2024 Q3 8-K 附件 99\.1/ })).toHaveAttribute(
+      'href',
+      'https://www.sec.gov/Archives/edgar/data/320193/000032019324000080/a8-kex991q3202406292024.htm',
+    );
+    await page.getByRole('button', { name: '2024-05 · Q2 原判断' }).click();
+    await expect(page.getByText('42.0%').first()).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  }
+  expect(personalRequests).toEqual([]);
+});
+
 test('root symbol query redirects to the matching dashboard', async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.clear();

@@ -199,7 +199,8 @@ async def _run(rt, spec, task, handles, transcript, stream):
     for turn in range(spec.max_turns):
         rt.context.guard()
         messages.extend(rt.drain(spec.agent_id))
-        fitted, schemas, max_output, permitted = await prepare_turn(rt, spec, model, compactor, messages, tools, turn)
+        turn_tools = spec.tools if spec.tools is not None else rt.registry.available(spec.agent_id, spec.role, spec.depth)
+        fitted, schemas, max_output, permitted = await prepare_turn(rt, spec, model, compactor, messages, turn_tools, turn)
         record_root_turn_context(rt, spec, model, compactor, fitted, schemas, max_output)
         reply, calls, finish, turn_usage = await _stream_reply(rt, spec, model, messages, fitted, schemas, max_output)
         record_root_provider_usage(rt, spec, turn_usage)

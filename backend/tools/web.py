@@ -37,17 +37,29 @@ def _pdf_document(url: str, final_url: str, body: bytes, max_length: int) -> Opt
             "source": parsed.netloc, "description": "", "content": text}
 
 
+def _headers_for_url(url: str) -> dict[str, str]:
+    """对 sec.gov 复用合规 SEC User-Agent，避免通用浏览器 UA 触发 403。"""
+    hostname = (urlparse(url).hostname or "").strip().lower()
+    if hostname == "sec.gov" or hostname.endswith(".sec.gov"):
+        from backend.tools.sec import _is_valid_user_agent, _resolve_user_agent, _sec_headers
+
+        user_agent = _resolve_user_agent()
+        if _is_valid_user_agent(user_agent):
+            return _sec_headers(user_agent)
+    return {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.5",
+    }
+
+
 def fetch_url_document(url: str, max_length: int = 5000) -> Optional[dict[str, Any]]:
     """Fetch a safe URL and return normalized page metadata plus readable text."""
     try:
         if not is_safe_url(url):
             logger.info(f"[fetch_url_content] Blocked unsafe url: {url}")
             return None
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.5",
-        }
+        headers = _headers_for_url(url)
 
         response = requests.get(url, headers=headers, timeout=8, allow_redirects=True)
         if response.url and not is_safe_url(response.url):

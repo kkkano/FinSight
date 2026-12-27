@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ResearchArtifactView } from "./ResearchArtifactView";
-import { artifactColumnLabel, artifactMethodRows, artifactValueLabel, buildArtifactChart, buildArtifactPanels, normalizeArtifactAnnotations } from "./ResearchArtifactView.utils";
+import { artifactColumnLabel, artifactMethodRows, artifactValueLabel, buildArtifactChart, buildArtifactPanels, expandNestedTableRows, normalizeArtifactAnnotations } from "./ResearchArtifactView.utils";
 import type { ResearchArtifact } from '../../types/runtime';
 
 const artifact: ResearchArtifact = {
@@ -108,6 +108,34 @@ describe('research artifact chart contract', () => {
     expect(option.tooltip.formatter([{ axisValue: '2026-10-01', seriesName: 'close', value: 100 }])).toContain('区间1 · 下跌1期 -10%');
     expect(option.yAxis.type).toBe('log');
     expect((buildArtifactPanels(source, false)[0].option as any).yAxis.type).toBe('value');
+  });
+
+  it('expands single-row nested object tables and never renders [object Object]', () => {
+    const nestedTable: ResearchArtifact = {
+      artifact_id: 'table_eps',
+      title: '腾讯前瞻EPS情景估值（HKD）',
+      kind: 'table',
+      data: {
+        rows: [{
+          bear: { price_hkd: 299.780712, upside_pct: -0.16449 },
+          base: { price_hkd: 399.707616, upside_pct: 0.11401 },
+          bull: { price_hkd: 499.63452, upside_pct: 0.39252 },
+        }],
+      },
+    };
+    const expanded = expandNestedTableRows(nestedTable.data!.rows!, ['bear', 'base', 'bull']);
+    expect(expanded.columns).toEqual(['item', 'price_hkd', 'upside_pct']);
+    expect(expanded.rows).toHaveLength(3);
+    expect(expanded.rows[0]).toEqual({ item: 'bear', price_hkd: 299.7807, upside_pct: -0.1645 });
+
+    const html = renderToStaticMarkup(<ResearchArtifactView artifact={nestedTable} />);
+    expect(html).not.toContain('[object Object]');
+    expect(html).toContain('299.7807');
+    expect(html).toContain('399.7076');
+    expect(html).toContain('499.6345');
+
+    // 多行表中仍出现嵌套对象单元格时也格式化输出而非 [object Object]
+    expect(artifactValueLabel('detail', { pe: 12, price: 399.707616 })).toBe('pe: 12 · price: 399.7076');
   });
 
 });

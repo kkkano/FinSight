@@ -200,6 +200,50 @@ def search(query: str) -> str:
 
 
 
+_DDGS_COMPAT_CHECKED = False
+
+
+def ensure_ddgs_compat() -> None:
+    """兼容 primp 2.x 移除带版本号 impersonate 导致的 ddgs BuilderError。"""
+    global _DDGS_COMPAT_CHECKED
+    if _DDGS_COMPAT_CHECKED or not DDGS_AVAILABLE or DDGS is None:
+        return
+    _DDGS_COMPAT_CHECKED = True
+    try:
+        import primp
+        from ddgs.http_client import HttpClient
+    except Exception:
+        return
+    current = tuple(getattr(HttpClient, "_impersonates", ()) or ())
+    if not current:
+        return
+    supported = []
+    for profile in current:
+        try:
+            primp.Client(impersonate=profile)
+            supported.append(profile)
+        except Exception:
+            continue
+    if supported:
+        if len(supported) < len(current):
+            HttpClient._impersonates = tuple(supported)
+        return
+    fallback = []
+    for profile in ("chrome", "firefox", "safari", "edge", "random"):
+        try:
+            primp.Client(impersonate=profile)
+            fallback.append(profile)
+        except Exception:
+            continue
+    if fallback:
+        HttpClient._impersonates = tuple(fallback)
+
+
+def create_ddgs_client(proxy: str | None = None):
+    ensure_ddgs_compat()
+    return DDGS(proxy=proxy) if proxy else DDGS()
+
+
 def _search_with_duckduckgo(query: str) -> str:
     """使用 DuckDuckGo 搜索"""
     if not DDGS_AVAILABLE or DDGS is None:
@@ -210,7 +254,7 @@ def _search_with_duckduckgo(query: str) -> str:
     
     for attempt in range(3):  # 增加重试次数
         try:
-            ddgs = DDGS(proxy=_proxy) if _proxy else DDGS()
+            ddgs = create_ddgs_client(proxy=_proxy)
             
             try:
                 results = list(ddgs.text(query, max_results=10, safesearch='moderate'))

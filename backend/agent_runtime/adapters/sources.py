@@ -81,7 +81,8 @@ def web_search(arguments):
     if provider.DDGS_AVAILABLE and provider.DDGS is not None:
         try:
             proxy = os.getenv("SEARCH_PROXY")
-            client = provider.DDGS(proxy=proxy) if proxy else provider.DDGS()
+            create_client = getattr(provider, "create_ddgs_client", None)
+            client = create_client(proxy=proxy) if callable(create_client) else (provider.DDGS(proxy=proxy) if proxy else provider.DDGS())
             rows = [{**row, "url": row.get("href"), "content": row.get("body")} for row in
                     client.text(query, max_results=10, safesearch="moderate")]
             if rows:
